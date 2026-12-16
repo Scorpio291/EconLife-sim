@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>  // std::memcpy (serialize_world_state float bits)
 #include <memory>
 #include <string>
 

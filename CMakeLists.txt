@@ -62,14 +62,25 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ── Floating-point determinism ───────────────────────────────────────────────
 # Same seed + same inputs must give the same bytes on every compiler, build
-# type and CPU baseline. GCC and Clang contract `a*b + c` into one fused
-# multiply-add whenever the target has FMA, and an FMA rounds once where the
-# written expression rounds twice — a 1-ULP difference that compounds tick on
-# tick. Whether it happens depends on the optimisation level (-O0 never fuses)
-# and on the default -march (Ubuntu 26.04's GCC 15 targets x86-64-v3, which has
-# FMA), so contraction made Release and Debug disagree from tick 1. Forbid it
-# everywhere, dependencies included (h3 computes geometry the world is built
-# from). MSVC does not contract under its default /fp:precise.
+# type and CPU baseline. GCC (C++ default -ffp-contract=fast) and Clang
+# (default =on) may contract `a*b + c` into one fused multiply-add when the
+# TARGET ISA has FMA, and an FMA rounds once where the written expression
+# rounds twice — a 1-ULP difference that compounds tick on tick. Whether it
+# happens depends on the optimisation level (-O0 does not fuse in practice)
+# and on the target -march: a toolchain whose default target includes FMA
+# (e.g. one configured for x86-64-v3) made Release and Debug disagree from
+# tick 1, while one defaulting to plain x86-64 hides the defect entirely.
+# Forbid it everywhere, dependencies included (h3 computes geometry the world
+# is built from).
+#
+# Regression guard: simulation/tests/determinism/fp_contract_guard_main.cpp
+# (ctest fp_contract_guard / fp_contract_control). It compiles real simulation
+# arithmetic with an explicit -O3 -mfma and inherits this flag, so deleting the
+# line below fails it on any FMA-capable x86-64 host, whatever the default
+# -march. Do not add -ffp-contract to that guard's own targets.
+#
+# MSVC is left at its default /fp:precise, which the project assumes does not
+# contract; that assumption is not enforced or tested by the guard.
 if(NOT MSVC)
     add_compile_options(-ffp-contract=off)
 endif()
