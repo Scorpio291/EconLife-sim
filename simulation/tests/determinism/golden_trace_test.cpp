@@ -2,6 +2,8 @@
 // state digest detects, keep integers exact, report write failures, and refuse
 // to write the trace and the hash to one file (PR #31 review F2-F6).
 
+#include "golden_trace.h"
+
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstdint>
@@ -15,7 +17,6 @@
 #include <vector>
 
 #include "../test_world_factory.h"
-#include "golden_trace.h"
 
 using namespace econlife;
 using namespace econlife::test;
@@ -32,16 +33,16 @@ WorldState small_world() {
 
 // Mutate one float by the smallest representable step: a 1-ULP split is the
 // size of the divergence the trace exists to locate.
-void bump(float& v) { v = std::nextafter(v, std::numeric_limits<float>::infinity()); }
+void bump(float& v) {
+    v = std::nextafter(v, std::numeric_limits<float>::infinity());
+}
 
-bool same_except_markets(const golden::FamilyFingerprints& a,
-                         const golden::FamilyFingerprints& b) {
+bool same_except_markets(const golden::FamilyFingerprints& a, const golden::FamilyFingerprints& b) {
     return a.nations == b.nations && a.provinces == b.provinces && a.npcs == b.npcs &&
            a.businesses == b.businesses;
 }
 
-golden::ParseResult parse(std::vector<std::string> words, golden::Args& args,
-                          std::string& error) {
+golden::ParseResult parse(std::vector<std::string> words, golden::Args& args, std::string& error) {
     words.insert(words.begin(), "econlife_golden_dump");
     std::vector<char*> argv;
     for (auto& w : words)
@@ -59,7 +60,7 @@ golden::ParseResult parse(std::vector<std::string> words, golden::Args& args,
 // directory this object created (remove_all does not follow symlinks) and runs
 // when a REQUIRE throws too.
 class ScratchDir {
-public:
+   public:
     ScratchDir() {
         namespace fs = std::filesystem;
         static unsigned next = 0;
@@ -87,7 +88,7 @@ public:
     bool ok() const { return !path_.empty(); }
     const std::filesystem::path& path() const { return path_; }
 
-private:
+   private:
     std::filesystem::path path_;
 };
 
@@ -121,10 +122,10 @@ TEST_CASE("golden trace - every serialized market float is fingerprinted and pri
     // persistence write_market writes these seven floats. Before the fix only
     // spot/supply/demand were printed and equilibrium/adjustment were in
     // neither the fingerprint nor the detail.
-    float RegionalMarket::* const fields[] = {
-        &RegionalMarket::spot_price,           &RegionalMarket::equilibrium_price,
-        &RegionalMarket::adjustment_rate,      &RegionalMarket::supply,
-        &RegionalMarket::demand_buffer,        &RegionalMarket::import_price_ceiling,
+    float RegionalMarket::*const fields[] = {
+        &RegionalMarket::spot_price,         &RegionalMarket::equilibrium_price,
+        &RegionalMarket::adjustment_rate,    &RegionalMarket::supply,
+        &RegionalMarket::demand_buffer,      &RegionalMarket::import_price_ceiling,
         &RegionalMarket::export_price_floor,
     };
     for (size_t k = 0; k < std::size(fields); ++k) {
@@ -146,10 +147,10 @@ TEST_CASE("golden trace - every serialized market float is fingerprinted and pri
 TEST_CASE("golden trace - province cohort scalars outside the old sample move the fingerprint",
           "[determinism][golden_trace]") {
     // Serialized by write_province but absent from the old province sample.
-    float RegionCohortStats::* const fields[] = {
-        &RegionCohortStats::working_age_fraction, &RegionCohortStats::dependency_ratio,
-        &RegionCohortStats::specialist_fraction,  &RegionCohortStats::hardiness,
-        &RegionCohortStats::codified_knowledge,   &RegionCohortStats::tech_food_mult,
+    float RegionCohortStats::*const fields[] = {
+        &RegionCohortStats::working_age_fraction,     &RegionCohortStats::dependency_ratio,
+        &RegionCohortStats::specialist_fraction,      &RegionCohortStats::hardiness,
+        &RegionCohortStats::codified_knowledge,       &RegionCohortStats::tech_food_mult,
         &RegionCohortStats::criminal_dominance_index,
     };
     for (size_t k = 0; k < std::size(fields); ++k) {
@@ -165,7 +166,8 @@ TEST_CASE("golden trace - province cohort scalars outside the old sample move th
     }
 }
 
-TEST_CASE("golden trace - cohort population above 2^24 stays exact", "[determinism][golden_trace]") {
+TEST_CASE("golden trace - cohort population above 2^24 stays exact",
+          "[determinism][golden_trace]") {
     // 16,777,216 and 16,777,217 are the same binary32 value; the old trace cast
     // population to float and could not tell them apart.
     auto lo = small_world();
@@ -241,7 +243,9 @@ TEST_CASE("golden trace - a stream that cannot be written reports failure",
         CHECK_FALSE(golden::write_trace_tick(f, w, kAllDetail));
         std::fclose(f);
     }
-    SECTION("null stream") { CHECK_FALSE(golden::write_trace_tick(nullptr, w, kAllDetail)); }
+    SECTION("null stream") {
+        CHECK_FALSE(golden::write_trace_tick(nullptr, w, kAllDetail));
+    }
 #ifdef __linux__
     SECTION("device with no space (/dev/full)") {
         std::FILE* f = std::fopen("/dev/full", "wb");
@@ -336,7 +340,7 @@ TEST_CASE("golden dump lifecycle - open_outputs rejects aliases without destroyi
         CHECK(error.find("different files") != std::string::npos);
         CHECK(outs.trace == nullptr);
         CHECK(slurp(original) == "precious");  // nothing was truncated
-        CHECK(fs::exists(original));            // pre-existing files are never removed
+        CHECK(fs::exists(original));           // pre-existing files are never removed
         CHECK(fs::exists(alias));
     }
 

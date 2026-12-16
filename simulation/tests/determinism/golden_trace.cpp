@@ -605,9 +605,8 @@ std::string render_trace_tick(const WorldState& w, uint32_t detail_through_tick)
             if (fd.index >= 0)
                 std::snprintf(idx, sizeof(idx), "[%lld]", static_cast<long long>(fd.index));
             if (fd.is_int) {
-                n = std::snprintf(buf, sizeof(buf), "  t%u province %u %s%s %llu\n",
-                                  w.current_tick, p.id, fd.name, idx,
-                                  static_cast<unsigned long long>(fd.u));
+                n = std::snprintf(buf, sizeof(buf), "  t%u province %u %s%s %llu\n", w.current_tick,
+                                  p.id, fd.name, idx, static_cast<unsigned long long>(fd.u));
             } else {
                 n = std::snprintf(buf, sizeof(buf), "  t%u province %u %s%s %08x %.9g\n",
                                   w.current_tick, p.id, fd.name, idx, bits(fd.f),
@@ -634,17 +633,16 @@ std::string render_trace_tick(const WorldState& w, uint32_t detail_through_tick)
     for (const auto& [kind, set] : npc_sets) {
         for (const auto& npc : *set) {
             const NpcDigest d = npc_digest(npc);
-            n = std::snprintf(buf, sizeof(buf),
-                              "  t%u %s %u capital %08x social %08x mem %zu/%016llx "
-                              "know %zu/%016llx rel %zu/%016llx all %016llx\n",
-                              w.current_tick, kind, npc.id, bits(npc.capital),
-                              bits(npc.social_capital), npc.memory_log.size(),
-                              static_cast<unsigned long long>(d.memory),
-                              npc.known_evidence.size() + npc.known_relationships.size(),
-                              static_cast<unsigned long long>(d.knowledge),
-                              npc.relationships.size(),
-                              static_cast<unsigned long long>(d.relationships),
-                              static_cast<unsigned long long>(d.all));
+            n = std::snprintf(
+                buf, sizeof(buf),
+                "  t%u %s %u capital %08x social %08x mem %zu/%016llx "
+                "know %zu/%016llx rel %zu/%016llx all %016llx\n",
+                w.current_tick, kind, npc.id, bits(npc.capital), bits(npc.social_capital),
+                npc.memory_log.size(), static_cast<unsigned long long>(d.memory),
+                npc.known_evidence.size() + npc.known_relationships.size(),
+                static_cast<unsigned long long>(d.knowledge), npc.relationships.size(),
+                static_cast<unsigned long long>(d.relationships),
+                static_cast<unsigned long long>(d.all));
             append(out, buf, n, sizeof(buf));
         }
     }
@@ -875,7 +873,8 @@ OpenResult open_outputs(const Args& args, Outputs& outs, std::string& error) {
     // Both files exist now, so the filesystem can say whether they are one file.
     // Neither has been truncated or written, so rejecting destroys nothing.
     std::error_code ec;
-    const bool is_same_file = fs::equivalent(fs::path(args.out_path), fs::path(args.trace_path), ec);
+    const bool is_same_file =
+        fs::equivalent(fs::path(args.out_path), fs::path(args.trace_path), ec);
     if (ec || is_same_file) {
         error = ec ? "cannot check whether --out and --trace are the same file: " + ec.message()
                    : std::string("--out and --trace must name different files");
@@ -890,8 +889,7 @@ OpenResult open_outputs(const Args& args, Outputs& outs, std::string& error) {
     return OpenResult::ok;
 }
 
-bool write_hash_file(const Args& args, Outputs& outs, const std::string& hex,
-                     std::string& error) {
+bool write_hash_file(const Args& args, Outputs& outs, const std::string& hex, std::string& error) {
     if (!truncate_if_regular(args.out_path)) {
         error = "could not truncate " + args.out_path;
         return false;

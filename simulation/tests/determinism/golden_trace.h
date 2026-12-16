@@ -139,8 +139,7 @@ void abandon_outputs(const Args& args, Outputs& outs);
 // Truncates the hash file (regular files only), writes `hex` + LF, closes and
 // checks the stream. false on any failure (`error` set); a failed write
 // best-effort empties the file so no partial digest remains.
-bool write_hash_file(const Args& args, Outputs& outs, const std::string& hex,
-                     std::string& error);
+bool write_hash_file(const Args& args, Outputs& outs, const std::string& hex, std::string& error);
 
 void print_usage(std::FILE* f, const char* prog);
 

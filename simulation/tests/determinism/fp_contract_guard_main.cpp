@@ -131,13 +131,14 @@ __attribute__((noinline)) int run() {
             ++mismatches;
         }
     }
-    std::printf("[fp_contract] delivered_fraction: %zu of %zu inputs differ from the "
-                "separately rounded reference\n",
-                mismatches, kN);
+    std::printf(
+        "[fp_contract] delivered_fraction: %zu of %zu inputs differ from the "
+        "separately rounded reference\n",
+        mismatches, kN);
     if (first_bad < kN) {
-        const float want = reference_delivered_fraction(
-            in[first_bad].type, in[first_bad].terrain_cost, in[first_bad].infra_bonus,
-            in[first_bad].gravity_g, cfg);
+        const float want =
+            reference_delivered_fraction(in[first_bad].type, in[first_bad].terrain_cost,
+                                         in[first_bad].infra_bonus, in[first_bad].gravity_g, cfg);
         std::printf("[fp_contract]   first at #%zu: got %a want %a\n", first_bad,
                     static_cast<double>(got[first_bad]), static_cast<double>(want));
     }
@@ -146,28 +147,31 @@ __attribute__((noinline)) int run() {
         // The fused residual is known exactly: fma(x, y, -p) == 2^-24. Any other
         // non-zero value means the probe is not measuring what we think.
         if (bits(probe) != bits(0x1p-24f)) {
-            std::printf("[fp_contract] CONTROL FAILED: synthetic residual is %a, expected "
-                        "exactly 0x1p-24 from a fused multiply-add. -O3 -mfma "
-                        "-ffp-contract=fast did not fuse the probe, so the guard cannot "
-                        "detect contraction with this toolchain.\n",
-                        static_cast<double>(probe));
+            std::printf(
+                "[fp_contract] CONTROL FAILED: synthetic residual is %a, expected "
+                "exactly 0x1p-24 from a fused multiply-add. -O3 -mfma "
+                "-ffp-contract=fast did not fuse the probe, so the guard cannot "
+                "detect contraction with this toolchain.\n",
+                static_cast<double>(probe));
             return 1;
         }
         // Real simulation arithmetic must also diverge. No exact count is
         // asserted: it depends on the compiler's choice of which products to fuse.
         if (mismatches == 0) {
-            std::printf("[fp_contract] CONTROL FAILED: the probe fused but delivered_fraction "
-                        "matched the separately rounded reference on all %zu inputs, so the "
-                        "guard's real-arithmetic check is vacuous.\n",
-                        kN);
+            std::printf(
+                "[fp_contract] CONTROL FAILED: the probe fused but delivered_fraction "
+                "matched the separately rounded reference on all %zu inputs, so the "
+                "guard's real-arithmetic check is vacuous.\n",
+                kN);
             return 1;
         }
         std::printf("[fp_contract] control OK: contraction is observable in this build.\n");
         return 0;
     }
     if (probe_fused || mismatches != 0) {
-        std::printf("[fp_contract] GUARD FAILED: floating-point contraction is enabled. "
-                    "Restore -ffp-contract=off in the root CMakeLists.txt.\n");
+        std::printf(
+            "[fp_contract] GUARD FAILED: floating-point contraction is enabled. "
+            "Restore -ffp-contract=off in the root CMakeLists.txt.\n");
         return 1;
     }
     std::printf("[fp_contract] guard OK: no contraction under -O3 -mfma.\n");
