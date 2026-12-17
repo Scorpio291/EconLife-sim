@@ -141,18 +141,37 @@ jobs:
         shell: bash
         run: |
           mkdir -p golden
+          TICKS=30
           # Resolve the tool path across single- and multi-config generators.
+          ran=0
           for candidate in \
             "build/simulation/tests/determinism/econlife_golden_dump" \
             "build/simulation/tests/determinism/${{ matrix.build_type }}/econlife_golden_dump.exe" \
             "build/simulation/tests/determinism/${{ matrix.build_type }}/econlife_golden_dump"; do
             if [ -x "$candidate" ] || [ -f "$candidate" ]; then
-              "$candidate" --seed 42 --ticks 30 --npcs 200 --provinces 4 --out golden/hash.txt
+              # Non-zero exit (hash OR trace write failure) fails the step: bash -e.
+              "$candidate" --seed 42 --ticks "$TICKS" --npcs 200 --provinces 4 --out golden/hash.txt --trace golden/trace.txt
+              ran=1
               break
             fi
           done
+          if [ "$ran" != "1" ]; then
+            echo "::error::econlife_golden_dump binary not found"
+            exit 1
+          fi
           if [ ! -s golden/hash.txt ]; then
             echo "::error::econlife_golden_dump did not produce a hash"
+            exit 1
+          fi
+          # The trace is the diagnostic for a mismatch; a missing or truncated one
+          # must fail here, not surface as a silent gap in the compare job.
+          if [ ! -s golden/trace.txt ]; then
+            echo "::error::econlife_golden_dump did not produce a trace"
+            exit 1
+          fi
+          summary_lines=$(grep -c '^tick ' golden/trace.txt || true)
+          if [ "$summary_lines" != "$((TICKS + 1))" ]; then
+            echo "::error::trace has $summary_lines tick records, expected $((TICKS + 1)) (initial state + $TICKS ticks)"
             exit 1
           fi
           echo "Hash for ${{ matrix.os }} / ${{ matrix.build_type }}:"
@@ -163,14 +182,18 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: golden-${{ matrix.os }}-${{ matrix.build_type }}
-          path: golden/hash.txt
+          path: |
+            golden/hash.txt
+            golden/trace.txt
           retention-days: 30
 
   cross-platform-determinism:
-    # Asserts every (os, build_type) cell produced the same post-30-tick
-    # SHA-256. Catches a class of bug the per-platform determinism_test.cpp
-    # cannot see: same-seed-different-bytes across Linux vs Windows or
-    # Debug vs Release. Closes #21.
+    # Asserts every PUBLISHED (os, build_type) cell produced the same post-30-tick
+    # SHA-256. Today that is Linux only (Debug vs Release): Windows publication
+    # is skipped above, so this does NOT yet compare Linux against Windows.
+    # Catches same-seed-different-bytes across build types that the per-platform
+    # determinism_test.cpp cannot see. Cross-OS comparison returns when Windows
+    # publication is re-enabled (issue #21).
     name: Cross-platform determinism
     runs-on: ubuntu-latest
     needs: build-and-test
@@ -212,6 +235,21 @@ jobs:
           done
           if [ "$mismatch" = "1" ]; then
             echo "Cross-platform determinism gate FAILED — same seed produced different bytes across cells."
+            # Locate the split: the first differing trace lines name the tick
+            # and the state family (then the field) that diverged first.
+            ref_trace="golden/$ref_cell/trace.txt"
+            # --strip-trailing-cr: traces are written LF-only, but never let a
+            # line-ending difference masquerade as the first divergence.
+            for cell in "${!SEEN[@]}"; do
+              [ "$cell" = "$ref_cell" ] && continue
+              t="golden/$cell/trace.txt"
+              if [ ! -s "$ref_trace" ] || [ ! -s "$t" ]; then
+                echo "::warning::no usable trace for $ref_cell vs $cell; cannot locate the divergence"
+                continue
+              fi
+              echo "--- first differences: $ref_cell vs $cell"
+              diff --strip-trailing-cr "$ref_trace" "$t" | head -60 || true
+            done
             exit 1
           fi
           echo "All ${#SEEN[@]} cells agree on hash $ref."
