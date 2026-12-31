@@ -1,0 +1,24 @@
+#!/bin/sh
+# Builds the browser viewer into a folder that any web server can serve.
+#   worldgen/viewer/build.sh OUT_DIR H3_SOURCE_DIR H3_API_INCLUDE_DIR JSON_INCLUDE_DIR
+# Needs Emscripten's emcc on the PATH.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+out=$1 h3=$2 h3_api=$3 json=$4
+mkdir -p "$out/obj"
+flags="-O3 -fwasm-exceptions -ffp-contract=off"
+for f in "$h3"/src/h3lib/lib/*.c; do
+    emcc $flags -DBUILDING_H3 -I"$h3/src/h3lib/include" -I"$h3_api" -c "$f" \
+        -o "$out/obj/$(basename "$f").o" &
+done
+for f in "$here"/../src/*.cpp "$here"/bindings.cpp; do
+    em++ $flags -std=c++20 -I"$here/../include" -I"$here/../src" -I"$h3_api" -I"$json" \
+        -c "$f" -o "$out/obj/$(basename "$f").o" &
+done
+wait
+em++ $flags "$out"/obj/*.o -o "$out/generator.js" \
+    -sSINGLE_FILE=1 -sMODULARIZE=1 -sEXPORT_NAME=createGenerator -sENVIRONMENT=worker,node \
+    -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1GB -sSTACK_SIZE=1MB \
+    -sEXPORTED_FUNCTIONS=_wg_generate,_wg_text,_wg_map -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8
+rm -r "$out/obj"
+cp "$here/index.html" "$here/worker.js" "$out/"

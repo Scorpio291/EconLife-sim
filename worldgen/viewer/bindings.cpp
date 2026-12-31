@@ -1,0 +1,53 @@
+// The generator as called from the browser viewer. Built by build.sh with
+// Emscripten; not part of the normal build.
+
+#include <cstdint>
+#include <exception>
+#include <sstream>
+#include <string>
+
+#include "worldgen/generator.h"
+#include "worldgen/map_image.h"
+
+namespace {
+worldgen::WorldAtlas g_atlas;
+worldgen::MapImage g_image;
+std::string g_text;
+}  // namespace
+
+extern "C" {
+
+// Returns 1 and keeps the planet, or returns 0 and leaves the reason in wg_text().
+int wg_generate(const char* spec_json) {
+    try {
+        g_atlas = worldgen::generate(worldgen::spec_from_json(spec_json));
+        const worldgen::PlanetSummary& s = g_atlas.summary;
+        std::ostringstream out;
+        out << "{\"cells\":" << g_atlas.cell_count() << ",\"plates\":" << g_atlas.plates.size()
+            << ",\"surface\":" << s.surface_area_km2 << ",\"land\":" << s.land_fraction
+            << ",\"highest\":" << s.max_elevation_m << ",\"deepest\":" << s.min_elevation_m
+            << ",\"mean_land\":" << s.mean_land_elevation_m << ",\"hash\":\"" << std::hex
+            << worldgen::content_hash(g_atlas) << "\"}";
+        g_text = out.str();
+        return 1;
+    } catch (const std::exception& e) {
+        g_text = e.what();
+        return 0;
+    }
+}
+
+const char* wg_text() {
+    return g_text.c_str();
+}
+
+// RGB pixels of the kept planet, width * width / 2 * 3 bytes; null on failure.
+const uint8_t* wg_map(const char* layer, uint32_t width) {
+    try {
+        g_image = worldgen::render_map(g_atlas, worldgen::map_layer_from_name(layer), width);
+        return g_image.rgb.data();
+    } catch (const std::exception& e) {
+        g_text = e.what();
+        return nullptr;
+    }
+}
+}

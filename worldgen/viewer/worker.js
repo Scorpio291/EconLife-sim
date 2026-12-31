@@ -1,0 +1,21 @@
+// Runs the generator off the page's own thread. The page stops this worker and
+// starts another when a new planet is asked for before the last one is done.
+importScripts('generator.js');
+const ready = createGenerator();
+onmessage = async ({data}) => {
+  let g;
+  try {
+    g = await ready;
+    if (data.spec) {
+      if (!g.ccall('wg_generate', 'number', ['string'], [data.spec]))
+        throw new Error(g.ccall('wg_text', 'string'));
+      postMessage({id: data.id, final: data.final, summary: JSON.parse(g.ccall('wg_text', 'string'))});
+    }
+    const at = g.ccall('wg_map', 'number', ['string', 'number'], [data.layer, data.width]);
+    if (!at) throw new Error(g.ccall('wg_text', 'string'));
+    const rgb = g.HEAPU8.slice(at, at + data.width * data.width / 2 * 3);
+    postMessage({id: data.id, final: data.final, layer: data.layer, width: data.width, rgb}, [rgb.buffer]);
+  } catch (e) {
+    postMessage({id: data.id, error: String(e && e.message || e)});
+  }
+};

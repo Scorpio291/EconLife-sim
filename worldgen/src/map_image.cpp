@@ -50,24 +50,22 @@ const std::vector<Stop> kAge = {{0, {190, 40, 40}},
 const std::vector<Stop> kSun = {
     {0.10, {30, 20, 80}}, {0.18, {140, 40, 110}}, {0.25, {230, 110, 60}}, {0.32, {252, 230, 130}}};
 
-// Height between cell centres: neighbours count for less the farther away they
-// are, and for nothing one cell spacing away, so there are no steps.
-double smooth_elevation(const WorldAtlas& atlas, uint64_t cell, const Vec3& p,
-                        const std::vector<Vec3>& centers, double reach) {
-    H3Index disk[7] = {};
-    if (gridDisk(cell, 1, disk) != E_SUCCESS)
-        throw WorldGenError("H3 failed: gridDisk");
-    double sum = 0.0, weight = 0.0;
-    for (const H3Index c : disk) {
-        if (c == 0)
-            continue;
-        const uint32_t i = find_cell(atlas.physical.cell, c);
-        const double t = std::max(0.0, 1.0 - angle_between(p, centers[i]) / reach);
-        const double w = t * t + 1e-9;
-        sum += w * static_cast<double>(atlas.physical.elevation_m[i]);
-        weight += w;
+// Neighbours of every cell, itself first; kNoCell fills the gap at pentagons.
+std::vector<std::array<uint32_t, 7>> neighbourhoods(const PhysicalLayer& p) {
+    std::vector<std::array<uint32_t, 7>> out(p.cell.size());
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        out[i].fill(kNoCell);
+        out[i][0] = static_cast<uint32_t>(i);
+        H3Index disk[7] = {};
+        if (gridDisk(p.cell[i], 1, disk) != E_SUCCESS)
+            throw WorldGenError("H3 failed: gridDisk");
+        std::size_t next = 1;
+        for (const H3Index c : disk) {
+            if (c != 0 && c != p.cell[i])
+                out[i][next++] = find_cell(p.cell, c);
+        }
     }
-    return sum / weight;
+    return out;
 }
 
 }  // namespace
@@ -103,19 +101,49 @@ MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width) {
     const double cell_area = 4.0 * kPi / static_cast<double>(atlas.cell_count());
     const double spacing = std::sqrt(cell_area * 2.0 / std::sqrt(3.0));
 
+    const auto around = neighbourhoods(p);
+    const double reach = 1.25 * spacing;
+
     const std::size_t pixels = std::size_t{width} * height;
     std::vector<uint32_t> at(pixels);
     std::vector<double> metres(pixels);
+    uint32_t row_start = 0;
     for (uint32_t y = 0; y < height; ++y) {
-        const double lat = 90.0 - (y + 0.5) * 180.0 / height;
+        const double lat = (90.0 - (y + 0.5) * 180.0 / height) * kPi / 180.0;
+        uint32_t cell = row_start;
         for (uint32_t x = 0; x < width; ++x) {
-            const double lng = (x + 0.5) * 360.0 / width - 180.0;
-            const uint64_t cell = cell_at(lat, lng, atlas.spec.base_resolution);
+            const double lng = ((x + 0.5) * 360.0 / width - 180.0) * kPi / 180.0;
+            const Vec3 point{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng),
+                             std::sin(lat)};
+            // The nearest centre is at most a step or two from the last pixel's.
+            double best = dot(point, centers[cell]);
+            for (bool moved = true; moved;) {
+                moved = false;
+                for (const uint32_t c : around[cell]) {
+                    if (c != kNoCell && dot(point, centers[c]) > best) {
+                        best = dot(point, centers[c]);
+                        cell = c;
+                        moved = true;
+                        break;
+                    }
+                }
+            }
+            if (x == 0)
+                row_start = cell;
+            // Height between centres: neighbours count for less the farther away
+            // they are, and for nothing beyond `reach`, so there are no steps.
+            double sum = 0.0, weight = 0.0;
+            for (const uint32_t c : around[cell]) {
+                if (c == kNoCell)
+                    continue;
+                const double t = std::max(0.0, 1.0 - length(point - centers[c]) / reach);
+                const double w = t * t + 1e-9;
+                sum += w * static_cast<double>(p.elevation_m[c]);
+                weight += w;
+            }
             const std::size_t k = std::size_t{y} * width + x;
-            at[k] = find_cell(p.cell, cell);
-            const double a = lat * kPi / 180.0, b = lng * kPi / 180.0;
-            const Vec3 point{std::cos(a) * std::cos(b), std::cos(a) * std::sin(b), std::sin(a)};
-            metres[k] = smooth_elevation(atlas, cell, point, centers, 1.25 * spacing);
+            at[k] = cell;
+            metres[k] = sum / weight;
         }
     }
 
@@ -125,13 +153,9 @@ MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width) {
     for (std::size_t i = 0; i < can_flood.size(); ++i) {
         if (p.surface[i] != static_cast<uint8_t>(Surface::ocean))
             continue;
-        can_flood[i] = 1;
-        H3Index disk[7] = {};
-        if (gridDisk(p.cell[i], 1, disk) != E_SUCCESS)
-            throw WorldGenError("H3 failed: gridDisk");
-        for (const H3Index c : disk) {
-            if (c != 0 && p.surface[find_cell(p.cell, c)] == static_cast<uint8_t>(Surface::land))
-                can_flood[find_cell(p.cell, c)] = 1;
+        for (const uint32_t c : around[i]) {
+            if (c != kNoCell && p.surface[c] != static_cast<uint8_t>(Surface::basin))
+                can_flood[c] = 1;
         }
     }
 

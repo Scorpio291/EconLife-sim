@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Generated planets</title>
+<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Shows height, plates, plate boundaries and sea floor age in a dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;color-scheme:dark;background:#0a2540;color:#fff;font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+main{min-height:100%;display:grid;grid-template-columns:minmax(0,1fr) 340px}
+#stage{position:sticky;top:0;height:100vh;height:100dvh;background:radial-gradient(circle at 50% 50%,#16497a,#0a2540 68%)}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+canvas:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #ff5c8a;outline-offset:2px}
+#wait{position:absolute;left:0;right:0;bottom:14px;text-align:center;color:#8fd3ff;padding:0 16px;pointer-events:none}
+aside{padding:28px 24px 32px;background:#0d2f52}
+h1{font-weight:300;font-size:38px;line-height:1.05;margin:0 0 18px}
+h2{font-weight:600;font-size:16px;margin:24px 0 8px;color:#8fd3ff}
+p{margin:0 0 8px}
+label{display:block}
+#seedform{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+#seedform label{grid-column:1/-1;color:#8fd3ff;font-weight:600;margin-bottom:-4px}
+#seed{font:inherit;min-height:48px;padding:0 12px;border:0;border-radius:6px;background:#fff;color:#0a2540;width:100%}
+button{font:inherit;color:#fff;background:#164069;border:0;border-radius:6px;min-height:44px;padding:8px 12px;cursor:pointer}
+button:hover{background:#1f5387}
+button[aria-pressed=true]{background:#8fd3ff;color:#0a2540;font-weight:600}
+#random{grid-column:1/-1;background:#ff5c8a;color:#2b0413;font-weight:600;min-height:52px}
+#random:hover{background:#ff7ba0}
+.two{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.dial{margin-bottom:6px}
+.dial span{display:flex;justify-content:space-between;gap:12px}
+.dial b{font-weight:600}
+input[type=range]{width:100%;height:32px;margin:0;accent-color:#8fd3ff}
+#recent{display:flex;flex-wrap:wrap;gap:6px}
+dl{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:0}
+dd{margin:0;font-weight:600;text-align:right}
+#key div{display:flex;gap:10px;align-items:center}
+#key i{width:22px;height:12px;border-radius:2px;flex:none}
+.note{font-size:14px;color:#bfe0f7;margin-top:20px}
+@media(max-width:640px){main{display:block}#stage{height:52vh;height:52dvh;position:relative}h1{display:none}aside{padding:16px 16px 32px}}
+</style></head><body>
+<main>
+<div id="stage"><canvas id="globe" tabindex="0" role="img" aria-label="Globe. Drag or use the arrow keys to turn it, plus and minus to zoom."></canvas><div id="wait" role="status">Making a planet</div></div>
+<aside>
+<h1>Planet generator</h1>
+<form id="seedform"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off" maxlength="15" pattern="[0-9]{1,15}" title="A whole number, up to 15 digits"><button id="make">Make</button><button id="random" type="button">Random planet</button></form>
+<h2>Settings</h2><div id="dials"></div><button id="reset" type="button">Earth's settings</button>
+<h2>Show</h2><div class="two" id="layers"></div>
+<h2>Reading the map</h2><div id="key"></div>
+<h2>This planet</h2><dl id="facts"></dl>
+<h2 id="recenth" hidden>Recent seeds</h2><div id="recent"></div>
+<p class="note">The generator itself runs here on your device. A quick version comes first, then a detailed one with 288,122 map cells. The same seed and settings give the same planet.</p>
+<p class="note">Bare rock and water only so far. Green means low land, not plants. Rain, rivers, erosion, resources, people and roads come in later steps.</p>
+</aside></main>
+<script>
+{
+const $=i=>document.getElementById(i),num=(v,d=0)=>v.toLocaleString('en',{maximumFractionDigits:d});
+const layers=[
+ {id:'elevation',name:'Height',key:[['#0e2654','Deep sea, about 6 km'],['#2c629c','2.5 km deep, as at ocean ridges'],['#96c8de','Shallow sea'],['#709862','Low land'],['#b28c60','2 km high'],['#fafafc','Over 6 km']]},
+ {id:'plates',name:'Plates',key:[['#8fd3ff','Each colour is one moving plate; land is brighter']]},
+ {id:'boundaries',name:'Boundaries',key:[['#f05a3c','Plates part'],['#fad246','Plates slide past'],['#aa50dc','Continents collide'],['#3cc878','Upper plate, the other dives under'],['#2882e6','Lower plate, diving']]},
+ {id:'crust_age',name:'Sea floor age',key:[['#be2828','New, at a ridge'],['#f0e678','90 million years'],['#28468c','200 million years'],['#aaaaa6','Continent']]}];
+const dials=[
+ {id:'land',name:'Land',min:5,max:90,step:1,earth:29,show:v=>v+'%'},
+ {id:'plates',name:'Plates',min:0,max:40,step:1,earth:0,show:v=>v?String(Math.max(2,v)):'Seed decides'},
+ {id:'radius',name:'Planet size',min:2500,max:10000,step:100,earth:6400,show:v=>num(v)+' km radius'},
+ {id:'gravity',name:'Gravity',min:3,max:20,step:.1,earth:9.8,show:v=>num(v/9.8*100)+'% of Earth'}];
+let set=Object.fromEntries(dials.map(d=>[d.id,d.earth])),seed=0,recent=[];
+let layer=0,lon=.6,lat=.25,zoom=1,spin=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+const cv=$('globe'),gl=cv.getContext('webgl',{antialias:true,alpha:true,premultipliedAlpha:true});
+let tex=null,prog,u={};
+if(gl){
+ const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(o));return o};
+ prog=gl.createProgram();
+ gl.attachShader(prog,sh(gl.VERTEX_SHADER,'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}'));
+ gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,`precision highp float;uniform vec2 size;uniform float radius,lon,lat,flatLight;uniform sampler2D map;
+ void main(){vec2 q=(gl_FragCoord.xy-.5*size)/radius;float r=length(q);float edge=1.5/radius;
+  if(r>1.){float g=exp(-(r-1.)*16.)*.55;gl_FragColor=vec4(vec3(.56,.83,1.)*g,g);return;}
+  float z=sqrt(max(0.,1.-r*r));float cy=cos(lat),sy=sin(lat);
+  vec3 n=vec3(q.x,q.y*cy+z*sy,z*cy-q.y*sy);
+  float a=atan(n.x,n.z)+lon;vec2 uv=vec2(fract(a/6.2831853+.5),.5-asin(clamp(n.y,-1.,1.))/3.1415927);
+  vec3 c=texture2D(map,uv).rgb;
+  float d=max(0.,dot(vec3(q,z),normalize(vec3(-.45,.45,.85))));
+  c*=mix(.22+.95*d,.8+.2*z,flatLight);c+=vec3(.25,.5,.75)*pow(1.-z,3.)*.45;
+  gl_FragColor=vec4(mix(c,vec3(.4,.65,.85),smoothstep(1.-edge,1.,r)*.5),1.);}`));
+ gl.linkProgram(prog);gl.useProgram(prog);
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ const p=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,0,0);
+ for(const k of['size','radius','lon','lat','flatLight'])u[k]=gl.getUniformLocation(prog,k);
+}else $('wait').textContent='This browser cannot draw the 3D globe (WebGL is off).';
+function draw(){
+ if(!gl||!tex)return;
+ const d=Math.min(devicePixelRatio||1,2),w=Math.round(cv.clientWidth*d),h=Math.round(cv.clientHeight*d);
+ if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+ gl.viewport(0,0,w,h);gl.uniform2f(u.size,w,h);gl.uniform1f(u.radius,Math.min(w,h)*.43*zoom);
+ gl.uniform1f(u.lon,lon);gl.uniform1f(u.lat,lat);gl.uniform1f(u.flatLight,layer?1:0);gl.drawArrays(gl.TRIANGLES,0,3);
+}
+let worker=null,job=0,ready=false;
+const fail=t=>{$('wait').textContent=t};
+function show(m){
+ if(!gl)return;if(!tex)tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,m.width,m.width/2,0,gl.RGB,gl.UNSIGNED_BYTE,m.rgb);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);draw();
+}
+function facts(f){
+ $('facts').replaceChildren(...[['Land',num(f.land*100)+'%'],['Surface',num(f.surface/1e6)+' million km²'],['Plates',f.plates],['Highest cell',num(f.highest)+' m'],['Deepest cell',num(-f.deepest)+' m down'],['Average land height',num(f.mean_land)+' m']]
+ .flatMap(([a,b])=>[['dt',a],['dd',b]]).map(([t,x])=>{const e=document.createElement(t);e.textContent=x;return e}));
+}
+function make(){
+ // A running job cannot be interrupted, so the worker is replaced.
+ if(worker&&!ready){worker.terminate();worker=null}
+ if(!worker){
+  worker=new Worker('worker.js');
+  worker.onerror=()=>fail('The generator could not start in this browser.');
+  worker.onmessage=({data:m})=>{
+   if(m.id!==job)return;
+   if(m.error)return fail('No planet: '+m.error);
+   if(m.summary)return facts(m.summary);
+   if(m.final)ready=true;
+   if(m.layer!==layers[layer].id)return paint(); // another map was picked meanwhile
+   show(m);if(m.final){$('wait').textContent=''}else $('wait').textContent='Adding detail';
+  };
+ }
+ ready=false;job++;$('wait').textContent='Making planet '+seed;$('seed').value=seed;
+ const spec=r=>JSON.stringify({schema_version:1,base_resolution:r,planet:{radius_km:set.radius===6400?6371:set.radius,surface_gravity_ms2:set.gravity===9.8?9.81:set.gravity},surface:{land_fraction:set.land/100,plate_count:set.plates&&Math.max(2,set.plates)}}).replace('{','{"seed":'+seed+',');
+ for(const [r,w,f] of [[3,1024,false],[4,2048,true]])worker.postMessage({id:job,spec:spec(r),layer:layers[layer].id,width:w,final:f});
+}
+const paint=()=>worker&&worker.postMessage({id:job,layer:layers[layer].id,width:ready?2048:1024,final:ready});
+function plant(s){seed=s;recent=[s,...recent.filter(x=>x!==s)].slice(0,8);
+ $('recenth').hidden=false;$('recent').innerHTML=recent.map(x=>`<button type="button" data-seed="${x}">${x}</button>`).join('');make()}
+const roll=()=>plant(1+crypto.getRandomValues(new Uint32Array(1))[0]%999999);
+$('random').addEventListener('click',roll);
+$('seedform').addEventListener('submit',e=>{e.preventDefault();const v=$('seed').value.trim();if(/^[0-9]{1,15}$/.test(v))plant(Number(v));else $('seed').focus()});
+$('recent').addEventListener('click',e=>{const b=e.target.closest('button');if(b)plant(+b.dataset.seed)});
+$('dials').innerHTML=dials.map(d=>`<label class="dial" for="d-${d.id}"><span>${d.name}<b id="v-${d.id}"></b></span><input type="range" id="d-${d.id}" min="${d.min}" max="${d.max}" step="${d.step}"></label>`).join('');
+const dial=()=>{for(const d of dials){$('d-'+d.id).value=set[d.id];$('v-'+d.id).textContent=d.show(set[d.id])}};
+$('dials').addEventListener('input',e=>{const d=dials.find(d=>'d-'+d.id===e.target.id);set[d.id]=+e.target.value;$('v-'+d.id).textContent=d.show(set[d.id])});
+$('dials').addEventListener('change',make);
+$('reset').addEventListener('click',()=>{for(const d of dials)set[d.id]=d.earth;dial();make()});
+function menu(){
+ $('layers').innerHTML=layers.map((l,i)=>`<button type="button" id="layer-${i}" aria-pressed="${i===layer}">${l.name}</button>`).join('');
+ $('key').innerHTML=layers[layer].key.map(k=>`<div><i style="background:${k[0]}"></i>${k[1]}</div>`).join('');
+}
+$('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];menu();$(b.id).focus();if(ready)paint()});
+window.claude?.hot?.snapshot(()=>({seed,set,layer,recent}));
+const start=d=>{if(d&&d.seed){set={...set,...d.set};layer=d.layer|0;recent=d.recent||[]}dial();menu();if(d&&d.seed)plant(d.seed);else roll()};
+const touch=new Map();let gap=0;
+const setZoom=z=>{zoom=Math.min(6,Math.max(.6,z));draw()};
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);touch.set(e.pointerId,[e.clientX,e.clientY]);spin=false;gap=0});
+cv.addEventListener('pointermove',e=>{const was=touch.get(e.pointerId);if(!was)return;touch.set(e.pointerId,[e.clientX,e.clientY]);
+ if(touch.size>1){const[a,b]=[...touch.values()],g=Math.hypot(a[0]-b[0],a[1]-b[1]);if(gap)setZoom(zoom*g/gap);gap=g;return}
+ const r=Math.min(cv.clientWidth,cv.clientHeight)*.43*zoom;lon-=(e.clientX-was[0])/r;lat=Math.max(-1.55,Math.min(1.55,lat+(e.clientY-was[1])/r));draw()});
+for(const t of['pointerup','pointercancel'])cv.addEventListener(t,e=>{touch.delete(e.pointerId);gap=0});
+cv.addEventListener('wheel',e=>{e.preventDefault();spin=false;setZoom(zoom*Math.exp(-e.deltaY*.0015))},{passive:false});
+cv.addEventListener('keydown',e=>{const s=.12/zoom,k={ArrowLeft:()=>lon-=s,ArrowRight:()=>lon+=s,ArrowUp:()=>lat=Math.min(1.55,lat+s),ArrowDown:()=>lat=Math.max(-1.55,lat-s),'+':()=>setZoom(zoom*1.2),'=':()=>setZoom(zoom*1.2),'-':()=>setZoom(zoom/1.2)}[e.key];
+ if(k){e.preventDefault();spin=false;k();draw()}});
+const ro=new ResizeObserver(draw);ro.observe(cv);
+let last=0;const tick=t=>{if(!spin)return;lon+=Math.min(50,t-last)*.00006;last=t;draw();requestAnimationFrame(tick)};
+if(window.claude?.hot?.ready)window.claude.hot.ready(start);else start(window.claude?.hot?.data);
+requestAnimationFrame(tick);
+}
+</script></body></html>
