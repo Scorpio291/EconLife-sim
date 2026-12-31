@@ -89,7 +89,8 @@ TEST_CASE("worldgen: maps and tables are written", "[worldgen]") {
     const Folder folder("map");
     fs::create_directories(folder.path);
     const WorldAtlas atlas = small_atlas();
-    for (const char* name : {"elevation", "plates", "boundaries", "crust_age", "insolation"}) {
+    for (const char* name : {"natural", "elevation", "temperature", "precipitation", "plates",
+                             "boundaries", "crust_age", "insolation"}) {
         const MapImage image = render_map(atlas, map_layer_from_name(name), 128);
         REQUIRE(image.height == 64);
         REQUIRE(image.rgb.size() == 128u * 64u * 3u);

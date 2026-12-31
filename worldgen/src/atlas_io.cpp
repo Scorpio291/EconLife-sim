@@ -38,6 +38,11 @@ void for_each_column(Layer& p, Visitor&& visit) {
     visit("ocean_crust_age_myr", p.ocean_crust_age_myr);
     visit("elevation_m", p.elevation_m);
     visit("insolation_wm2", p.insolation_wm2);
+    visit("temperature_c", p.temperature_c);
+    visit("precipitation_mm", p.precipitation_mm);
+    visit("water_level_m", p.water_level_m);
+    visit("downstream", p.downstream);
+    visit("discharge_m3s", p.discharge_m3s);
 }
 
 template <typename T>
@@ -46,6 +51,8 @@ const char* type_name() {
         return "u8";
     else if constexpr (std::is_same_v<T, uint16_t>)
         return "u16";
+    else if constexpr (std::is_same_v<T, uint32_t>)
+        return "u32";
     else if constexpr (std::is_same_v<T, uint64_t>)
         return "u64";
     else if constexpr (std::is_same_v<T, float>)
@@ -98,7 +105,11 @@ json summary_json(const PlanetSummary& s) {
             {"max_elevation_m", s.max_elevation_m},
             {"min_elevation_m", s.min_elevation_m},
             {"mean_land_elevation_m", s.mean_land_elevation_m},
-            {"solar_constant_wm2", s.solar_constant_wm2}};
+            {"solar_constant_wm2", s.solar_constant_wm2},
+            {"mean_temperature_c", s.mean_temperature_c},
+            {"mean_land_precipitation_mm", s.mean_land_precipitation_mm},
+            {"lake_area_km2", s.lake_area_km2},
+            {"largest_river_m3s", s.largest_river_m3s}};
 }
 
 void write_file(const fs::path& path, const void* data, std::size_t bytes) {
@@ -192,6 +203,10 @@ WorldAtlas load_atlas(const std::string& directory) {
         s.at("min_elevation_m").get_to(atlas.summary.min_elevation_m);
         s.at("mean_land_elevation_m").get_to(atlas.summary.mean_land_elevation_m);
         s.at("solar_constant_wm2").get_to(atlas.summary.solar_constant_wm2);
+        s.at("mean_temperature_c").get_to(atlas.summary.mean_temperature_c);
+        s.at("mean_land_precipitation_mm").get_to(atlas.summary.mean_land_precipitation_mm);
+        s.at("lake_area_km2").get_to(atlas.summary.lake_area_km2);
+        s.at("largest_river_m3s").get_to(atlas.summary.largest_river_m3s);
         const auto cells = manifest.at("cell_count").get<std::size_t>();
 
         for (const json& p : json::parse(read_file(root / "plates.json"))) {

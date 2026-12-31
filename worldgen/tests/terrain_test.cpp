@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 #include "worldgen/generator.h"
 #include "worldgen/map_image.h"
@@ -45,7 +46,7 @@ TEST_CASE("worldgen: ground height does not depend on where the search starts", 
             const GroundPoint a = terrain.at(lat, lng, 0.5);
             const GroundPoint b = again.at(lat, lng, 0.5, last);
             REQUIRE(a.elevation_m == b.elevation_m);
-            REQUIRE(a.sea == b.sea);
+            REQUIRE(a.water == b.water);
             REQUIRE(a.cell == b.cell);
         }
     }
@@ -103,6 +104,17 @@ TEST_CASE("worldgen: a view shows the ground below it", "[worldgen]") {
     view.height = 32;
     view.half_width = 0.05;
     REQUIRE(render_view(terrain, MapLayer::elevation, view).rgb.size() == 64u * 32u * 3u);
+    // Made in two parts, it is the same picture.
+    const MapImage whole = render_view(terrain, MapLayer::natural, view);
+    View part = view;
+    part.rows = 20;
+    std::vector<uint8_t> joined = render_view(terrain, MapLayer::natural, part).rgb;
+    part.top = 20;
+    part.rows = 12;
+    const MapImage rest = render_view(terrain, MapLayer::natural, part);
+    joined.insert(joined.end(), rest.rgb.begin(), rest.rgb.end());
+    REQUIRE(joined == whole.rgb);
+
     // From far away the corners are beside the planet.
     view.half_width = 2.0;
     const MapImage far = render_view(terrain, MapLayer::plates, view);

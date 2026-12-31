@@ -30,8 +30,10 @@ int wg_generate(const char* spec_json) {
         out << "{\"cells\":" << g_atlas.cell_count() << ",\"plates\":" << g_atlas.plates.size()
             << ",\"surface\":" << s.surface_area_km2 << ",\"land\":" << s.land_fraction
             << ",\"highest\":" << s.max_elevation_m << ",\"deepest\":" << s.min_elevation_m
-            << ",\"mean_land\":" << s.mean_land_elevation_m << ",\"hash\":\"" << std::hex
-            << worldgen::content_hash(g_atlas) << "\"}";
+            << ",\"mean_land\":" << s.mean_land_elevation_m
+            << ",\"warmth\":" << s.mean_temperature_c
+            << ",\"rain\":" << s.mean_land_precipitation_mm << ",\"river\":" << s.largest_river_m3s
+            << ",\"hash\":\"" << std::hex << worldgen::content_hash(g_atlas) << "\"}";
         g_text = out.str();
         return 1;
     } catch (const std::exception& e) {
@@ -58,10 +60,12 @@ const uint8_t* wg_map(const char* layer, uint32_t width) {
 
 // RGB pixels of the ground seen from above a place; null on failure.
 const uint8_t* wg_view(const char* layer, double latitude_deg, double longitude_deg,
-                       double half_width, uint32_t width, uint32_t height) {
+                       double half_width, uint32_t width, uint32_t height, uint32_t top,
+                       uint32_t rows) {
     try {
-        g_image = worldgen::render_view(g_terrain.value(), worldgen::map_layer_from_name(layer),
-                                        {latitude_deg, longitude_deg, half_width, width, height});
+        g_image = worldgen::render_view(
+            g_terrain.value(), worldgen::map_layer_from_name(layer),
+            {latitude_deg, longitude_deg, half_width, width, height, top, rows});
         return g_image.rgb.data();
     } catch (const std::exception& e) {
         g_text = e.what();

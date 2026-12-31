@@ -16,16 +16,20 @@ The physical layer, for every cell of the planet:
 | Relief | Crust thickness and height, with mountains, rifts, trenches, island arcs, hot-spot chains, plateaus and sediment | `src/relief.cpp` |
 | Sea level | Solved to leave the requested share of land | `src/relief.cpp` |
 | Sunlight | Yearly mean from star, distance and tilt | `src/insolation.cpp` |
+| Temperature | Yearly mean from sunlight, latitude and height | `src/climate.cpp` |
+| Rain | Moist air followed around the planet by wind belts, wrung out by mountains | `src/climate.cpp` |
+| Rivers | Where water runs, how much, and the valleys it cuts | `src/rivers.cpp` |
+| Lakes | Hollows filled to the brim, or salt lakes where the air takes more than flows in | `src/rivers.cpp` |
 
-Not here yet: wind, rain, rivers, erosion, resources, people, settlements, roads,
-time periods, magic fields and zooming below the stored resolution.
+Not here yet: seasons, ice sheets that move, soils, resources, people,
+settlements, roads, time periods, and magic fields.
 
 ## Use
 
 ```
 worldgen spec > my_planet.json            # the settings, with their defaults
 worldgen generate --spec my_planet.json --seed 42 --out world
-worldgen map world --layer elevation --out map.png
+worldgen map world --layer natural --out map.png
 worldgen info world
 worldgen view world --at 27.3,-79.6 --across 400 --out region.png
 worldgen csv world --out cells.csv
@@ -36,12 +40,21 @@ From C++, link `worldgen` and call `worldgen::generate(spec)`
 
 ## Zooming in
 
-`Terrain` (`include/worldgen/terrain.h`) gives the ground height at any point and
-any level of detail. It draws a smooth surface through the atlas cells and adds
-fractal hills below their size, down to waves of a few metres at resolution 4. The detail follows
-from the seed, the place and how rough the land around it is, so a region can be
-made alone and always comes out the same. It is not stored in the atlas. Rivers
-have not shaped it yet.
+`Terrain` (`include/worldgen/terrain.h`) gives the ground at any point and any
+level of detail: height, water, temperature, rain and the nearest river. It draws
+a smooth surface through the atlas cells and adds what is smaller than a cell:
+
+- valleys along the atlas's own rivers, with width and depth from their flow;
+- fractal hills;
+- gullies that run down each slope, with smaller ones branching off their sides.
+
+All of it follows from the seed, the place and the atlas, so a region can be made
+alone and always comes out the same. It is not stored in the atlas. Gullies are a
+pattern that looks like erosion, not water followed downhill: below the size of a
+cell only the rivers are certain to reach the sea.
+
+The `natural` map colours the ground by climate and slope. Its woods and trees are
+part of the picture and are not stored either.
 
 ## Viewer
 
@@ -90,5 +103,11 @@ order. The content hash is checked on loading.
 - Oceans hold about 1.6 billion km3 with Earth's settings; Earth has 1.33.
 - Peaks are averages over a cell. At resolution 3 a cell is about 12,400 km2, so
   the highest value is a plateau, not a summit.
+- Three wind belts on each side of the equator are assumed, as on Earth. How fast
+  a planet turns is not a setting yet.
+- Different resolutions of one seed are not the same planet in every detail: a
+  finer grid can open or close a strait.
+- Rain on land averages about 650 to 900 mm a year with Earth's settings, close to
+  Earth. The wind speed and drying distance in `climate.cpp` were chosen for that.
 - A rift inside a continent can lie up to about 3 km below sea level and is marked
-  `basin`. Whether it holds a lake is for the climate step to decide.
+  `basin`. In a wet climate it holds a very deep lake.

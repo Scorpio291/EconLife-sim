@@ -6,6 +6,7 @@
 
 add_library(worldgen STATIC
     src/atlas_io.cpp
+    src/climate.cpp
     src/generator.cpp
     src/grid.cpp
     src/insolation.cpp
@@ -13,6 +14,7 @@ add_library(worldgen STATIC
     src/plates.cpp
     src/random.cpp
     src/relief.cpp
+    src/rivers.cpp
     src/spec_io.cpp
     src/terrain.cpp
 )
@@ -35,6 +37,7 @@ if(ECONLIFE_BUILD_TESTS)
     # Links the generator alone, which is itself the proof that it stands alone.
     add_executable(worldgen_tests
         tests/atlas_test.cpp
+        tests/climate_test.cpp
         tests/planet_test.cpp
         tests/spec_test.cpp
         tests/terrain_test.cpp

@@ -1,12 +1,13 @@
 #pragma once
 
-// Ground height at any point and any level of detail, from an atlas.
+// Ground at any point and any level of detail, from an atlas.
 //
 // The atlas holds one height for each cell, tens of kilometres wide. Terrain
-// draws a smooth surface through those and adds fractal detail below the size of
-// a cell: every halving of the scale adds smaller hills to the ones already
-// there. The detail depends only on the seed, the place and the atlas, so any
-// region can be looked at alone, in any order, and always comes out the same.
+// draws a smooth surface through those and adds what is smaller than a cell:
+// river valleys along the atlas's own rivers, fractal hills, and gullies that
+// run down every slope and branch into smaller ones. The detail depends only on
+// the seed, the place and the atlas, so any region can be looked at alone, in
+// any order, and always comes out the same.
 
 #include <array>
 #include <cstdint>
@@ -16,10 +17,22 @@
 
 namespace worldgen {
 
+enum class Water : uint8_t { none, sea, lake, river };
+
 struct GroundPoint {
-    double elevation_m = 0.0;  // relative to sea level
-    bool sea = false;
+    double elevation_m = 0.0;    // of the ground or the bed, relative to sea level
+    double water_level_m = 0.0;  // where there is water
+    Water water = Water::none;
     uint32_t cell = 0;  // position in the atlas columns
+    double temperature_c = 0.0;
+    double precipitation_mm = 0.0;
+    double slope = 0.0;     // metres a metre, over some tens of metres
+    double near_sea = 0.0;  // 1 at the coast, 0 from about a cell inland
+    // The nearest river: how far its middle is, how wide it is and how much it
+    // carries. discharge 0 means that none is near.
+    double river_distance_km = 0.0;
+    double river_width_km = 0.0;
+    double river_discharge_m3s = 0.0;
 };
 
 class Terrain {
@@ -27,7 +40,7 @@ class Terrain {
     // Keeps a reference: the atlas must outlive the terrain and stay unchanged.
     explicit Terrain(const WorldAtlas& atlas);
 
-    // The ground at a point. Hills smaller than about twice `spacing_km`, the
+    // The ground at a point. Shapes smaller than about twice `spacing_km`, the
     // distance between the points asked for, are left out: sampled so far apart
     // they would only be noise. `near_cell` is any cell to start looking from;
     // a close one is faster.
@@ -43,14 +56,19 @@ class Terrain {
    private:
     const WorldAtlas* atlas_;
     double spacing_km_ = 0.0;
+    double lapse_c_per_m_ = 0.0;
     // Per cell: its centre, itself and its neighbours, the slope through them,
     // how far its influence reaches and how rough the land around it is.
-    std::vector<std::array<double, 3>> center_;
+    std::vector<std::array<float, 3>> center_;
     std::vector<std::array<uint32_t, 7>> around_;
-    std::vector<std::array<double, 3>> slope_;
-    std::vector<double> reach_;
-    std::vector<double> roughness_m_;
+    std::vector<std::array<float, 3>> slope_;
+    std::vector<float> reach_;
+    std::vector<float> roughness_m_;
     std::vector<uint8_t> can_flood_;
 };
+
+// What a river of this mean flow looks like in soft ground.
+double river_width_km(double discharge_m3s);
+double river_depth_m(double discharge_m3s);
 
 }  // namespace worldgen

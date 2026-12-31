@@ -20,6 +20,8 @@ WorldAtlas generate(const WorldSpec& spec) {
     build_plates(spec, grid, atlas);
     build_relief(spec, grid, atlas);
     build_insolation(spec, grid, atlas);
+    build_climate(spec, grid, atlas);
+    build_rivers(spec, grid, atlas);
     return atlas;
 }
 

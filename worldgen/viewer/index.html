@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Generated planets</title>
-<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Shows height, plates, plate boundaries and sea floor age in a dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
+<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Zooms from the whole planet to 1 km, with forests, deserts, snow, rivers, height, temperature, rain and plates, in a dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;min-width:0}
@@ -17,6 +17,7 @@ canvas:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid 
 #bar{display:block;height:6px;border:2px solid #fff;border-top:0}
 #zoom{position:absolute;right:12px;top:12px;display:grid;gap:6px}
 #zoom button{width:48px;min-height:48px;font-size:24px;line-height:1;padding:0}
+#reset,#finest{width:100%;margin-top:6px}
 aside{padding:28px 24px 32px;background:#0d2f52}
 h1{font-weight:300;font-size:38px;line-height:1.05;margin:0 0 18px}
 h2{font-weight:600;font-size:16px;margin:24px 0 8px;color:#8fd3ff}
@@ -49,18 +50,22 @@ dd{margin:0;font-weight:600;text-align:right}
 <h1>Planet generator</h1>
 <form id="seedform"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off" maxlength="15" pattern="[0-9]{1,15}" title="A whole number, up to 15 digits"><button id="make">Make</button><button id="random" type="button">Random planet</button></form>
 <h2>Settings</h2><div id="dials"></div><button id="reset" type="button">Earth's settings</button>
+<button id="finest" type="button" aria-pressed="false">Finest map</button><p class="note" id="fine" role="status"></p>
 <h2>Show</h2><div class="two" id="layers"></div>
 <h2>Reading the map</h2><div id="key"></div>
 <h2>This planet</h2><dl id="facts"></dl>
 <h2 id="recenth" hidden>Recent seeds</h2><div id="recent"></div>
-<p class="note">The generator itself runs here on your device. A quick version comes first, then a detailed one with 288,122 map cells. Zoom in and it works out smaller and smaller hills and bays for the part you look at, down to about 75 km across on an Earth-sized planet. The same seed and settings give the same planet.</p>
-<p class="note">Bare rock and water only so far. Green means low land, not plants. Rain, rivers, erosion, resources, people and roads come in later steps.</p>
+<p class="note">The generator itself runs here on your device. Zoom in and it works out smaller valleys, streams and woods for the part you look at, until the view is 1 km wide. The same seed and settings give the same planet; the finest map has seven times as many cells, which moves coasts and rivers and can open or close a strait.</p>
+<p class="note">There are no people yet. Resources, settlements, roads and rail come in later steps.</p>
 </aside></main>
 <script>
 {
 const $=i=>document.getElementById(i),num=(v,d=0)=>v.toLocaleString('en',{maximumFractionDigits:d});
 const layers=[
+ {id:'natural',name:'From above',key:[['#22421f','Warm, wet forest'],['#3a582a','Mild forest'],['#384e36','Cold forest'],['#728847','Grass'],['#cdb284','Desert'],['#867f64','Tundra'],['#7e7468','Bare rock'],['#d0d9e5','Snow and ice']]},
  {id:'elevation',name:'Height',key:[['#0e2654','Deep sea, about 6 km'],['#2c629c','2.5 km deep, as at ocean ridges'],['#96c8de','Shallow sea'],['#709862','Low land'],['#b28c60','2 km high'],['#fafafc','Over 6 km']]},
+ {id:'temperature',name:'Temperature',key:[['#466ec8','-20 °C, yearly mean'],['#96c8eb','-5 °C'],['#c8e1be','5 °C'],['#f5d778','15 °C'],['#eb823c','25 °C']]},
+ {id:'precipitation',name:'Rain',key:[['#e1d296','250 mm a year'],['#aacd8c','600 mm'],['#50aa8c','1,200 mm'],['#286eaa','2,500 mm'],['#322878','5,000 mm or more']]},
  {id:'plates',name:'Plates',key:[['#8fd3ff','Each colour is one moving plate; land is brighter']]},
  {id:'boundaries',name:'Boundaries',key:[['#f05a3c','Plates part'],['#fad246','Plates slide past'],['#aa50dc','Continents collide'],['#3cc878','Upper plate, the other dives under'],['#2882e6','Lower plate, diving']]},
  {id:'crust_age',name:'Sea floor age',key:[['#be2828','New, at a ridge'],['#f0e678','90 million years'],['#28468c','200 million years'],['#aaaaa6','Continent']]}];
@@ -68,7 +73,9 @@ const dials=[
  {id:'land',name:'Land',min:5,max:90,step:1,earth:29,show:v=>v+'%'},
  {id:'plates',name:'Plates',min:0,max:40,step:1,earth:0,show:v=>v?String(Math.max(2,v)):'Seed decides'},
  {id:'radius',name:'Planet size',min:2500,max:10000,step:100,earth:6400,show:v=>num(v)+' km radius'},
- {id:'gravity',name:'Gravity',min:3,max:20,step:.1,earth:9.8,show:v=>num(v/9.8*100)+'% of Earth'}];
+ {id:'gravity',name:'Gravity',min:3,max:20,step:.1,earth:9.8,show:v=>num(v/9.8*100)+'% of Earth'},
+ {id:'sun',name:'Sunlight',min:.7,max:1.3,step:.01,earth:1,show:v=>num(v*100)+'% of Earth'},
+ {id:'tilt',name:'Tilt of the axis',min:0,max:60,step:1,earth:23,show:v=>v+'°'}];
 let set=Object.fromEntries(dials.map(d=>[d.id,d.earth])),seed=0,recent=[];
 let layer=0,lon=.6,lat=.25,zoom=1,spin=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cv=$('globe'),gl=cv.getContext('webgl2',{antialias:true,alpha:true,premultipliedAlpha:true});
@@ -79,25 +86,27 @@ if(gl){
  gl.attachShader(prog,sh(gl.VERTEX_SHADER,`#version 300 es
  in vec2 p;void main(){gl_Position=vec4(p,0.,1.);}`));
  gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,`#version 300 es
- precision highp float;uniform vec2 size,reach;uniform float radius,flatLight,texels;uniform vec3 up,east,north,pUp,pEast,pNorth;uniform sampler2D map,patchMap;out vec4 color;
+ precision highp float;uniform vec2 size,reach;uniform float radius,flatLight,texels;uniform vec3 up,east,north,toUp,toEast,toNorth;uniform sampler2D map,patchMap;out vec4 color;
  void main(){vec2 q=(gl_FragCoord.xy-.5*size)/radius;float r=length(q);float edge=1.5/radius;
   if(r>1.){float g=exp(-(r-1.)*16.)*.55;color=vec4(vec3(.56,.83,1.)*g,g);return;}
   float z=sqrt(max(0.,1.-r*r));vec3 w=up*z+east*q.x+north*q.y;
   vec2 uv=vec2(fract(atan(w.y,w.x)/6.2831853+.5),.5-asin(clamp(w.z,-1.,1.))/3.1415927);
   vec3 c=textureLod(map,uv,max(0.,log2(texels/6.2831853/radius/max(z,.2)))).rgb;
-  if(reach.x>0.&&dot(w,pUp)>0.){vec2 t=vec2(dot(w,pEast),dot(w,pNorth))/reach;float m=max(abs(t.x),abs(t.y));
-   if(m<1.)c=mix(c,textureLod(patchMap,vec2(.5+.5*t.x,.5-.5*t.y),0.).rgb,smoothstep(1.,.94,m)*smoothstep(0.,.25,dot(w,pUp)));}
+  vec3 at=vec3(q,z);float face=dot(at,toUp);
+  if(reach.x>0.&&face>0.){vec2 t=vec2(dot(at,toEast),dot(at,toNorth))/reach;float m=max(abs(t.x),abs(t.y));
+   if(m<1.)c=mix(c,textureLod(patchMap,vec2(.5+.5*t.x,.5-.5*t.y),0.).rgb,smoothstep(1.,.94,m)*smoothstep(0.,.25,face));}
   float d=max(0.,dot(vec3(q,z),normalize(vec3(-.45,.45,.85))));
   c*=mix(.22+.95*d,.8+.2*z,flatLight);c+=vec3(.25,.5,.75)*pow(1.-z,3.)*.45;
   color=vec4(mix(c,vec3(.4,.65,.85),smoothstep(1.-edge,1.,r)*.5),1.);}`));
  gl.linkProgram(prog);gl.useProgram(prog);
  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
  const p=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,0,0);
- for(const k of['size','reach','radius','flatLight','texels','up','east','north','pUp','pEast','pNorth','map','patchMap'])u[k]=gl.getUniformLocation(prog,k);
+ for(const k of['size','reach','radius','flatLight','texels','up','east','north','toUp','toEast','toNorth','map','patchMap'])u[k]=gl.getUniformLocation(prog,k);
  gl.uniform1i(u.map,0);gl.uniform1i(u.patchMap,1);
 }else $('wait').textContent='This browser cannot draw the 3D globe (WebGL is off).';
 // Directions at a place: up, east and north. x points to 0 N 0 E, z to the north pole.
 const frame=(la,lo)=>{const c=Math.cos(la),s=Math.sin(la),C=Math.cos(lo),S=Math.sin(lo);return[[c*C,c*S,s],[-S,C,0],[-s*C,-s*S,c]]};
+const planetKm=()=>set.radius===6400?6371:set.radius;
 const globeRadius=()=>Math.min(cv.clientWidth,cv.clientHeight)*.43*zoom; // CSS pixels
 function draw(){
  if(!gl||!tex)return;
@@ -105,39 +114,71 @@ function draw(){
  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
  gl.viewport(0,0,w,h);gl.uniform2f(u.size,w,h);gl.uniform1f(u.radius,Math.min(w,h)*.43*zoom);
  const f=frame(lat,lon);gl.uniform3fv(u.up,f[0]);gl.uniform3fv(u.east,f[1]);gl.uniform3fv(u.north,f[2]);
- if(patch){const g=frame(patch.lat*Math.PI/180,patch.lon*Math.PI/180);gl.uniform3fv(u.pUp,g[0]);gl.uniform3fv(u.pEast,g[1]);gl.uniform3fv(u.pNorth,g[2]);gl.uniform2f(u.reach,patch.half,patch.half*patch.h/patch.w)}
+ if(patch){const g=frame(patch.lat*Math.PI/180,patch.lon*Math.PI/180);
+  // Turned from the picture to the patch here, because the shader's numbers are
+  // too coarse for metres on a planet.
+  const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  ['toUp','toEast','toNorth'].forEach((n,i)=>gl.uniform3f(u[n],dot(f[1],g[i]),dot(f[2],g[i]),dot(f[0],g[i])));
+  gl.uniform2f(u.reach,patch.half,patch.half*patch.h/patch.w)}
  else gl.uniform2f(u.reach,0,0);
- gl.uniform1f(u.texels,texels);gl.uniform1f(u.flatLight,layer?1:0);gl.drawArrays(gl.TRIANGLES,0,3);scale();
+ gl.uniform1f(u.texels,texels);gl.uniform1f(u.flatLight,layer>1?1:0);gl.drawArrays(gl.TRIANGLES,0,3);scale();
 }
 // A bar as long as a round number of kilometres at the middle of the picture.
 function scale(){
- const km=(set.radius===6400?6371:set.radius)/globeRadius();let n=10**Math.floor(Math.log10(km*110));n*=[5,2,1].find(k=>n*k<=km*110);
- $('bar').style.width=n/km+'px';$('barkm').textContent=num(n,1)+' km';
+ const km=planetKm()/globeRadius();let n=10**Math.floor(Math.log10(km*110));n*=[5,2,1].find(k=>n*k<=km*110);
+ $('bar').style.width=n/km+'px';$('barkm').textContent=n<1?num(n*1000)+' m':num(n)+' km';
 }
 // Close up, the worker draws the ground in view again from the generator, with
 // hills the whole-planet map is too coarse for: first quickly, then sharp.
-const CLOSE=1.4;let asked=null,busy=false,later=0;
-function look(){clearTimeout(later);if(!spin&&ready&&zoom>=CLOSE)later=setTimeout(()=>ask(4),120)}
-function ask(coarse){
- if(busy||!ready||!worker||zoom<CLOSE)return;
- const r=globeRadius(),d=Math.min(devicePixelRatio||1,2),W=cv.clientWidth*1.2,H=cv.clientHeight*1.2,k=Math.min(1,1400/(Math.max(W,H)*d))*d/coarse;
- const view={lat:lat*180/Math.PI,lon:lon*180/Math.PI,half:Math.min(2,W/2/r),w:Math.max(16,Math.round(W*k)),h:Math.max(16,Math.round(H*k)),coarse};
- asked={lat,lon,zoom};busy=true;if(coarse>1&&!patch)$('wait').textContent='Adding detail';
- worker.postMessage({id:job,layer:layers[layer].id,view});
+// The sharp picture is made in strips by several workers, from the middle out.
+const CLOSE=1.4;let shot=0,queue=[],left=0,picture=null,later=0,helpers=[];
+function look(){clearTimeout(later);queue=[];if(!spin&&ready&&zoom>=CLOSE)later=setTimeout(begin,120)}
+function begin(){
+ if(!ready||zoom<CLOSE)return;
+ const r=globeRadius(),d=Math.min(devicePixelRatio||1,2),W=cv.clientWidth*1.12,H=cv.clientHeight*1.12,k=Math.min(1,1600/(Math.max(W,H)*d))*d;
+ const place={lat:lat*180/Math.PI,lon:lon*180/Math.PI,half:Math.min(2,W/2/r)},size=k=>({w:Math.max(16,Math.round(W*k)),h:Math.max(16,Math.round(H*k))});
+ shot++;picture={place,sharp:size(k),layer:layers[layer].id};
+ const c=size(k/5);queue=[{...place,...c,top:0,rows:c.h,coarse:true}];$('wait').textContent='Adding detail';pump();
 }
-function seen(m){
- busy=false;$('wait').textContent='';
- const moved=!asked||asked.lat!==lat||asked.lon!==lon||asked.zoom!==zoom;
- if(m.layer===layers[layer].id&&gl){
-  if(!near)near=gl.createTexture();
-  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,near);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,m.view.w,m.view.h,0,gl.RGB,gl.UNSIGNED_BYTE,m.rgb);
-  for(const[k,v]of[['WRAP_S','CLAMP_TO_EDGE'],['WRAP_T','CLAMP_TO_EDGE'],['MIN_FILTER','LINEAR'],['MAG_FILTER','LINEAR']])gl.texParameteri(gl.TEXTURE_2D,gl['TEXTURE_'+k],gl[v]);
-  gl.activeTexture(gl.TEXTURE0);patch=m.view;draw();
-  if(!moved&&m.view.coarse>1)return ask(1);
+function pump(){
+ for(const w of [worker,...helpers])if(!w.busy&&queue.length){w.busy=true;w.postMessage({id:job,shot,layer:picture.layer,view:queue.shift()})}
+}
+function seen(m,w){
+ w.busy=false;
+ if(m.shot===shot&&m.layer===layers[layer].id&&gl){
+  const v=m.view,{w:W,h:H}=picture.sharp;
+  gl.activeTexture(gl.TEXTURE1);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+  if(v.coarse){
+   // The rough picture fills the sharp one until its strips are done.
+   const all=new Uint8Array(W*H*3);
+   for(let y=0,o=0;y<H;y++){const fy=Math.max(0,Math.min(v.h-1.001,(y+.5)*v.h/H-.5)),y0=fy|0,ty=fy-y0;
+    for(let x=0;x<W;x++){const fx=Math.max(0,Math.min(v.w-1.001,(x+.5)*v.w/W-.5)),x0=fx|0,tx=fx-x0,i=(y0*v.w+x0)*3,j=i+v.w*3;
+     for(let c=0;c<3;c++)all[o++]=(m.rgb[i+c]*(1-tx)+m.rgb[i+3+c]*tx)*(1-ty)+(m.rgb[j+c]*(1-tx)+m.rgb[j+3+c]*tx)*ty}}
+   if(!near)near=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,near);
+   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,W,H,0,gl.RGB,gl.UNSIGNED_BYTE,all);
+   for(const[k,v]of[['WRAP_S','CLAMP_TO_EDGE'],['WRAP_T','CLAMP_TO_EDGE'],['MIN_FILTER','LINEAR'],['MAG_FILTER','LINEAR']])gl.texParameteri(gl.TEXTURE_2D,gl['TEXTURE_'+k],gl[v]);
+   patch={...picture.place,w:W,h:H};
+   const rows=Math.ceil(H/24);for(let top=0;top<H;top+=rows)queue.push({...picture.place,w:W,h:H,top,rows:Math.min(rows,H-top)});
+   queue.sort((a,b)=>Math.abs(a.top+a.rows/2-H/2)-Math.abs(b.top+b.rows/2-H/2));left=queue.length;
+  }else{
+   gl.bindTexture(gl.TEXTURE_2D,near);gl.texSubImage2D(gl.TEXTURE_2D,0,0,v.top,W,v.rows,gl.RGB,gl.UNSIGNED_BYTE,m.rgb);
+   if(!--left)$('wait').textContent='';
+  }
+  gl.activeTexture(gl.TEXTURE0);draw();
  }
- if(moved||m.layer!==layers[layer].id)look();
+ pump();
 }
+// Helpers make the same planet for themselves, then share the work of zooming.
+function hire(){
+ const many=Math.min(3,Math.floor((navigator.hardwareConcurrency||2)/2),(navigator.deviceMemory||8)<=4?1:3);
+ for(let i=0;i<many;i++){
+  const w=new Worker('worker.js'),mine=job;
+  w.onerror=()=>{helpers=helpers.filter(h=>h!==w)};
+  w.onmessage=({data:m})=>{if(mine!==job||m.error)return w.terminate();if(m.helper){helpers.push(w);w.onmessage=e=>hear(e,w);pump()}};
+  hiring.push(w);w.postMessage({id:job,spec:spec(4),helper:true});
+ }
+}
+let hiring=[];const dismiss=()=>{for(const w of hiring)w.terminate();hiring=[];helpers=[];queue=[]};
 let texels=1024,worker=null,job=0,ready=false;
 const fail=t=>{$('wait').textContent=t};
 function show(m){
@@ -147,30 +188,49 @@ function show(m){
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.generateMipmap(gl.TEXTURE_2D);draw();
 }
 function facts(f){
- $('facts').replaceChildren(...[['Land',num(f.land*100)+'%'],['Surface',num(f.surface/1e6)+' million km²'],['Plates',f.plates],['Highest cell',num(f.highest)+' m'],['Deepest cell',num(-f.deepest)+' m down'],['Average land height',num(f.mean_land)+' m']]
+ $('facts').replaceChildren(...[['Land',num(f.land*100)+'%'],['Surface',num(f.surface/1e6)+' million km²'],['Plates',f.plates],['Highest cell',num(f.highest)+' m'],['Deepest cell',num(-f.deepest)+' m down'],['Average land height',num(f.mean_land)+' m'],['Average temperature',num(f.warmth,1)+' °C'],['Rain on land',num(f.rain)+' mm a year'],['Largest river',num(f.river)+' m³/s']]
  .flatMap(([a,b])=>[['dt',a],['dd',b]]).map(([t,x])=>{const e=document.createElement(t);e.textContent=x;return e}));
+}
+// The finest map takes a minute or more, so a second worker makes it while the
+// first one keeps answering.
+let better=null,finest=false;
+const background=t=>{$('fine').textContent=t};
+const spec=r=>JSON.stringify({schema_version:1,base_resolution:r,planet:{radius_km:planetKm(),surface_gravity_ms2:set.gravity===9.8?9.81:set.gravity,axial_tilt_degrees:set.tilt===23?23.44:set.tilt,star_luminosity_solar:set.sun},surface:{land_fraction:set.land/100,plate_count:set.plates&&Math.max(2,set.plates)}}).replace('{','{"seed":'+seed+',');
+function hear({data:m},w=worker){
+ if(m.id!==job)return;
+ if(m.error){return fail('No planet: '+m.error)}
+ if(m.view)return seen(m,w);
+ if(m.summary)return facts(m.summary);
+ const first=m.final&&!ready;
+ if(m.final)ready=true;
+ if(m.layer!==layers[layer].id)paint(); // another map was picked meanwhile
+ else{show(m);$('wait').textContent=m.final?'':'Adding detail';if(m.final)look()}
+ if(first){if(!worker.fine)hire();improve()}
+}
+function improve(){
+ if(!finest||better||!ready||worker.fine)return;
+ background('Making the finest map. This takes a minute or more; you can look around meanwhile.');
+ const w=better=new Worker('worker.js'),mine=job;w.fine=true;let sum=null;
+ const stop=t=>{w.terminate();if(better===w)better=null;background(t)};
+ w.onerror=()=>stop('The finest map did not fit on this device.');
+ w.onmessage=({data:m})=>{
+  if(mine!==job)return stop('');
+  if(m.error)return stop('The finest map could not be made: '+m.error);
+  if(m.summary){sum=m.summary;return}
+  worker.terminate();dismiss();patch=null;worker=w;better=null;w.onmessage=e=>hear(e,w);w.onerror=()=>fail('The generator stopped.');
+  facts(sum);background('This is the finest map.');hear({data:m});
+ };
+ w.postMessage({id:job,spec:spec(5),layer:layers[layer].id,width:4096,final:true});
 }
 function make(){
  // A running job cannot be interrupted, so the worker is replaced.
- if(worker&&!ready){worker.terminate();worker=null}
- if(!worker){
-  worker=new Worker('worker.js');
-  worker.onerror=()=>fail('The generator could not start in this browser.');
-  worker.onmessage=({data:m})=>{
-   if(m.id!==job)return;
-   if(m.error){busy=false;return fail('No planet: '+m.error)}
-   if(m.view)return seen(m);
-   if(m.summary)return facts(m.summary);
-   if(m.final)ready=true;
-   if(m.layer!==layers[layer].id)return paint(); // another map was picked meanwhile
-   show(m);if(m.final){$('wait').textContent='';look()}else $('wait').textContent='Adding detail';
-  };
- }
- ready=false;busy=false;patch=null;clearTimeout(later);job++;$('wait').textContent='Making planet '+seed;$('seed').value=seed;
- const spec=r=>JSON.stringify({schema_version:1,base_resolution:r,planet:{radius_km:set.radius===6400?6371:set.radius,surface_gravity_ms2:set.gravity===9.8?9.81:set.gravity},surface:{land_fraction:set.land/100,plate_count:set.plates&&Math.max(2,set.plates)}}).replace('{','{"seed":'+seed+',');
+ if(better){better.terminate();better=null}
+ if(worker&&(!ready||worker.fine)){worker.terminate();worker=null}
+ if(!worker){worker=new Worker('worker.js');worker.onerror=()=>fail('The generator could not start in this browser.');const w=worker;w.onmessage=e=>hear(e,w)}
+ dismiss();shot++;worker.busy=false;ready=false;patch=null;clearTimeout(later);job++;$('wait').textContent='Making planet '+seed;$('seed').value=seed;background('');
  for(const [r,w,f] of [[3,1024,false],[4,2048,true]])worker.postMessage({id:job,spec:spec(r),layer:layers[layer].id,width:w,final:f});
 }
-const paint=()=>worker&&worker.postMessage({id:job,layer:layers[layer].id,width:ready?2048:1024,final:ready});
+const paint=()=>worker&&($('wait').textContent='Drawing the map',1)&&worker.postMessage({id:job,layer:layers[layer].id,width:ready?worker.fine?4096:2048:1024,final:ready});
 function plant(s){if(s!==seed)zoom=1;seed=s;recent=[s,...recent.filter(x=>x!==s)].slice(0,8);
  $('recenth').hidden=false;$('recent').innerHTML=recent.map(x=>`<button type="button" data-seed="${x}">${x}</button>`).join('');make()}
 const roll=()=>plant(1+crypto.getRandomValues(new Uint32Array(1))[0]%999999);
@@ -181,6 +241,8 @@ $('dials').innerHTML=dials.map(d=>`<label class="dial" for="d-${d.id}"><span>${d
 const dial=()=>{for(const d of dials){$('d-'+d.id).value=set[d.id];$('v-'+d.id).textContent=d.show(set[d.id])}};
 $('dials').addEventListener('input',e=>{const d=dials.find(d=>'d-'+d.id===e.target.id);set[d.id]=+e.target.value;$('v-'+d.id).textContent=d.show(set[d.id])});
 $('dials').addEventListener('change',make);
+const pick=()=>$('finest').setAttribute('aria-pressed',finest);pick();
+$('finest').addEventListener('click',()=>{finest=!finest;pick();if(finest)improve();else if(better){better.terminate();better=null;background('')}});
 $('reset').addEventListener('click',()=>{for(const d of dials)set[d.id]=d.earth;dial();make()});
 function menu(){
  $('layers').innerHTML=layers.map((l,i)=>`<button type="button" id="layer-${i}" aria-pressed="${i===layer}">${l.name}</button>`).join('');
@@ -191,7 +253,9 @@ window.claude?.hot?.snapshot(()=>({seed,set,layer,recent}));
 const start=d=>{if(d&&d.seed){set={...set,...d.set};layer=d.layer|0;recent=d.recent||[]}dial();menu();if(d&&d.seed)plant(d.seed);else roll()};
 const turn=(x,y)=>{lon=(lon-x)%(2*Math.PI);lat=Math.max(-1.55,Math.min(1.55,lat+y));draw();look()};
 const touch=new Map();let gap=0;
-const setZoom=z=>{zoom=Math.min(200,Math.max(.6,z));if(zoom<CLOSE)patch=null;draw();look()};
+// The closest view is 1 km wide.
+const closest=()=>planetKm()*cv.clientWidth/(Math.min(cv.clientWidth,cv.clientHeight)*.43);
+const setZoom=z=>{zoom=Math.min(closest(),Math.max(.6,z));if(zoom<CLOSE){patch=null;if(ready)$('wait').textContent=''}draw();look()};
 cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);touch.set(e.pointerId,[e.clientX,e.clientY]);spin=false;gap=0});
 cv.addEventListener('pointermove',e=>{const was=touch.get(e.pointerId);if(!was)return;touch.set(e.pointerId,[e.clientX,e.clientY]);
  if(touch.size>1){const[a,b]=[...touch.values()],g=Math.hypot(a[0]-b[0],a[1]-b[1]);if(gap)setZoom(zoom*g/gap);gap=g;return}
@@ -200,7 +264,7 @@ for(const t of['pointerup','pointercancel'])cv.addEventListener(t,e=>{touch.dele
 cv.addEventListener('wheel',e=>{e.preventDefault();spin=false;setZoom(zoom*Math.exp(-e.deltaY*.0015))},{passive:false});
 cv.addEventListener('keydown',e=>{const s=.12/zoom,k={ArrowLeft:()=>turn(s,0),ArrowRight:()=>turn(-s,0),ArrowUp:()=>turn(0,s),ArrowDown:()=>turn(0,-s),'+':()=>setZoom(zoom*1.2),'=':()=>setZoom(zoom*1.2),'-':()=>setZoom(zoom/1.2)}[e.key];
  if(k){e.preventDefault();spin=false;k()}});
-for(const[b,f]of[['in',1.6],['out',1/1.6]])$(b).addEventListener('click',()=>{spin=false;setZoom(zoom*f)});
+for(const[b,f]of[['in',2],['out',.5]])$(b).addEventListener('click',()=>{spin=false;setZoom(zoom*f)});
 const ro=new ResizeObserver(()=>{draw();look()});ro.observe(cv);
 let last=0;const tick=t=>{if(!spin)return;lon+=Math.min(50,t-last)*.00006;last=t;draw();requestAnimationFrame(tick)};
 if(window.claude?.hot?.ready)window.claude.hot.ready(start);else start(window.claude?.hot?.data);

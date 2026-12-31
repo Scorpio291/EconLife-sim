@@ -14,7 +14,7 @@
 
 namespace worldgen {
 
-inline constexpr uint32_t kAtlasSchemaVersion = 1;
+inline constexpr uint32_t kAtlasSchemaVersion = 2;
 
 // Stored values: append new ones at the end, never renumber.
 enum class CrustType : uint8_t { oceanic = 0, continental = 1 };
@@ -34,6 +34,9 @@ enum class Boundary : uint8_t {
     subduction_upper = 4,  // the other plate dives under this one
     subduction_lower = 5,  // this plate dives under the other one
 };
+
+// Stands for "no cell" in PhysicalLayer::downstream.
+inline constexpr uint32_t kNowhere = 0xFFFFFFFFu;
 
 struct Plate {
     double axis_x = 0.0, axis_y = 0.0, axis_z = 1.0;  // rotation axis, unit vector
@@ -57,6 +60,14 @@ struct PhysicalLayer {
     std::vector<float> ocean_crust_age_myr;  // 0 on continental crust
     std::vector<float> elevation_m;          // relative to sea level
     std::vector<float> insolation_wm2;       // annual mean at the top of the atmosphere
+    std::vector<float> temperature_c;        // yearly mean at the ground
+    std::vector<float> precipitation_mm;     // a year, rain and snow
+    // Height of standing or sea water; the same as elevation_m on dry land.
+    std::vector<float> water_level_m;
+    // Where water leaves the cell: a position in these columns, or kNowhere in
+    // the ocean and at the lowest point of a basin without an outlet.
+    std::vector<uint32_t> downstream;
+    std::vector<float> discharge_m3s;  // yearly mean flow out of the cell
 };
 
 // Planet-wide results. Everything here follows from the spec.
@@ -68,6 +79,10 @@ struct PlanetSummary {
     double min_elevation_m = 0.0;
     double mean_land_elevation_m = 0.0;
     double solar_constant_wm2 = 0.0;
+    double mean_temperature_c = 0.0;
+    double mean_land_precipitation_mm = 0.0;
+    double lake_area_km2 = 0.0;
+    double largest_river_m3s = 0.0;
 };
 
 struct WorldAtlas {

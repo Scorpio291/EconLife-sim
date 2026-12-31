@@ -9,7 +9,16 @@
 
 namespace worldgen {
 
-enum class MapLayer : uint8_t { elevation, plates, boundaries, crust_age, insolation };
+enum class MapLayer : uint8_t {
+    elevation,
+    plates,
+    boundaries,
+    crust_age,
+    insolation,
+    natural,  // the colours of the ground as seen from above
+    temperature,
+    precipitation,
+};
 
 // Accepts the enum's names. Throws WorldGenError for anything else.
 MapLayer map_layer_from_name(const std::string& name);
@@ -33,6 +42,10 @@ struct View {
     double half_width = 1.0;
     uint32_t width = 1024;
     uint32_t height = 1024;
+    // Only these rows of the picture, so that it can be made in parts; rows 0
+    // stands for all from `top` down.
+    uint32_t top = 0;
+    uint32_t rows = 0;
 };
 MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view);
 void write_png(const MapImage& image, const std::string& file);

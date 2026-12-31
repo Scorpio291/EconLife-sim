@@ -23,7 +23,8 @@ constexpr const char* kUsage =
     "worldgen csv DIR --out FILE.csv\n"
     "worldgen spec                     print the default settings\n"
     "\n"
-    "layers: elevation, plates, boundaries, crust_age, insolation\n";
+    "layers: natural, elevation, temperature, precipitation, plates, boundaries,\n"
+    "        crust_age, insolation\n";
 
 struct Arguments {
     std::string command;
@@ -98,6 +99,10 @@ void print_info(const worldgen::WorldAtlas& atlas) {
     std::printf("deepest cell     %.0f m\n", s.min_elevation_m);
     std::printf("mean land height %.0f m\n", s.mean_land_elevation_m);
     std::printf("ocean volume     %.4g million km3\n", s.ocean_volume_km3 / 1e6);
+    std::printf("mean temperature %.1f C\n", s.mean_temperature_c);
+    std::printf("rain on land     %.0f mm a year\n", s.mean_land_precipitation_mm);
+    std::printf("lakes            %.4g million km2\n", s.lake_area_km2 / 1e6);
+    std::printf("largest river    %.0f m3/s\n", s.largest_river_m3s);
     std::printf("content hash     %016llx\n",
                 static_cast<unsigned long long>(worldgen::content_hash(atlas)));
 }
@@ -136,7 +141,7 @@ int run(int argc, char** argv) {
     } else if (a.command == "csv") {
         worldgen::export_csv(atlas, a.need("out"));
     } else {
-        const std::string layer = a.options.count("layer") != 0 ? a.need("layer") : "elevation";
+        const std::string layer = a.options.count("layer") != 0 ? a.need("layer") : "natural";
         const uint64_t width =
             a.options.count("width") != 0 ? whole_number("width", a.need("width")) : 2048;
         const auto checked = static_cast<uint32_t>(width > 16384 ? 16385 : width);

@@ -45,6 +45,12 @@ const std::vector<Stop> kAge = {{0, {190, 40, 40}},
                                 {90, {240, 230, 120}},
                                 {140, {80, 170, 120}},
                                 {200, {40, 70, 140}}};
+const std::vector<Stop> kWarmth = {
+    {-40, {120, 70, 160}}, {-20, {70, 110, 200}}, {-5, {150, 200, 235}}, {5, {200, 225, 190}},
+    {15, {245, 215, 120}}, {25, {235, 130, 60}},  {35, {170, 40, 40}}};
+const std::vector<Stop> kRain = {{0, {205, 170, 120}},   {250, {225, 210, 150}},
+                                 {600, {170, 205, 140}}, {1200, {80, 170, 140}},
+                                 {2500, {40, 110, 170}}, {5000, {50, 40, 120}}};
 const std::vector<Stop> kSun = {
     {0.10, {30, 20, 80}}, {0.18, {140, 40, 110}}, {0.25, {230, 110, 60}}, {0.32, {252, 230, 130}}};
 
@@ -64,16 +70,137 @@ double shade(double east, double north) {
     return 0.25 + 0.75 * std::max(0.0, light);
 }
 
-Color paint(const WorldAtlas& atlas, MapLayer layer, const GroundPoint& ground, double relief) {
+Color mixed(const Color& a, const Color& b, double t) {
+    Color out{};
+    for (std::size_t c = 0; c < 3; ++c)
+        out[c] = a[c] + (b[c] - a[c]) * t;
+    return out;
+}
+double step(double from, double to, double value) {
+    const double t = std::clamp((value - from) / (to - from), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// How far warmth and rain allow plants to grow, 0 to 1 each. Warmth as in
+// Lieth's Miami model (1975); rain counts for more where less of it evaporates.
+struct Growth {
+    double warmth = 0.0, rain = 0.0;
+    double both() const { return std::min(warmth, rain); }
+};
+Growth growth(double temperature_c, double precipitation_mm) {
+    return {1.0 / (1.0 + std::exp(1.315 - 0.119 * temperature_c)),
+            1.0 - std::exp(-precipitation_mm / (450.0 + 42.0 * std::max(0.0, temperature_c)))};
+}
+
+// One pixel: the ground and what only the picture needs.
+struct Pixel {
+    GroundPoint ground;
+    double fall = 0.0;     // true slope, metres a metre
+    double relief = 1.0;   // brightness from the slope
+    double km = 1.0;       // width of the pixel
+    double patches = 0.0;  // -1..1, uneven soil and undergrowth
+    double broad = 0.0;    // the same over hundreds of kilometres
+    double grain = 0.0;    // -1..1, tufts, stones and bare spots
+    double crowns = 0.0;   // height of trees, 0..1
+    double woods = 0.0;    // share of the pixel under trees
+};
+
+double wood_share(const GroundPoint& g) {
+    const Growth lush = growth(g.temperature_c, g.precipitation_mm);
+    return step(0.13, 0.26, lush.warmth) * step(0.34, 0.62, lush.rain) *
+           (1.0 - step(0.6, 1.0, g.slope));
+}
+
+Color ground_color(const Pixel& px) {
+    const GroundPoint& g = px.ground;
+    if (g.water != Water::none) {
+        const double depth = g.water_level_m - g.elevation_m;
+        const Color deep{9, 30, 62};
+        const Color shelf = mixed({38, 84, 110}, {52, 132, 142}, step(8.0, 24.0, g.temperature_c));
+        Color c =
+            mixed(shelf, deep, 1.0 - std::exp(-depth / (g.water == Water::sea ? 350.0 : 60.0)));
+        const double shallows = std::exp(-depth / 12.0) * 0.45;
+        c = mixed(c, {120, 150, 130}, g.water == Water::sea ? shallows : 0.3 * shallows);
+        // The sea freezes over where the year is colder than about -9 C.
+        const double ice = step(-8.0, -12.0, g.temperature_c + 2.5 * px.broad + px.patches);
+        return mixed(c, {226, 236, 242}, 0.92 * ice);
+    }
+    const double lush =
+        growth(g.temperature_c, g.precipitation_mm * (1.0 + 0.2 * px.patches)).both();
+    const Color sand = mixed({206, 178, 132}, {184, 142, 100}, 0.5 + 0.5 * px.patches);
+    const Color steppe{160, 154, 98};
+    const Color meadow = mixed({122, 138, 72}, {104, 132, 62}, 0.5 + 0.5 * px.patches);
+    Color c = mixed(mixed(sand, steppe, step(0.06, 0.2, lush)), meadow, step(0.18, 0.36, lush));
+    const Color tundra{134, 128, 100};
+    c = mixed(tundra, c, step(-5.0, 2.0, g.temperature_c));
+    const Color taiga{56, 78, 54}, broadleaf{58, 88, 42}, jungle{34, 74, 34};
+    Color trees = mixed(mixed(taiga, broadleaf, step(3.0, 11.0, g.temperature_c)), jungle,
+                        step(17.0, 24.0, g.temperature_c));
+    for (double& v : trees)
+        v *= 0.92 + 0.35 * (px.crowns - 0.4);
+    for (double& v : c)
+        v *= 1.0 + 0.16 * px.grain;
+    c = mixed(c, trees, px.woods);
+    // Soil slides off steep ground. Seen from afar a pixel is steeper inside than
+    // it is as a whole.
+    const double hidden = px.ground.slope * std::pow(std::max(1.0, px.km / 0.05), 0.25);
+    const Color rock = mixed({126, 116, 104}, {104, 96, 90}, 0.5 + 0.5 * px.patches);
+    c = mixed(c, rock, 0.9 * step(0.5, 0.95, hidden));
+    c = mixed(c, rock, 0.7 * step(-2.0, -7.0, g.temperature_c) * step(0.1, 0.4, hidden));
+    // Damp ground beside a river is green even in a desert.
+    if (g.river_discharge_m3s > 0.0) {
+        const double beside =
+            (g.river_distance_km - 0.5 * g.river_width_km) / (0.15 + 3.0 * g.river_width_km);
+        c = mixed(c, {86, 116, 58},
+                  0.75 * std::exp(-beside * beside) * step(0.0, 6.0, g.temperature_c) *
+                      (1.0 - step(0.3, 0.6, lush)));
+    }
+    if (g.elevation_m < 4.0 && g.elevation_m > -5.0)  // beach
+        c = mixed(c, {214, 200, 160},
+                  0.8 * (1.0 - step(1.5, 4.0, g.elevation_m)) * step(0.3, 0.6, g.near_sea));
+    // Snow stays all year below about -7 C on average, less on steep faces.
+    const double cold =
+        -g.temperature_c - 6.5 + 2.5 * px.broad + px.patches - 4.0 * step(0.5, 1.2, hidden);
+    return mixed(c, {208, 217, 229}, step(-1.0, 1.5, cold));
+}
+
+// A river narrower than a pixel is still drawn when it is large for the map.
+double river_ink(const GroundPoint& g, double km) {
+    if (g.river_discharge_m3s <= 0.0 || g.temperature_c < -7.0 ||  // under the ice
+        g.water == Water::sea || g.water == Water::lake)
+        return 0.0;
+    const double shown = step(0.6, 1.6, g.river_discharge_m3s / (90.0 * std::pow(km, 1.3)));
+    const double half = std::max(0.5 * g.river_width_km, 0.55 * km * shown);
+    return shown * std::clamp((half - g.river_distance_km) / km + 0.5, 0.0, 1.0);
+}
+
+Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
     const PhysicalLayer& p = atlas.physical;
+    const GroundPoint& ground = px.ground;
     const uint32_t i = ground.cell;
-    const bool sea = ground.sea;
+    const bool sea = ground.water == Water::sea;
+    const bool wet = ground.water != Water::none;
     Color color{};
     double light = 1.0;
     switch (layer) {
+        case MapLayer::natural:
+            color = ground_color(px);
+            // Ice and lakes are flat; the sea floor shows faintly through the water.
+            light = !wet ? px.relief
+                         : (sea && ground.temperature_c > -7.0 ? 0.7 + 0.3 * px.relief : 1.0);
+            break;
         case MapLayer::elevation:
-            color = ramp(sea ? kSea : kLand, ground.elevation_m);
-            light = relief;
+            color = sea ? ramp(kSea, ground.elevation_m)
+                        : (wet ? Color{92, 152, 196} : ramp(kLand, ground.elevation_m));
+            light = wet && !sea ? 1.0 : px.relief;
+            break;
+        case MapLayer::temperature:
+            color = ramp(kWarmth, ground.temperature_c);
+            light = sea ? 0.8 : 0.4 + 0.6 * px.relief;
+            break;
+        case MapLayer::precipitation:
+            color = ramp(kRain, ground.precipitation_mm);
+            light = sea ? 0.7 : 0.4 + 0.6 * px.relief;
             break;
         case MapLayer::plates: {
             const uint64_t h = mix(uint64_t{p.plate[i]} + 17);
@@ -106,7 +233,63 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const GroundPoint& ground, 
     }
     for (double& c : color)
         c = std::clamp(c * light, 0.0, 255.0);
+    if (layer == MapLayer::natural || layer == MapLayer::elevation ||
+        layer == MapLayer::precipitation) {
+        const Color ink = layer == MapLayer::natural ? Color{36, 78, 98} : Color{52, 112, 168};
+        color = mixed(color, ink, river_ink(ground, px.km));
+    }
     return color;
+}
+
+// Undergrowth, woods and single trees. They are part of the picture, not of the
+// world: no game reads them.
+void add_plants(const Terrain& terrain, const Vec3& at, Pixel& px) {
+    const uint64_t seed = terrain.atlas().spec.seed;
+    const double radius = terrain.atlas().spec.planet.radius_km;
+    px.broad = 1.6 * fractal_noise(seed, Stage::ground_cover, at * (radius / 1100.0), 4, 0.6);
+    double sum = 0.0, part = 1.0;
+    for (int o = 0; o < 9; ++o) {
+        const double wave = 40.0 / std::pow(3.0, o);
+        if (wave < 2.0 * px.km)
+            break;
+        sum += part * octave_noise(seed, Stage::ground_cover, static_cast<uint64_t>(o),
+                                   at * (radius / wave));
+        part *= 0.62;
+    }
+    px.patches = std::clamp(1.7 * sum, -1.0, 1.0);
+    if (px.ground.water != Water::none)
+        return;
+    for (int o = 0; o < 4; ++o) {
+        const double wave = 0.09 / std::pow(2.4, o);
+        const double fits = std::clamp(wave / (2.0 * px.km) - 1.0, 0.0, 1.0);
+        if (fits > 0.0)
+            px.grain += 0.45 * fits *
+                        octave_noise(seed, Stage::ground_cover, 200 + static_cast<uint64_t>(o),
+                                     at * (radius / wave));
+    }
+    const double share = wood_share(px.ground);
+    double groves = 0.0;
+    for (int o = 0; o < 3; ++o) {
+        const double wave = 0.5 / std::pow(3.0, o);
+        const double fits = std::clamp(wave / (2.0 * px.km) - 1.0, 0.0, 1.0);
+        if (fits > 0.0)
+            groves += 0.5 * fits *
+                      octave_noise(seed, Stage::ground_cover, 300 + static_cast<uint64_t>(o),
+                                   at * (radius / wave));
+    }
+    // From near, a wood has an edge; from far, only its share of the land shows.
+    const double edge = step(-0.12, 0.12, 1.3 * share - 0.65 - px.patches - groves);
+    const double close = step(1.0, 0.15, px.km);
+    px.woods = share * (1.0 - close) + edge * close * step(0.02, 0.2, share);
+    constexpr double kCrownKm = 0.011;
+    const double seen = std::clamp(kCrownKm / (2.0 * px.km) - 1.0, 0.0, 1.0);
+    px.crowns = 0.4 + 0.25 * px.patches;
+    if (seen > 0.0 && px.woods > 0.0) {
+        const double a = octave_noise(seed, Stage::ground_cover, 100, at * (radius / kCrownKm));
+        const double b =
+            octave_noise(seed, Stage::ground_cover, 101, at * (radius / (0.6 * kCrownKm)));
+        px.crowns = std::clamp(px.crowns + seen * (0.8 * a + 0.5 * b), 0.0, 1.0);
+    }
 }
 
 void put(MapImage& image, std::size_t pixel, const Color& color) {
@@ -127,13 +310,36 @@ MapLayer map_layer_from_name(const std::string& name) {
         return MapLayer::crust_age;
     if (name == "insolation")
         return MapLayer::insolation;
+    if (name == "natural")
+        return MapLayer::natural;
+    if (name == "temperature")
+        return MapLayer::temperature;
+    if (name == "precipitation")
+        return MapLayer::precipitation;
     throw WorldGenError("unknown map layer '" + name +
-                        "'; use elevation, plates, boundaries, crust_age or insolation");
+                        "'; use natural, elevation, temperature, precipitation, "
+                        "plates, boundaries, crust_age or insolation");
 }
 
 MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width) {
     return render_map(Terrain(atlas), layer, width);
 }
+
+namespace {
+
+constexpr double kTreeM = 14.0;
+
+// The height that light falls on: water is flat, and trees stand on the ground.
+double lit_height(const Pixel& px, MapLayer layer) {
+    const GroundPoint& g = px.ground;
+    if (g.water == Water::river || g.water == Water::lake)
+        return g.water_level_m;
+    if (layer == MapLayer::natural && g.water == Water::none)
+        return g.elevation_m + kTreeM * px.woods * px.crowns * step(0.02, 0.004, px.km);
+    return g.elevation_m;
+}
+
+}  // namespace
 
 MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width) {
     if (width < 16 || width > 16384)
@@ -161,15 +367,24 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width) {
         const std::size_t row = std::size_t{y} * width;
         for (uint32_t x = 0; x < width; ++x) {
             const std::size_t k = row + x;
-            const double dx = ground[row + (x + 1) % width].elevation_m -
-                              ground[row + (x + width - 1) % width].elevation_m;
-            const double dy = ground[y > 0 ? k - width : k].elevation_m -
-                              ground[y + 1 < height ? k + width : k].elevation_m;
-            const double steeper = exaggeration(km_per_row, ground[k].sea);
-            put(image, k,
-                paint(atlas, layer, ground[k],
-                      shade(dx / (2000.0 * km_per_column) * steeper,
-                            dy / (2000.0 * km_per_row) * steeper)));
+            const double dx = (ground[row + (x + 1) % width].elevation_m -
+                               ground[row + (x + width - 1) % width].elevation_m) /
+                              (2000.0 * km_per_column);
+            const double dy = (ground[y > 0 ? k - width : k].elevation_m -
+                               ground[y + 1 < height ? k + width : k].elevation_m) /
+                              (2000.0 * km_per_row);
+            Pixel px;
+            px.ground = ground[k];
+            px.km = km_per_row;
+            const double steeper = exaggeration(km_per_row, ground[k].water == Water::sea);
+            px.relief = shade(dx * steeper, dy * steeper);
+            const double lng = ((x + 0.5) * 360.0 / width - 180.0) * kPi / 180.0;
+            if (layer == MapLayer::natural)
+                add_plants(
+                    terrain,
+                    {std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng), std::sin(lat)},
+                    px);
+            put(image, k, paint(atlas, layer, px));
         }
     }
     return image;
@@ -181,6 +396,9 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view) {
     if (!(view.half_width > 0.0 && view.half_width <= 2.0) ||
         !(std::abs(view.latitude_deg) <= 90.0) || !std::isfinite(view.longitude_deg))
         throw WorldGenError("view must have a half width in (0, 2] and a real place");
+    if (view.top >= view.height || view.rows > view.height - view.top)
+        throw WorldGenError("view rows must lie inside its height");
+    const uint32_t rows = view.rows != 0 ? view.rows : view.height - view.top;
     const WorldAtlas& atlas = terrain.atlas();
     const double lat = view.latitude_deg * kPi / 180.0, lng = view.longitude_deg * kPi / 180.0;
     const Vec3 up{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng), std::sin(lat)};
@@ -190,52 +408,69 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view) {
     const double km = pixel * atlas.spec.planet.radius_km;
 
     // One pixel more on every side, for the slopes at the edge.
-    const std::size_t wide = view.width + std::size_t{2}, high = view.height + std::size_t{2};
-    std::vector<GroundPoint> ground(wide * high);
+    const std::size_t wide = view.width + std::size_t{2}, high = rows + std::size_t{2};
+    std::vector<Pixel> pixels(wide * high);
     std::vector<double> depth(wide * high, 0.0);  // towards the viewer; 0 beside the planet
+    const auto place = [&](std::size_t i, std::size_t j, double z) {
+        const double u = (static_cast<double>(i) - 0.5 * view.width - 0.5) * pixel;
+        const double v = (0.5 * view.height + 0.5 - view.top - static_cast<double>(j)) * pixel;
+        return up * z + east * u + north * v;
+    };
     uint32_t near = 0;
     for (std::size_t j = 0; j < high; ++j) {
-        const double v = (0.5 * view.height + 0.5 - static_cast<double>(j)) * pixel;
         for (std::size_t i = 0; i < wide; ++i) {
-            const double u = (static_cast<double>(i) - 0.5 * view.width - 0.5) * pixel;
-            const double left = 1.0 - u * u - v * v;
+            const Vec3 flat = place(i, j, 0.0);
+            const double left = 1.0 - dot(flat, flat);
             if (left <= 0.0)
                 continue;
             const std::size_t k = j * wide + i;
             depth[k] = std::sqrt(left);
-            const Vec3 d = up * depth[k] + east * u + north * v;
+            const Vec3 d = place(i, j, depth[k]);
             // Towards the edge of the disc a pixel covers more and more ground.
-            ground[k] =
-                terrain.at_direction(d.x, d.y, d.z, km / std::sqrt(std::max(depth[k], 0.05)), near);
-            near = ground[k].cell;
+            pixels[k].km = km / std::sqrt(std::max(depth[k], 0.05));
+            pixels[k].ground = terrain.at_direction(d.x, d.y, d.z, pixels[k].km, near);
+            near = pixels[k].ground.cell;
         }
     }
 
-    MapImage image{view.width, view.height,
-                   std::vector<uint8_t>(std::size_t{view.width} * view.height * 3)};
-    for (std::size_t y = 0; y < view.height; ++y) {
+    // Slopes along the picture, turned to slopes along the ground.
+    const auto slopes = [&](std::size_t i, std::size_t j, const auto& height_of) {
+        const std::size_t k = j * wide + i;
+        if (depth[k - 1] <= 0.0 || depth[k + 1] <= 0.0 || depth[k - wide] <= 0.0 ||
+            depth[k + wide] <= 0.0)
+            return Vec3{};
+        const double du = (height_of(pixels[k + 1]) - height_of(pixels[k - 1])) / (2000.0 * km);
+        const double dv =
+            (height_of(pixels[k - wide]) - height_of(pixels[k + wide])) / (2000.0 * km);
+        const Vec3 d = place(i, j, depth[k]);
+        const Vec3 to_east = normalized(cross({0.0, 0.0, 1.0}, d));
+        const Vec3 to_north = cross(d, to_east);
+        return Vec3{du * dot(to_east, east) + dv * dot(to_east, north),
+                    du * dot(to_north, east) + dv * dot(to_north, north), 0.0};
+    };
+    if (layer == MapLayer::natural) {
+        for (std::size_t j = 0; j < high; ++j) {
+            for (std::size_t i = 0; i < wide; ++i) {
+                Pixel& px = pixels[j * wide + i];
+                if (depth[j * wide + i] <= 0.0)
+                    continue;
+                add_plants(terrain, place(i, j, depth[j * wide + i]), px);
+            }
+        }
+    }
+
+    MapImage image{view.width, rows, std::vector<uint8_t>(std::size_t{view.width} * rows * 3)};
+    for (std::size_t y = 0; y < rows; ++y) {
         for (std::size_t x = 0; x < view.width; ++x) {
             const std::size_t k = (y + 1) * wide + x + 1;
             if (depth[k] <= 0.0)
                 continue;
-            double light = 1.0;
-            if (depth[k - 1] > 0.0 && depth[k + 1] > 0.0 && depth[k - wide] > 0.0 &&
-                depth[k + wide] > 0.0) {
-                // Slopes along the picture, turned to slopes along the ground.
-                const double du =
-                    (ground[k + 1].elevation_m - ground[k - 1].elevation_m) / (2000.0 * km);
-                const double dv =
-                    (ground[k - wide].elevation_m - ground[k + wide].elevation_m) / (2000.0 * km);
-                const double u = (static_cast<double>(x) + 0.5 - 0.5 * view.width) * pixel;
-                const double v = (0.5 * view.height - 0.5 - static_cast<double>(y)) * pixel;
-                const Vec3 d = up * depth[k] + east * u + north * v;
-                const Vec3 to_east = normalized(cross({0.0, 0.0, 1.0}, d));
-                const Vec3 to_north = cross(d, to_east);
-                const double steeper = exaggeration(km, ground[k].sea);
-                light = shade((du * dot(to_east, east) + dv * dot(to_east, north)) * steeper,
-                              (du * dot(to_north, east) + dv * dot(to_north, north)) * steeper);
-            }
-            put(image, y * view.width + x, paint(atlas, layer, ground[k], light));
+            Pixel& px = pixels[k];
+            const Vec3 fall =
+                slopes(x + 1, y + 1, [&](const Pixel& q) { return lit_height(q, layer); });
+            const double steeper = exaggeration(km, px.ground.water == Water::sea);
+            px.relief = shade(fall.x * steeper, fall.y * steeper);
+            put(image, y * view.width + x, paint(atlas, layer, px));
         }
     }
     return image;

@@ -98,21 +98,32 @@ NearestSource nearest_source(const Grid& grid, const std::vector<uint32_t>& sour
     // order in which the queue was filled. The key is the straight distance to
     // the source carried along, so a cell takes the nearest source its
     // neighbours know of.
+    // The straight line through the planet sorts the same and is quick to find.
+    const auto apart = [&grid](uint32_t a, uint32_t b) {
+        const Vec3 line = grid.center[a] - grid.center[b];
+        return dot(line, line);
+    };
+    std::vector<double> offered(grid.size(), kInfinity);
     using Entry = std::tuple<double, uint32_t, uint32_t>;
     std::priority_queue<Entry, std::vector<Entry>, std::greater<>> queue;
     for (const uint32_t s : sources)
         queue.emplace(0.0, s, s);
     while (!queue.empty()) {
-        const auto [distance, source, cell] = queue.top();
+        const auto [line, source, cell] = queue.top();
         queue.pop();
         if (out.source[cell] != kNoCell)
             continue;
-        out.distance[cell] = distance;
+        out.distance[cell] = grid.distance_km(source, cell);
         out.source[cell] = source;
         for (uint32_t k = grid.first_neighbor[cell]; k < grid.first_neighbor[cell + 1]; ++k) {
             const uint32_t next = grid.neighbor[k];
-            if (out.source[next] == kNoCell && allowed(cell, next))
-                queue.emplace(grid.distance_km(source, next), source, next);
+            if (out.source[next] != kNoCell || !allowed(cell, next))
+                continue;
+            const double offer = apart(source, next);
+            if (offer <= offered[next]) {  // on a tie the queue picks the lower source
+                offered[next] = offer;
+                queue.emplace(offer, source, next);
+            }
         }
     }
     return out;

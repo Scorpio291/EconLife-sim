@@ -148,7 +148,14 @@ TEST_CASE("worldgen: planet settings change the planet in the expected direction
         for (std::size_t i = 0; i < far.cell_count(); i += 97)
             REQUIRE_THAT(far.physical.insolation_wm2[i] * 4.0f,
                          WithinRel(earth.physical.insolation_wm2[i], 1e-5f));
-        REQUIRE(far.physical.elevation_m == earth.physical.elevation_m);
+        // The rock below does not depend on the sun. The height of the land does,
+        // because rain cuts valleys and a frozen planet has little of it.
+        REQUIRE(far.physical.crust_thickness_km == earth.physical.crust_thickness_km);
+        REQUIRE(far.physical.surface == earth.physical.surface);
+        for (std::size_t i = 0; i < far.cell_count(); ++i) {
+            if (far.physical.surface[i] == static_cast<uint8_t>(Surface::ocean))
+                REQUIRE(far.physical.elevation_m[i] == earth.physical.elevation_m[i]);
+        }
     }
     SECTION("more tilt brings more yearly sunlight to the poles") {
         WorldSpec spec = small_planet(3);

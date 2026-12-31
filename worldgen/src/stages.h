@@ -25,4 +25,11 @@ void build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
 // Fills insolation and the solar constant.
 void build_insolation(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
 
+// Fills temperature and precipitation. Reads elevation and insolation.
+void build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
+
+// Lets rain run off: lowers elevation where rivers cut, fills hollows, and fills
+// water_level, downstream and discharge.
+void build_rivers(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
+
 }  // namespace worldgen

@@ -18,7 +18,7 @@ done
 wait
 em++ $flags "$out"/obj/*.o -o "$out/generator.js" \
     -sSINGLE_FILE=1 -sMODULARIZE=1 -sEXPORT_NAME=createGenerator -sENVIRONMENT=worker,node \
-    -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1GB -sSTACK_SIZE=1MB \
+    -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=1MB \
     -sEXPORTED_FUNCTIONS=_wg_generate,_wg_text,_wg_map,_wg_view -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8
 rm -r "$out/obj"
 cp "$here/index.html" "$here/worker.js" "$out/"
