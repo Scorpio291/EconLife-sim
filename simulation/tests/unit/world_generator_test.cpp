@@ -3729,16 +3729,9 @@ TEST_CASE("WorldGeneratorConfig: default scenario params match spec section 11",
           "[world_gen][scenario]") {
     WorldGeneratorConfig config{};
 
-    CHECK(config.tectonic_plate_count == 6);
-    CHECK(config.landmass_fraction == 0.35f);
-    CHECK(config.climate_model == "full_koppen");
-    CHECK(config.prevailing_wind_direction == "westerly");
+    CHECK(config.tectonic_plate_count == 0);  // chosen from province_count
     CHECK(config.resource_abundance_scale == 1.0f);
-    CHECK(config.archipelago_probability == 0.08f);
-    CHECK(config.mountain_coverage_target == 0.20f);
-    CHECK(config.glaciation_intensity == 1.0f);
     CHECK(config.quantity_scale_factor == 1.0f);
-    CHECK(config.raster_resolution_override == -1);
     CHECK(config.planetary_body_ref == "earth_analog");
 }
 
@@ -3752,25 +3745,26 @@ TEST_CASE("WorldGeneratorConfig: load_from_json reads scenario file", "[world_ge
     "seed": 12345,
     "province_count": 12,
     "tectonic_plate_count": 8,
-    "landmass_fraction": 0.40,
+    "resource_abundance_scale": 1.5,
+    "quantity_scale_factor": 0.5,
     "commentary_depth": "minimal",
-    "planetary_body": "mars_analog"
+    "planetary_body": "home"
   },
   "planetary_bodies": [
     {
-      "id": "mars_analog",
-      "body_name": "Mars-analog",
+      "id": "home",
+      "body_name": "Homeworld",
       "body_type": "Terrestrial",
-      "radius_km": 3389.5,
-      "surface_gravity_ms2": 3.72,
-      "surface_pressure_kpa": 0.6,
-      "atmospheric_density_kgm3": 0.020,
-      "axial_tilt_degrees": 25.2,
-      "rotation_period_hours": 24.6,
-      "solar_distance_au": 1.52,
-      "magnetic_field_strength": 0.0,
+      "radius_km": 6371.0,
+      "surface_gravity_ms2": 9.81,
+      "surface_pressure_kpa": 101.3,
+      "atmospheric_density_kgm3": 1.225,
+      "axial_tilt_degrees": 23.4,
+      "rotation_period_hours": 24.0,
+      "solar_distance_au": 1.0,
+      "magnetic_field_strength": 1.0,
       "planet_age_gyr": 4.6,
-      "crustal_thickness_km": 50.0
+      "crustal_thickness_km": 35.0
     }
   ]
 })";
@@ -3783,22 +3777,19 @@ TEST_CASE("WorldGeneratorConfig: load_from_json reads scenario file", "[world_ge
     CHECK(config.seed == 12345);
     CHECK(config.province_count == 12);
     CHECK(config.tectonic_plate_count == 8);
-    CHECK(config.landmass_fraction == 0.40f);
+    CHECK(config.resource_abundance_scale == 1.5f);
+    CHECK(config.quantity_scale_factor == 0.5f);
     CHECK(config.commentary_depth == CommentaryDepth::minimal);
-    CHECK(config.planetary_body_ref == "mars_analog");
+    CHECK(config.planetary_body_ref == "home");
 
     // Planetary parameters loaded from matched body.
-    CHECK(config.planetary_params.body_name == "Mars-analog");
-    CHECK(config.planetary_params.surface_gravity_ms2 == 3.72f);
-    CHECK(config.planetary_params.surface_pressure_kpa == 0.6f);
-    CHECK(config.planetary_params.solar_distance_au == 1.52f);
-    CHECK(config.planetary_params.planet_age_gyr == 4.6f);
-    CHECK(config.planetary_params.crustal_thickness_km == 50.0f);
+    CHECK(config.planetary_params.body_name == "Homeworld");
+    CHECK(config.planetary_params.surface_gravity_ms2 == 9.81f);
 
     // Derived fields.
     CHECK_THAT(static_cast<double>(config.planetary_params.solar_constant_wm2),
-               Catch::Matchers::WithinAbs(1361.0 / (1.52 * 1.52), 1.0));
-    CHECK(config.planetary_params.hydrology_mode == HydrologyMode::PalaeoActive);
+               Catch::Matchers::WithinAbs(1361.0, 0.1));
+    CHECK(config.planetary_params.hydrology_mode == HydrologyMode::Active);
 
     // Cleanup.
     std::remove(path.c_str());

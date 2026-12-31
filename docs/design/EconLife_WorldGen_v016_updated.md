@@ -4795,6 +4795,25 @@ The pipeline outputs two files:
 
 `raster_resolution_override`: `null` = recommended res-7 raster. Set to `6` for faster generation on super-Earth scale worlds. No longer required to meet the sub-120s target for Earth or Mars analogs.
 
+**Implementation status (WG-01).** The example above is the target format. A setting that no
+generation stage reads is an error, never ignored: `WorldGeneratorConfig::load_from_json()`
+rejects the file and names every offending setting.
+
+| Setting | Status | Rule |
+|---|---|---|
+| `mode` | accepted | only `"procedural"` |
+| `seed`, `province_count`, `commentary_depth` | read | malformed values are rejected |
+| `tectonic_plate_count` | read | positive integer; omitted = chosen from `province_count` |
+| `resource_abundance_scale`, `quantity_scale_factor` | read | both multiply the tonnage of every deposit; sand, aggregate, sun and wind are 0–1 indices and are not scaled |
+| `planetary_body` + `planetary_bodies` | Earth's values only | no stage reads planetary parameters yet; any other value is rejected |
+| `landmass_fraction`, `climate_model`, `prevailing_wind_direction`, `archipelago_probability`, `mountain_coverage_target`, `glaciation_intensity`, `raster_resolution_override` | rejected | no stage implements them |
+| anything else | rejected | unknown setting |
+
+**Random streams.** Each stage draws from its own stream, a pure function of the world seed and a
+stable stage id (`core/world_gen/worldgen_streams.h`).
+[SCENARIO] When only `starting_era`, `npc_count` or `founding_seed_mode` changes, then terrain,
+climate, geology and every deposit field are identical.
+
 `commentary_depth`: `"full"` | `"minimal"` | `"none"`. Controls Stage 10 output depth. Default `"full"`. See Stage 10.6 for runtime budget by setting.
 
 ---
