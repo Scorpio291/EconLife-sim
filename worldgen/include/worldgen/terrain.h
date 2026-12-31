@@ -50,6 +50,9 @@ class Terrain {
     GroundPoint at_direction(double x, double y, double z, double spacing_km,
                              uint32_t near_cell = 0) const;
 
+    // The cell whose centre is nearest to a unit vector.
+    uint32_t nearest_cell(double x, double y, double z, uint32_t near_cell = 0) const;
+
     const WorldAtlas& atlas() const { return *atlas_; }
     double cell_spacing_km() const { return spacing_km_; }
 

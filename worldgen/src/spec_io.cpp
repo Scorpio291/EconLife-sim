@@ -93,6 +93,13 @@ std::vector<std::string> problems_with(const WorldSpec& spec) {
     range("surface.land_fraction", spec.surface.land_fraction, 0.02, 0.95);
     if (spec.surface.plate_count != 0)
         range("surface.plate_count", spec.surface.plate_count, 2, 100);
+    range("life.photosynthesis_myr_ago", spec.life.photosynthesis_myr_ago, 0.0, 4500.0);
+    // Both need the oxygen that photosynthesis makes.
+    range("life.sea_life_myr_ago", spec.life.sea_life_myr_ago, 0.0,
+          spec.life.photosynthesis_myr_ago);
+    range("life.land_plants_myr_ago", spec.life.land_plants_myr_ago, 0.0,
+          spec.life.photosynthesis_myr_ago);
+    range("resources.richness", spec.resources.richness, 0.01, 100.0);
     return out;
 }
 
@@ -132,6 +139,18 @@ WorldSpec spec_from_json(const std::string& text) {
         r.number("land_fraction", spec.surface.land_fraction);
         r.finish();
     }
+    if (const json* life = top.find("life")) {
+        Reader r(*life, "life", problems);
+        r.number("photosynthesis_myr_ago", spec.life.photosynthesis_myr_ago);
+        r.number("sea_life_myr_ago", spec.life.sea_life_myr_ago);
+        r.number("land_plants_myr_ago", spec.life.land_plants_myr_ago);
+        r.finish();
+    }
+    if (const json* resources = top.find("resources")) {
+        Reader r(*resources, "resources", problems);
+        r.number("richness", spec.resources.richness);
+        r.finish();
+    }
     top.finish();
     for (const std::string& p : problems_with(spec))
         problems.push_back(p);
@@ -154,6 +173,11 @@ std::string spec_to_json(const WorldSpec& spec) {
         {"surface",
          {{"plate_count", spec.surface.plate_count},
           {"land_fraction", spec.surface.land_fraction}}},
+        {"life",
+         {{"photosynthesis_myr_ago", spec.life.photosynthesis_myr_ago},
+          {"sea_life_myr_ago", spec.life.sea_life_myr_ago},
+          {"land_plants_myr_ago", spec.life.land_plants_myr_ago}}},
+        {"resources", {{"richness", spec.resources.richness}}},
     };
     return out.dump(2) + "\n";
 }

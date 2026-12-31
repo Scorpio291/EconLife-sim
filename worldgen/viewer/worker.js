@@ -9,7 +9,13 @@ onmessage = async ({data}) => {
     if (data.spec) {
       if (!g.ccall('wg_generate', 'number', ['string'], [data.spec]))
         throw new Error(g.ccall('wg_text', 'string'));
-      if (!data.helper) postMessage({id: data.id, final: data.final, summary: JSON.parse(g.ccall('wg_text', 'string'))});
+      if (!data.helper) {
+        const summary = JSON.parse(g.ccall('wg_text', 'string'));
+        const from = g.ccall('wg_deposits', 'number') / 4;
+        const deposits = new Float32Array(g.HEAPU8.buffer).slice(from, from + summary.deposits * 6);
+        const types = g.ccall('wg_deposit_types', 'string');
+        postMessage({id: data.id, final: data.final, summary, deposits, types}, [deposits.buffer]);
+      }
     }
     if (data.helper) return postMessage({id: data.id, helper: true});
     if (data.view) {

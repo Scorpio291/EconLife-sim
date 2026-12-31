@@ -10,11 +10,12 @@
 #include <string>
 #include <vector>
 
+#include "worldgen/geology.h"
 #include "worldgen/world_spec.h"
 
 namespace worldgen {
 
-inline constexpr uint32_t kAtlasSchemaVersion = 2;
+inline constexpr uint32_t kAtlasSchemaVersion = 3;
 
 // Stored values: append new ones at the end, never renumber.
 enum class CrustType : uint8_t { oceanic = 0, continental = 1 };
@@ -68,6 +69,23 @@ struct PhysicalLayer {
     // the ocean and at the lowest point of a basin without an outlet.
     std::vector<uint32_t> downstream;
     std::vector<float> discharge_m3s;  // yearly mean flow out of the cell
+    std::vector<uint8_t> rock;         // Rock at the surface
+    std::vector<float> rock_age_myr;   // since it was laid down, cooled or squeezed
+    std::vector<float> sediment_km;    // depth of layered rock
+    std::vector<uint16_t> setting;     // Setting bits
+};
+
+// Entry i of every column describes one deposit.
+struct DepositLayer {
+    std::vector<uint16_t> type;  // position in WorldAtlas::deposit_types
+    std::vector<uint32_t> cell;  // position in the physical columns
+    std::vector<double> latitude_deg;
+    std::vector<double> longitude_deg;
+    std::vector<double> ore_tonnes;  // rock to be dug; oil and gas: what can be recovered
+    std::vector<float> grade;        // mass fraction of the main commodity
+    std::vector<float> depth_m;      // to the top
+
+    std::size_t size() const { return type.size(); }
 };
 
 // Planet-wide results. Everything here follows from the spec.
@@ -90,6 +108,8 @@ struct WorldAtlas {
     WorldSpec spec;
     std::vector<Plate> plates;
     PhysicalLayer physical;
+    std::vector<DepositType> deposit_types;
+    DepositLayer deposits;
     PlanetSummary summary;
 
     std::size_t cell_count() const { return physical.cell.size(); }
@@ -102,13 +122,15 @@ struct WorldAtlas {
 // Identifies the contents: equal atlases have equal hashes.
 uint64_t content_hash(const WorldAtlas& atlas);
 
-// Writes manifest.json, plates.json and physical/<column>.bin, one little-endian
-// array per column, described in the manifest so any language can read them.
+// Writes manifest.json, plates.json, deposit_types.csv and one little-endian array
+// per column in physical/ and deposits/, described in the manifest so any language can read them.
 void save_atlas(const WorldAtlas& atlas, const std::string& directory);
 // Refuses missing files, unknown versions and contents that fail their hash.
 WorldAtlas load_atlas(const std::string& directory);
 
 // One row per cell, for spreadsheets and quick checks.
 void export_csv(const WorldAtlas& atlas, const std::string& file);
+// One row per deposit, with names instead of numbers.
+void export_deposits_csv(const WorldAtlas& atlas, const std::string& file);
 
 }  // namespace worldgen

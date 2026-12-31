@@ -32,12 +32,26 @@ struct SurfaceSpec {
     double land_fraction = 0.29;  // share of the surface that is not ocean
 };
 
+// When life learnt what leaves its mark in the rocks, in millions of years before
+// now. 0 = never. Earth's values, rounded.
+struct LifeSpec {
+    double photosynthesis_myr_ago = 3000.0;  // oxygen: iron and manganese beds
+    double sea_life_myr_ago = 600.0;         // oil, gas and phosphate
+    double land_plants_myr_ago = 400.0;      // coal and peat, and all that is green
+};
+
+struct ResourceSpec {
+    double richness = 1.0;  // scales every tonnage; never adds a deposit
+};
+
 struct WorldSpec {
     uint32_t schema_version = kSpecSchemaVersion;
     uint64_t seed = 1;
     int base_resolution = 3;  // H3 resolution of the stored planet
     PlanetSpec planet;
     SurfaceSpec surface;
+    LifeSpec life;
+    ResourceSpec resources;
 };
 
 // Throws WorldGenError when any value is outside what the stages can model.

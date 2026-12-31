@@ -33,6 +33,8 @@ enum class Stage : uint64_t {
     river_course = 18,
     gullies = 19,
     ground_cover = 20,
+    rock = 21,
+    deposits = 22,
 };
 
 inline uint64_t mix(uint64_t x) {  // SplitMix64 finaliser

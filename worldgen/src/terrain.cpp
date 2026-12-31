@@ -131,10 +131,8 @@ GroundPoint Terrain::at(double latitude_deg, double longitude_deg, double spacin
                         spacing_km, near_cell);
 }
 
-GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_km,
-                                  uint32_t near_cell) const {
+uint32_t Terrain::nearest_cell(double x, double y, double z, uint32_t near_cell) const {
     const Vec3 point{x, y, z};
-    GroundPoint out;
     // Walk to the nearest centre, always to the closest neighbour.
     uint32_t cell = near_cell;
     double best = dot(point, vec(center_[cell]));
@@ -149,6 +147,14 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
             }
         }
     }
+    return cell;
+}
+
+GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_km,
+                                  uint32_t near_cell) const {
+    const Vec3 point{x, y, z};
+    GroundPoint out;
+    const uint32_t cell = nearest_cell(x, y, z, near_cell);
     out.cell = cell;
 
     // Each cell carries its own height and slope; close to a centre that cell

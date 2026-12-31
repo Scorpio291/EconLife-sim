@@ -103,6 +103,8 @@ struct Pixel {
     double grain = 0.0;    // -1..1, tufts, stones and bare spots
     double crowns = 0.0;   // height of trees, 0..1
     double woods = 0.0;    // share of the pixel under trees
+    uint32_t rock_cell = 0;
+    double life = 1.0;  // 0 on a planet without land plants
 };
 
 double wood_share(const GroundPoint& g) {
@@ -126,7 +128,7 @@ Color ground_color(const Pixel& px) {
         return mixed(c, {226, 236, 242}, 0.92 * ice);
     }
     const double lush =
-        growth(g.temperature_c, g.precipitation_mm * (1.0 + 0.2 * px.patches)).both();
+        px.life * growth(g.temperature_c, g.precipitation_mm * (1.0 + 0.2 * px.patches)).both();
     const Color sand = mixed({206, 178, 132}, {184, 142, 100}, 0.5 + 0.5 * px.patches);
     const Color steppe{160, 154, 98};
     const Color meadow = mixed({122, 138, 72}, {104, 132, 62}, 0.5 + 0.5 * px.patches);
@@ -153,7 +155,7 @@ Color ground_color(const Pixel& px) {
             (g.river_distance_km - 0.5 * g.river_width_km) / (0.15 + 3.0 * g.river_width_km);
         c = mixed(c, {86, 116, 58},
                   0.75 * std::exp(-beside * beside) * step(0.0, 6.0, g.temperature_c) *
-                      (1.0 - step(0.3, 0.6, lush)));
+                      (1.0 - step(0.3, 0.6, lush)) * px.life);
     }
     if (g.elevation_m < 4.0 && g.elevation_m > -5.0)  // beach
         c = mixed(c, {214, 200, 160},
@@ -202,6 +204,17 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
             color = ramp(kRain, ground.precipitation_mm);
             light = sea ? 0.7 : 0.4 + 0.6 * px.relief;
             break;
+        case MapLayer::rocks: {
+            static constexpr std::array<Color, 6> kRocks = {{{70, 84, 104},
+                                                             {196, 128, 122},
+                                                             {140, 112, 164},
+                                                             {206, 82, 52},
+                                                             {214, 186, 116},
+                                                             {128, 178, 196}}};
+            color = kRocks[p.rock[px.rock_cell]];
+            light = sea ? 0.45 + 0.2 * px.relief : 0.35 + 0.65 * px.relief;
+            break;
+        }
         case MapLayer::plates: {
             const uint64_t h = mix(uint64_t{p.plate[i]} + 17);
             for (std::size_t c = 0; c < 3; ++c)
@@ -234,11 +247,25 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
     for (double& c : color)
         c = std::clamp(c * light, 0.0, 255.0);
     if (layer == MapLayer::natural || layer == MapLayer::elevation ||
-        layer == MapLayer::precipitation) {
+        layer == MapLayer::precipitation || layer == MapLayer::rocks) {
         const Color ink = layer == MapLayer::natural ? Color{36, 78, 98} : Color{52, 112, 168};
         color = mixed(color, ink, river_ink(ground, px.km));
     }
     return color;
+}
+
+// Rock changes along uneven lines, not along the edges of cells.
+uint32_t rock_cell(const Terrain& terrain, const Vec3& at, const Pixel& px) {
+    const double cell = terrain.cell_spacing_km();
+    const Vec3 p = at * (terrain.atlas().spec.planet.radius_km / (1.6 * cell));
+    const int octaves = visible_octaves(1.6 * cell, px.km, 9);
+    const auto shift = [&](double part) {
+        return 0.55 * cell / terrain.atlas().spec.planet.radius_km *
+               fractal_noise(terrain.atlas().spec.seed, Stage::rock, p + Vec3{part, 0.0, -part},
+                             octaves, 0.6);
+    };
+    const Vec3 moved = normalized(at + Vec3{shift(5.3), shift(17.9), shift(31.1)});
+    return terrain.nearest_cell(moved.x, moved.y, moved.z, px.ground.cell);
 }
 
 // Undergrowth, woods and single trees. They are part of the picture, not of the
@@ -267,7 +294,9 @@ void add_plants(const Terrain& terrain, const Vec3& at, Pixel& px) {
                         octave_noise(seed, Stage::ground_cover, 200 + static_cast<uint64_t>(o),
                                      at * (radius / wave));
     }
-    const double share = wood_share(px.ground);
+    const bool green = terrain.atlas().spec.life.land_plants_myr_ago > 0.0;
+    px.life = green ? 1.0 : 0.0;
+    const double share = green ? wood_share(px.ground) : 0.0;
     double groves = 0.0;
     for (int o = 0; o < 3; ++o) {
         const double wave = 0.5 / std::pow(3.0, o);
@@ -314,11 +343,13 @@ MapLayer map_layer_from_name(const std::string& name) {
         return MapLayer::natural;
     if (name == "temperature")
         return MapLayer::temperature;
+    if (name == "rocks")
+        return MapLayer::rocks;
     if (name == "precipitation")
         return MapLayer::precipitation;
     throw WorldGenError("unknown map layer '" + name +
                         "'; use natural, elevation, temperature, precipitation, "
-                        "plates, boundaries, crust_age or insolation");
+                        "rocks, plates, boundaries, crust_age or insolation");
 }
 
 MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width) {
@@ -379,11 +410,12 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width) {
             const double steeper = exaggeration(km_per_row, ground[k].water == Water::sea);
             px.relief = shade(dx * steeper, dy * steeper);
             const double lng = ((x + 0.5) * 360.0 / width - 180.0) * kPi / 180.0;
+            const Vec3 at{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng),
+                          std::sin(lat)};
             if (layer == MapLayer::natural)
-                add_plants(
-                    terrain,
-                    {std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng), std::sin(lat)},
-                    px);
+                add_plants(terrain, at, px);
+            if (layer == MapLayer::rocks)
+                px.rock_cell = rock_cell(terrain, at, px);
             put(image, k, paint(atlas, layer, px));
         }
     }
@@ -448,13 +480,17 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view) {
         return Vec3{du * dot(to_east, east) + dv * dot(to_east, north),
                     du * dot(to_north, east) + dv * dot(to_north, north), 0.0};
     };
-    if (layer == MapLayer::natural) {
+    if (layer == MapLayer::natural || layer == MapLayer::rocks) {
         for (std::size_t j = 0; j < high; ++j) {
             for (std::size_t i = 0; i < wide; ++i) {
                 Pixel& px = pixels[j * wide + i];
                 if (depth[j * wide + i] <= 0.0)
                     continue;
-                add_plants(terrain, place(i, j, depth[j * wide + i]), px);
+                const Vec3 at = place(i, j, depth[j * wide + i]);
+                if (layer == MapLayer::natural)
+                    add_plants(terrain, at, px);
+                else
+                    px.rock_cell = rock_cell(terrain, at, px);
             }
         }
     }

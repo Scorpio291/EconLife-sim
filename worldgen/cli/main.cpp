@@ -17,14 +17,17 @@ namespace {
 
 constexpr const char* kUsage =
     "worldgen generate --out DIR [--spec FILE] [--seed N] [--resolution N]\n"
+    "                  [--deposit-types FILE.csv]\n"
     "worldgen info DIR\n"
     "worldgen map DIR --out FILE.png [--layer NAME] [--width N]\n"
     "worldgen view DIR --out FILE.png --at LAT,LNG --across KM [--layer NAME] [--width N]\n"
     "worldgen csv DIR --out FILE.csv\n"
+    "worldgen deposits DIR --out FILE.csv\n"
+    "worldgen deposit-types            print the list of deposit types\n"
     "worldgen spec                     print the default settings\n"
     "\n"
-    "layers: natural, elevation, temperature, precipitation, plates, boundaries,\n"
-    "        crust_age, insolation\n";
+    "layers: natural, elevation, temperature, precipitation, rocks, plates,\n"
+    "        boundaries, crust_age, insolation\n";
 
 struct Arguments {
     std::string command;
@@ -58,18 +61,25 @@ double number(const std::string& name, const char*& at) {
 
 Arguments parse(int argc, char** argv) {
     static const std::map<std::string, std::string> kAllowed = {
-        {"generate", " out spec seed resolution "}, {"info", " "},    {"map", " out layer width "},
-        {"view", " out at across layer width "},    {"csv", " out "}, {"spec", " "},
+        {"generate", " out spec seed resolution deposit-types "},
+        {"info", " "},
+        {"map", " out layer width "},
+        {"view", " out at across layer width "},
+        {"csv", " out "},
+        {"deposits", " out "},
+        {"deposit-types", " "},
+        {"spec", " "},
     };
     Arguments a;
     a.command = argv[1];
     const auto allowed = kAllowed.find(a.command);
     if (allowed == kAllowed.end())
         throw worldgen::WorldGenError("unknown command '" + a.command + "'\n\n" + kUsage);
+    const bool takes_directory =
+        a.command != "generate" && a.command != "spec" && a.command != "deposit-types";
     for (int i = 2; i < argc; ++i) {
         const std::string word = argv[i];
         if (word.rfind("--", 0) != 0) {
-            const bool takes_directory = a.command != "generate" && a.command != "spec";
             if (!takes_directory || !a.directory.empty())
                 throw worldgen::WorldGenError("unexpected argument '" + word + "'");
             a.directory = word;
@@ -82,9 +92,35 @@ Arguments parse(int argc, char** argv) {
             throw worldgen::WorldGenError(word + " needs a value");
         a.options[name] = argv[++i];
     }
-    if (a.command != "generate" && a.command != "spec" && a.directory.empty())
+    if (takes_directory && a.directory.empty())
         throw worldgen::WorldGenError(a.command + " needs the folder of a generated world");
     return a;
+}
+
+std::string contents(const std::string& file) {
+    std::ifstream in(file);
+    if (!in)
+        throw worldgen::WorldGenError("cannot read " + file);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+// What the planet holds of each commodity, by-products included.
+void print_resources(const worldgen::WorldAtlas& atlas) {
+    std::map<std::string, std::pair<std::size_t, double>> found;
+    const worldgen::DepositLayer& d = atlas.deposits;
+    for (std::size_t i = 0; i < d.size(); ++i) {
+        const worldgen::DepositType& type = atlas.deposit_types[d.type[i]];
+        std::pair<std::size_t, double>& main = found[type.commodity];
+        ++main.first;
+        main.second += d.ore_tonnes[i] * static_cast<double>(d.grade[i]);
+        for (const worldgen::ByProduct& b : type.by_products)
+            found[b.commodity].second += d.ore_tonnes[i] * b.grade;
+    }
+    std::printf("\n%-16s %9s %14s\n", "commodity", "deposits", "tonnes");
+    for (const auto& [name, sum] : found)
+        std::printf("%-16s %9zu %14.3g\n", name.c_str(), sum.first, sum.second);
 }
 
 void print_info(const worldgen::WorldAtlas& atlas) {
@@ -105,6 +141,7 @@ void print_info(const worldgen::WorldAtlas& atlas) {
     std::printf("largest river    %.0f m3/s\n", s.largest_river_m3s);
     std::printf("content hash     %016llx\n",
                 static_cast<unsigned long long>(worldgen::content_hash(atlas)));
+    print_resources(atlas);
 }
 
 int run(int argc, char** argv) {
@@ -113,16 +150,15 @@ int run(int argc, char** argv) {
         std::cout << worldgen::spec_to_json(worldgen::WorldSpec{});
         return 0;
     }
+    if (a.command == "deposit-types") {
+        std::cout << worldgen::deposit_types_to_csv(worldgen::default_deposit_types());
+        return 0;
+    }
     if (a.command == "generate") {
         const std::string out = a.need("out");
         worldgen::WorldSpec spec;
         if (a.options.count("spec") != 0) {
-            std::ifstream in(a.need("spec"));
-            if (!in)
-                throw worldgen::WorldGenError("cannot read " + a.need("spec"));
-            std::ostringstream text;
-            text << in.rdbuf();
-            spec = worldgen::spec_from_json(text.str());
+            spec = worldgen::spec_from_json(contents(a.need("spec")));
         }
         if (a.options.count("seed") != 0)
             spec.seed = whole_number("seed", a.need("seed"));
@@ -130,7 +166,10 @@ int run(int argc, char** argv) {
             const uint64_t r = whole_number("resolution", a.need("resolution"));
             spec.base_resolution = r > 15 ? 16 : static_cast<int>(r);  // validate() refuses it
         }
-        const worldgen::WorldAtlas atlas = worldgen::generate(spec);
+        const worldgen::WorldAtlas atlas = worldgen::generate(
+            spec, a.options.count("deposit-types") != 0
+                      ? worldgen::deposit_types_from_csv(contents(a.need("deposit-types")))
+                      : worldgen::default_deposit_types());
         worldgen::save_atlas(atlas, out);
         print_info(atlas);
         return 0;
@@ -138,6 +177,8 @@ int run(int argc, char** argv) {
     const worldgen::WorldAtlas atlas = worldgen::load_atlas(a.directory);
     if (a.command == "info") {
         print_info(atlas);
+    } else if (a.command == "deposits") {
+        worldgen::export_deposits_csv(atlas, a.need("out"));
     } else if (a.command == "csv") {
         worldgen::export_csv(atlas, a.need("out"));
     } else {

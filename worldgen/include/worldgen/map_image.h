@@ -18,6 +18,7 @@ enum class MapLayer : uint8_t {
     natural,  // the colours of the ground as seen from above
     temperature,
     precipitation,
+    rocks,  // the kind of rock at the surface
 };
 
 // Accepts the enum's names. Throws WorldGenError for anything else.

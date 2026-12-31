@@ -6,6 +6,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "worldgen/generator.h"
 #include "worldgen/map_image.h"
@@ -14,6 +15,7 @@ namespace {
 worldgen::WorldAtlas g_atlas;
 std::optional<worldgen::Terrain> g_terrain;
 worldgen::MapImage g_image;
+std::vector<float> g_deposits;
 std::string g_text;
 }  // namespace
 
@@ -33,7 +35,8 @@ int wg_generate(const char* spec_json) {
             << ",\"mean_land\":" << s.mean_land_elevation_m
             << ",\"warmth\":" << s.mean_temperature_c
             << ",\"rain\":" << s.mean_land_precipitation_mm << ",\"river\":" << s.largest_river_m3s
-            << ",\"hash\":\"" << std::hex << worldgen::content_hash(g_atlas) << "\"}";
+            << ",\"deposits\":" << g_atlas.deposits.size() << ",\"hash\":\"" << std::hex
+            << worldgen::content_hash(g_atlas) << "\"}";
         g_text = out.str();
         return 1;
     } catch (const std::exception& e) {
@@ -43,6 +46,26 @@ int wg_generate(const char* spec_json) {
 }
 
 const char* wg_text() {
+    return g_text.c_str();
+}
+
+// Six numbers for each deposit: latitude, longitude, type, million tonnes of ore,
+// grade and depth in metres. wg_generate() tells how many there are.
+const float* wg_deposits() {
+    const worldgen::DepositLayer& d = g_atlas.deposits;
+    g_deposits.clear();
+    for (std::size_t i = 0; i < d.size(); ++i) {
+        for (const float v :
+             {static_cast<float>(d.latitude_deg[i]), static_cast<float>(d.longitude_deg[i]),
+              static_cast<float>(d.type[i]), static_cast<float>(d.ore_tonnes[i] / 1.0e6),
+              d.grade[i], d.depth_m[i]})
+            g_deposits.push_back(v);
+    }
+    return g_deposits.data();
+}
+
+const char* wg_deposit_types() {
+    g_text = worldgen::deposit_types_to_csv(g_atlas.deposit_types);
     return g_text.c_str();
 }
 

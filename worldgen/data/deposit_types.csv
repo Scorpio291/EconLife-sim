@@ -1,0 +1,49 @@
+# The kinds of deposit the generator knows, one a line. Add a line to add a kind.
+#
+# A deposit forms where the ground has any of `settings` and any of `rocks`
+# (empty: any), within the age range, under at least `min_sediment_km`.
+#   by_products    commodity:percent of the ore, separated by |
+#   where          land, shelf (land and shallow sea) or any
+#   life           none, or what had to live before the rock was laid down:
+#                  photosynthesis, sea_life or land_plants
+#   per_million_km2  how many form in each million km2 of the right ground
+#   median_mt      ore, million tonnes; oil and gas: what can be recovered
+#   grade_pct      of the main commodity in the ore
+#   *_spread       standard deviation of the base-10 logarithm
+# Sizes and grades are round typical values. README.md says what they were checked against.
+key,name,commodity,by_products,settings,rocks,where,life,min_age_myr,max_age_myr,min_sediment_km,per_million_km2,median_mt,tonnes_spread,grade_pct,grade_spread,min_depth_m,max_depth_m
+banded_iron,Banded iron formation,iron,,stable_interior|old_belt,shield|folded|sandstone,land,photosynthesis,1800,3000,0,14,200,0.9,45,0.08,0,300
+bog_iron,Bog iron,iron,,bog,,land,none,0,,0,150,0.01,0.7,35,0.08,0,3
+skarn_iron,Iron skarn,iron,copper:0.1,volcanic_arc|mountain_belt,volcanic|folded|limestone,land,none,0,,0,25,8,0.7,48,0.07,0,500
+porphyry_copper,Porphyry copper,copper,molybdenum:0.012|gold:0.00002|silver:0.0002,volcanic_arc,volcanic,land,none,0,,0,260,150,0.6,0.5,0.15,0,1000
+massive_sulfide,Volcanic massive sulfide,copper,zinc:2.5|lead:0.6|silver:0.003|gold:0.00005,volcanic_arc|old_belt,volcanic|folded,land,none,0,,0,40,2,0.8,1.4,0.25,0,800
+sediment_copper,Sediment-hosted copper,copper,cobalt:0.1|silver:0.001,rift|stable_interior,sandstone,land,photosynthesis,0,2400,0.5,12,25,0.8,2.1,0.2,0,1000
+sea_floor_sulfide,Sea-floor massive sulfide,copper,zinc:4|gold:0.0002,spreading_ridge,,any,none,0,,0,60,0.1,0.8,3,0.25,0,10
+gold_quartz,Gold-quartz veins,gold,silver:0.0002,mountain_belt|old_belt,folded|shield,land,none,0,,0,90,0.3,1.1,0.0012,0.25,0,1500
+epithermal_gold,Epithermal gold and silver,gold,silver:0.01,volcanic_arc,volcanic,land,none,0,100,0,70,2,0.8,0.0004,0.3,0,500
+placer_gold,Gold-bearing river gravel,gold,,river_gravel,,land,none,0,,0,350,0.5,0.9,0.00003,0.35,0,20
+lead_zinc_shale,Lead and zinc in shale,zinc,lead:3|silver:0.004,rift|old_belt,sandstone|folded,land,none,0,2000,0.3,12,15,0.7,6,0.2,0,1000
+lead_zinc_limestone,Lead and zinc in limestone,zinc,lead:1.5|silver:0.0005,foreland|stable_interior|mountain_belt,limestone,land,sea_life,0,,0,60,10,0.8,4,0.2,0,600
+tin_granite,Tin veins in granite,tin,tungsten:0.05,mountain_belt|old_belt,folded,land,none,0,,0,30,3,0.8,0.5,0.25,0,600
+placer_tin,Tin-bearing river gravel,tin,,river_gravel,,land,none,0,,0,40,5,0.8,0.03,0.25,0,30
+tungsten_skarn,Tungsten skarn,tungsten,copper:0.05,mountain_belt|volcanic_arc,folded|limestone|volcanic,land,none,0,,0,15,1.5,0.7,0.6,0.2,0,600
+nickel_sulfide,Nickel sulfide,nickel,copper:0.6|cobalt:0.05|platinum_group:0.00005,stable_interior|old_belt|rift,shield|folded,land,none,500,,0,15,4,0.9,1,0.25,0,1200
+nickel_laterite,Nickel laterite,nickel,cobalt:0.06,weathered,folded|volcanic,land,none,0,,0,70,40,0.5,1.3,0.1,0,40
+layered_intrusion,Layered intrusion,chromium,platinum_group:0.0004|nickel:0.1,stable_interior,shield,land,none,1000,,0,1,150,0.8,28,0.08,0,1500
+bauxite,Bauxite,aluminium,,weathered,shield|sandstone|limestone|volcanic,land,land_plants,0,,0,24,40,0.7,24,0.06,0,20
+manganese_beds,Manganese beds,manganese,,stable_interior|margin,sandstone|limestone,land,photosynthesis,0,2500,0.3,12,15,0.9,32,0.12,0,300
+uranium_sandstone,Uranium in sandstone,uranium,vanadium:0.1,stable_interior|foreland,sandstone,land,land_plants,0,,0.5,12,1.5,0.7,0.15,0.25,0,600
+rare_earth_carbonatite,Carbonatite,rare_earths,niobium:0.3|phosphate_rock:5,rift|stable_interior,shield|sandstone|volcanic,land,none,0,,0,5,20,0.8,2,0.3,0,400
+diamond_pipe,Diamond pipe,diamond,,stable_interior,shield|sandstone|limestone,land,none,1500,,0,20,25,0.7,0.00001,0.4,0,800
+lithium_pegmatite,Lithium pegmatite,lithium,tin:0.03|tantalum:0.01,old_belt|stable_interior,folded|shield,land,none,300,,0,6,10,0.7,0.6,0.12,0,400
+lithium_brine,Lithium brine,lithium,potash:0.6,salt_basin,,land,none,0,,0,40,800,0.6,0.05,0.25,0,300
+rock_salt,Rock salt,salt,gypsum:3,rift|margin|foreland|stable_interior,sandstone|limestone,shelf,none,0,1000,1,45,3000,0.8,92,0.01,50,3000
+salt_flat,Salt flat,salt,gypsum:5|borate:0.2,salt_basin,,land,none,0,,0,200,60,0.8,80,0.03,0,20
+potash_beds,Potash beds,potash,salt:55,rift|stable_interior|foreland,sandstone|limestone,shelf,none,0,600,1.5,4,800,0.7,18,0.1,300,2000
+phosphate_beds,Phosphate beds,phosphate_rock,uranium:0.01,margin|stable_interior,sandstone|limestone,shelf,sea_life,0,,0.4,5,350,0.7,70,0.05,0,400
+native_sulfur,Volcanic sulfur,sulfur,,volcanic_arc|hot_spot,volcanic,land,none,0,20,0,30,2,0.8,30,0.15,0,200
+coal,Coal seams,coal,,foreland|stable_interior|rift|margin,sandstone,shelf,land_plants,0,,0.7,90,400,0.9,85,0.04,0,1500
+lignite,Lignite,coal,,foreland|stable_interior|rift|margin,sandstone,land,land_plants,0,100,0.4,90,200,0.8,45,0.08,0,200
+peat,Peat,peat,,bog,,land,land_plants,0,,0,400,2,0.8,95,0.01,0,5
+oil_field,Oil field,oil,gas:12,foreland|rift|margin,sandstone|limestone,shelf,sea_life,0,,2,150,6,1.0,100,0,600,4500
+gas_field,Gas field,gas,,foreland|rift|margin,sandstone|limestone,shelf,sea_life,0,,2.5,110,5,1.0,100,0,1000,6000

@@ -223,7 +223,7 @@ double flood(const Grid& grid, const std::vector<double>& height, double level, 
 
 }  // namespace
 
-void build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
+Traces build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
     PhysicalLayer& layer = atlas.physical;
     const std::size_t n = grid.size();
     const uint64_t seed = spec.seed;
@@ -309,6 +309,11 @@ void build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
     const int fine_octaves = octaves(450.0, 5);
 
     layer.crust_thickness_km.resize(n);
+    Traces traces;
+    for (std::vector<double>* t : {&traces.arc, &traces.squeezed, &traces.old_belt,
+                                   &traces.stretched, &traces.foreland, &traces.margin})
+        t->assign(n, 0.0);
+    traces.plume_km = plume;
     std::vector<double> height(n);  // km above an arbitrary common level
     for (uint32_t i = 0; i < n; ++i) {
         const auto noise_at = [&](double wavelength_km) {
@@ -332,7 +337,8 @@ void build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
                     kMarginWidthKm *
                     std::exp(1.5 * fractal_noise(seed, Stage::margin_shape, noise_at(1800.0),
                                                  margin_octaves, 0.6));
-                thickness -= kMarginThinningKm * std::exp(-to_sea_floor.distance[i] / margin_width);
+                traces.margin[i] = std::exp(-to_sea_floor.distance[i] / margin_width);
+                thickness -= kMarginThinningKm * traces.margin[i];
             }
             thickness += 4.0 * fractal_noise(seed, Stage::crust_thickness, noise_at(2200.0),
                                              thickness_octaves, 0.55);
@@ -342,7 +348,8 @@ void build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
             const double kept = 1.0 / (1.0 + std::exp(-9.0 * (region - 0.05)));
             const double old_belt = ridged_noise(seed, Stage::old_mountains,
                                                  warped(seed, noise_at(3000.0), 0.3), old_octaves);
-            thickness += 11.0 * kept * std::pow(old_belt, 2.5) * texture;
+            traces.old_belt[i] = kept * std::pow(old_belt, 2.5) * texture;
+            thickness += 11.0 * traces.old_belt[i];
 
             // Squeezing a belt of width W by S thickens its crust by S / W.
             double thickened = 0.0;
@@ -362,16 +369,20 @@ void build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
                 const double shortening = upper_speed[i] * kSubductionMyr * kUpperPlateShortening;
                 const double strain = shortening / half_width;
                 thickened += thickness * strain * bell(d, half_width);
+                traces.arc[i] = bell(d, 0.6 * half_width);
                 edge += std::min(1.0, strain) * bell(d - 2.0 * half_width, 0.5 * half_width);
             }
             const double raised = supported(thickened * texture * kContinentalFloat);
+            traces.squeezed[i] = raised / strength_limit_km;
+            traces.foreland[i] = edge;
             double thinned = 0.0;
             if (rift.source[i] != kNoCell) {
                 const double half_width = kRiftHalfWidthKm * width;
                 const double stretch =
                     1.0 + rift_speed[i] * kRiftMyr / (2.0 * half_width) *
                               bell(rift.distance[i] + 0.6 * wander_km, half_width);
-                thinned = thickness * (1.0 - 1.0 / stretch);
+                traces.stretched[i] = 1.0 - 1.0 / stretch;
+                thinned = thickness * traces.stretched[i];
             }
             h = (thickness - thinned) * kContinentalFloat + raised - kForelandDepthKm * edge;
             thickness += raised / kContinentalFloat - thinned;
@@ -394,6 +405,7 @@ void build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
                 const double pile = 1.7 * chain * kArcHeightKm *
                                     bell(upper.distance[i] + 0.35 * wander_km - kCordilleraOffsetKm,
                                          kArcHalfWidthKm);
+                traces.arc[i] = std::min(1.0, pile / kArcHeightKm);
                 h += pile;
                 thickness += pile / kOceanicFloat;
             }
@@ -452,6 +464,7 @@ void build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
     }
     s.mean_land_elevation_m =
         ocean_area < total_area ? land_height / (total_area - ocean_area) : 0.0;
+    return traces;
 }
 
 }  // namespace worldgen

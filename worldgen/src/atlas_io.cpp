@@ -43,6 +43,21 @@ void for_each_column(Layer& p, Visitor&& visit) {
     visit("water_level_m", p.water_level_m);
     visit("downstream", p.downstream);
     visit("discharge_m3s", p.discharge_m3s);
+    visit("rock", p.rock);
+    visit("rock_age_myr", p.rock_age_myr);
+    visit("sediment_km", p.sediment_km);
+    visit("setting", p.setting);
+}
+
+template <typename Layer, typename Visitor>
+void for_each_deposit_column(Layer& d, Visitor&& visit) {
+    visit("type", d.type);
+    visit("cell", d.cell);
+    visit("latitude_deg", d.latitude_deg);
+    visit("longitude_deg", d.longitude_deg);
+    visit("ore_tonnes", d.ore_tonnes);
+    visit("grade", d.grade);
+    visit("depth_m", d.depth_m);
 }
 
 template <typename T>
@@ -137,12 +152,15 @@ uint64_t content_hash(const WorldAtlas& atlas) {
     hash.add(spec_to_json(atlas.spec));
     hash.add(plates_json(atlas).dump());
     hash.add(summary_json(atlas.summary).dump());
-    for_each_column(atlas.physical, [&](const char* name, const auto& column) {
+    hash.add(deposit_types_to_csv(atlas.deposit_types));
+    const auto add = [&](const char* name, const auto& column) {
         using T = typename std::decay_t<decltype(column)>::value_type;
         hash.add(name);
         hash.add(type_name<T>());
         hash.add(column.data(), column.size() * sizeof(T));
-    });
+    };
+    for_each_column(atlas.physical, add);
+    for_each_deposit_column(atlas.deposits, add);
     return hash.value();
 }
 
@@ -150,16 +168,25 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
     const fs::path root(directory);
     std::error_code error;
     fs::create_directories(root / "physical", error);
+    if (!error)
+        fs::create_directories(root / "deposits", error);
     if (error)
         throw WorldGenError("cannot create " + root.string() + ": " + error.message());
 
-    json columns = json::array();
-    for_each_column(atlas.physical, [&](const char* name, const auto& column) {
-        using T = typename std::decay_t<decltype(column)>::value_type;
-        const std::string file = std::string("physical/") + name + ".bin";
-        write_file(root / file, column.data(), column.size() * sizeof(T));
-        columns.push_back({{"name", name}, {"type", type_name<T>()}, {"file", file}});
-    });
+    json layers;
+    const auto save = [&](const char* folder) {
+        layers[folder] = json::array();
+        return [&, folder](const char* name, const auto& column) {
+            using T = typename std::decay_t<decltype(column)>::value_type;
+            const std::string file = std::string(folder) + "/" + name + ".bin";
+            write_file(root / file, column.data(), column.size() * sizeof(T));
+            layers[folder].push_back({{"name", name}, {"type", type_name<T>()}, {"file", file}});
+        };
+    };
+    for_each_column(atlas.physical, save("physical"));
+    for_each_deposit_column(atlas.deposits, save("deposits"));
+    const std::string types = deposit_types_to_csv(atlas.deposit_types);
+    write_file(root / "deposit_types.csv", types.data(), types.size());
     const std::string plates = plates_json(atlas).dump(2) + "\n";
     write_file(root / "plates.json", plates.data(), plates.size());
 
@@ -168,13 +195,16 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
         {"schema_version", atlas.schema_version},
         {"content_hash", hex(content_hash(atlas))},
         {"cell_count", atlas.cell_count()},
+        {"deposit_count", atlas.deposits.size()},
         {"byte_order", "little"},
         {"spec", json::parse(spec_to_json(atlas.spec))},
         {"summary", summary_json(atlas.summary)},
-        {"layers", {{"physical", columns}}},
+        {"layers", layers},
         {"codes",
          {{"crust", {"oceanic", "continental"}},
           {"surface", {"ocean", "land", "basin"}},
+          {"rock", rock_names()},
+          {"setting_bits", setting_names()},
           {"boundary",
            {"none", "divergent", "transform", "collision", "subduction_upper",
             "subduction_lower"}}}},
@@ -221,16 +251,27 @@ WorldAtlas load_atlas(const std::string& directory) {
         }
         // File names come from this list, never from the manifest, so a manifest
         // cannot point the loader outside its own folder.
-        for_each_column(atlas.physical, [&](const char* name, auto& column) {
-            using T = typename std::decay_t<decltype(column)>::value_type;
-            const fs::path file = root / "physical" / (std::string(name) + ".bin");
-            const std::string bytes = read_file(file);
-            if (bytes.size() / sizeof(T) != cells || bytes.size() % sizeof(T) != 0)
-                throw WorldGenError(file.string() + " has the wrong size");
-            column.resize(cells);
-            if (cells > 0)
-                std::memcpy(column.data(), bytes.data(), bytes.size());
-        });
+        const auto load = [&](const char* folder, std::size_t count) {
+            return [&root, folder, count](const char* name, auto& column) {
+                using T = typename std::decay_t<decltype(column)>::value_type;
+                const fs::path file = root / folder / (std::string(name) + ".bin");
+                const std::string bytes = read_file(file);
+                if (bytes.size() / sizeof(T) != count || bytes.size() % sizeof(T) != 0)
+                    throw WorldGenError(file.string() + " has the wrong size");
+                column.resize(count);
+                if (count > 0)
+                    std::memcpy(column.data(), bytes.data(), bytes.size());
+            };
+        };
+        for_each_column(atlas.physical, load("physical", cells));
+        for_each_deposit_column(atlas.deposits,
+                                load("deposits", manifest.at("deposit_count").get<std::size_t>()));
+        atlas.deposit_types = deposit_types_from_csv(read_file(root / "deposit_types.csv"));
+        for (std::size_t i = 0; i < atlas.deposits.size(); ++i) {
+            if (atlas.deposits.type[i] >= atlas.deposit_types.size() ||
+                atlas.deposits.cell[i] >= cells)
+                throw WorldGenError("a deposit in " + root.string() + " has no such type or cell");
+        }
     } catch (const json::exception& e) {
         throw WorldGenError("damaged atlas in " + root.string() + ": " + e.what());
     }
@@ -261,6 +302,22 @@ void export_csv(const WorldAtlas& atlas, const std::string& file) {
                 out << static_cast<uint64_t>(column[i]);
         });
         out << '\n';
+    }
+    out.close();
+    if (!out)
+        throw WorldGenError("cannot write " + file);
+}
+
+void export_deposits_csv(const WorldAtlas& atlas, const std::string& file) {
+    std::ofstream out(file, std::ios::trunc);
+    out << "type,commodity,latitude_deg,longitude_deg,ore_tonnes,grade,depth_m,cell\n";
+    const DepositLayer& d = atlas.deposits;
+    for (std::size_t i = 0; i < d.size(); ++i) {
+        const DepositType& type = atlas.deposit_types[d.type[i]];
+        out << type.key << ',' << type.commodity << ',' << std::setprecision(9) << d.latitude_deg[i]
+            << ',' << d.longitude_deg[i] << ',' << std::setprecision(6) << d.ore_tonnes[i] << ','
+            << d.grade[i] << ',' << d.depth_m[i] << ',' << hex(atlas.physical.cell[d.cell[i]])
+            << '\n';
     }
     out.close();
     if (!out)

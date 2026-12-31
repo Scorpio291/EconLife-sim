@@ -4,10 +4,18 @@
 # include or link anything from simulation/ or ui/ (checked in CI). The
 # dependency goes the other way, from a game's adapter to this library.
 
+# The list of deposit types is built into the library, so it needs no files at run
+# time. viewer/build.sh does the same.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/deposit_types.csv)
+file(READ data/deposit_types.csv WORLDGEN_DEPOSIT_TYPES)
+configure_file(data/deposit_types.inc.in generated/deposit_types.inc @ONLY)
+
 add_library(worldgen STATIC
     src/atlas_io.cpp
     src/climate.cpp
+    src/deposit_types.cpp
     src/generator.cpp
+    src/geology.cpp
     src/grid.cpp
     src/insolation.cpp
     src/map_image.cpp
@@ -20,7 +28,7 @@ add_library(worldgen STATIC
 )
 target_include_directories(worldgen
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 target_compile_features(worldgen PUBLIC cxx_std_20)
 target_link_libraries(worldgen PRIVATE h3 nlohmann_json::nlohmann_json)
@@ -38,6 +46,7 @@ if(ECONLIFE_BUILD_TESTS)
     add_executable(worldgen_tests
         tests/atlas_test.cpp
         tests/climate_test.cpp
+        tests/geology_test.cpp
         tests/planet_test.cpp
         tests/spec_test.cpp
         tests/terrain_test.cpp

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Generated planets</title>
-<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Zooms from the whole planet to 1 km, with forests, deserts, snow, rivers, height, temperature, rain and plates, in a dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
+<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Zooms from the whole planet to 1 km, with forests, deserts, snow, rivers, height, temperature, rain, rock, plates and mineral deposits, in a dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;min-width:0}
@@ -11,6 +11,14 @@ main{min-height:100%;display:grid;grid-template-columns:minmax(0,1fr) 340px}
 #stage{position:sticky;top:0;height:100vh;height:100dvh;background:radial-gradient(circle at 50% 50%,#16497a,#0a2540 68%)}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 canvas:active{cursor:grabbing}
+#marks{pointer-events:none}
+#found{position:absolute;left:12px;right:12px;bottom:12px;max-width:420px;margin:0 auto;padding:12px 16px;border-radius:6px;background:#fff;color:#0a2540}
+#found b{display:block}
+#stage:has(#found:not([hidden])) #wait{bottom:auto;top:14px;padding:0 72px 0 130px}
+#ores{display:flex;flex-wrap:wrap;gap:6px}
+#ores button{display:flex;align-items:center;gap:8px}
+#ores i{width:12px;height:12px;border-radius:50%;flex:none;border:1px solid #0a2540;box-shadow:0 0 0 1px #fff}
+#amounts button{width:100%;text-align:left;margin-top:6px}
 canvas:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #ff5c8a;outline-offset:2px}
 #wait{position:absolute;left:0;right:0;bottom:14px;text-align:center;color:#8fd3ff;padding:0 16px;pointer-events:none}
 #bars{position:absolute;left:16px;top:14px;font-size:14px;line-height:1.3;pointer-events:none;text-shadow:0 0 4px #0a2540,0 0 2px #0a2540}
@@ -45,7 +53,7 @@ dd{margin:0;font-weight:600;text-align:right}
 @media(max-width:640px){main{display:block}#stage{height:52vh;height:52dvh;position:relative}h1{display:none}aside{padding:16px 16px 32px}}
 </style></head><body>
 <main>
-<div id="stage"><canvas id="globe" tabindex="0" role="img" aria-label="Globe. Drag or use the arrow keys to turn it, plus and minus to zoom."></canvas><div id="bars" aria-hidden="true"><span id="barkm"></span><i id="bar"></i></div><div id="zoom"><button id="in" type="button" aria-label="Zoom in">+</button><button id="out" type="button" aria-label="Zoom out">&minus;</button></div><div id="wait" role="status">Making a planet</div></div>
+<div id="stage"><canvas id="globe" tabindex="0" role="img" aria-label="Globe. Drag or use the arrow keys to turn it, plus and minus to zoom."></canvas><canvas id="marks" aria-hidden="true"></canvas><div id="found" role="status" hidden></div><div id="bars" aria-hidden="true"><span id="barkm"></span><i id="bar"></i></div><div id="zoom"><button id="in" type="button" aria-label="Zoom in">+</button><button id="out" type="button" aria-label="Zoom out">&minus;</button></div><div id="wait" role="status">Making a planet</div></div>
 <aside>
 <h1>Planet generator</h1>
 <form id="seedform"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off" maxlength="15" pattern="[0-9]{1,15}" title="A whole number, up to 15 digits"><button id="make">Make</button><button id="random" type="button">Random planet</button></form>
@@ -53,10 +61,11 @@ dd{margin:0;font-weight:600;text-align:right}
 <button id="finest" type="button" aria-pressed="false">Finest map</button><p class="note" id="fine" role="status"></p>
 <h2>Show</h2><div class="two" id="layers"></div>
 <h2>Reading the map</h2><div id="key"></div>
+<h2>Resources</h2><div id="ores"></div><div id="amounts"></div>
 <h2>This planet</h2><dl id="facts"></dl>
 <h2 id="recenth" hidden>Recent seeds</h2><div id="recent"></div>
 <p class="note">The generator itself runs here on your device. Zoom in and it works out smaller valleys, streams and woods for the part you look at, until the view is 1 km wide. The same seed and settings give the same planet; the finest map has seven times as many cells, which moves coasts and rivers and can open or close a strait.</p>
-<p class="note">There are no people yet. Resources, settlements, roads and rail come in later steps.</p>
+<p class="note">Rock decides where resources lie, and nothing else: there are no people yet. Settlements, roads and rail come in later steps.</p>
 </aside></main>
 <script>
 {
@@ -66,6 +75,7 @@ const layers=[
  {id:'elevation',name:'Height',key:[['#0e2654','Deep sea, about 6 km'],['#2c629c','2.5 km deep, as at ocean ridges'],['#96c8de','Shallow sea'],['#709862','Low land'],['#b28c60','2 km high'],['#fafafc','Over 6 km']]},
  {id:'temperature',name:'Temperature',key:[['#466ec8','-20 °C, yearly mean'],['#96c8eb','-5 °C'],['#c8e1be','5 °C'],['#f5d778','15 °C'],['#eb823c','25 °C']]},
  {id:'precipitation',name:'Rain',key:[['#e1d296','250 mm a year'],['#aacd8c','600 mm'],['#50aa8c','1,200 mm'],['#286eaa','2,500 mm'],['#322878','5,000 mm or more']]},
+ {id:'rocks',name:'Rock',key:[['#c4807a','Shield: ancient granite'],['#8c70a4','Folded: mountain belts, new and old'],['#ce5234','Volcanic'],['#d6ba74','Sandstone and shale'],['#80b2c4','Limestone'],['#465468','Sea floor']]},
  {id:'plates',name:'Plates',key:[['#8fd3ff','Each colour is one moving plate; land is brighter']]},
  {id:'boundaries',name:'Boundaries',key:[['#f05a3c','Plates part'],['#fad246','Plates slide past'],['#aa50dc','Continents collide'],['#3cc878','Upper plate, the other dives under'],['#2882e6','Lower plate, diving']]},
  {id:'crust_age',name:'Sea floor age',key:[['#be2828','New, at a ridge'],['#f0e678','90 million years'],['#28468c','200 million years'],['#aaaaa6','Continent']]}];
@@ -75,7 +85,8 @@ const dials=[
  {id:'radius',name:'Planet size',min:2500,max:10000,step:100,earth:6400,show:v=>num(v)+' km radius'},
  {id:'gravity',name:'Gravity',min:3,max:20,step:.1,earth:9.8,show:v=>num(v/9.8*100)+'% of Earth'},
  {id:'sun',name:'Sunlight',min:.7,max:1.3,step:.01,earth:1,show:v=>num(v*100)+'% of Earth'},
- {id:'tilt',name:'Tilt of the axis',min:0,max:60,step:1,earth:23,show:v=>v+'°'}];
+ {id:'tilt',name:'Tilt of the axis',min:0,max:60,step:1,earth:23,show:v=>v+'°'},
+ {id:'plants',name:'Plants on land for',min:0,max:600,step:10,earth:400,show:v=>v?num(v)+' million years':'Never'}];
 let set=Object.fromEntries(dials.map(d=>[d.id,d.earth])),seed=0,recent=[];
 let layer=0,lon=.6,lat=.25,zoom=1,spin=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cv=$('globe'),gl=cv.getContext('webgl2',{antialias:true,alpha:true,premultipliedAlpha:true});
@@ -121,8 +132,56 @@ function draw(){
   ['toUp','toEast','toNorth'].forEach((n,i)=>gl.uniform3f(u[n],dot(f[1],g[i]),dot(f[2],g[i]),dot(f[0],g[i])));
   gl.uniform2f(u.reach,patch.half,patch.half*patch.h/patch.w)}
  else gl.uniform2f(u.reach,0,0);
- gl.uniform1f(u.texels,texels);gl.uniform1f(u.flatLight,layer>1?1:0);gl.drawArrays(gl.TRIANGLES,0,3);scale();
+ gl.uniform1f(u.texels,texels);gl.uniform1f(u.flatLight,layer>1?1:0);gl.drawArrays(gl.TRIANGLES,0,3);scale();mark();
 }
+// Deposits, drawn over the globe. Each commodity's list is sorted by what it
+// holds, so the largest show first and the smaller ones appear on zooming in.
+const ink={iron:'#e0532f',copper:'#1fc78a',gold:'#ffd21f',zinc:'#9fb8d8',tin:'#d9d9d9',tungsten:'#7d8a99',nickel:'#a7d64a',chromium:'#2f8f6b',aluminium:'#ff9d6e',manganese:'#a05cc0',uranium:'#c6ff3d',rare_earths:'#ff7bd1',diamond:'#ffffff',lithium:'#ff5c8a',salt:'#f5efe0',potash:'#ffb3a1',phosphate_rock:'#c9a227',sulfur:'#f4f06a',coal:'#1a1a1a',peat:'#6b4a2b',oil:'#5a2ddb',gas:'#4fd0ff'};
+const plain=s=>(s=s.replaceAll('_',' '),s[0].toUpperCase()+s.slice(1));
+let ores={},chosen=[],shown=[],picked=null;
+const mass=t=>{for(const[n,w]of[[1e12,'trillion '],[1e9,'billion '],[1e6,'million ']])if(t>=n)return num(t/n,t/n<10?1:0)+' '+w+'tonnes';return num(t,t<10?1:0)+' tonnes'};
+function stock(list,csv){
+ const[head,...rows]=csv.trim().split('\n').map(r=>r.split(',')),at=n=>head.indexOf(n);
+ const kinds=rows.map(r=>({name:r[at('name')],of:r[at('commodity')],also:r[at('by_products')].split('|').filter(Boolean).map(b=>b.split(':')[0].replaceAll('_',' '))}));
+ ores={};for(const k of kinds)ores[k.of]??=[];
+ for(let i=0;i<list.length;i+=6){const k=kinds[list[i+2]],la=list[i]*Math.PI/180,lo=list[i+1]*Math.PI/180;
+  ores[k.of].push({k,la,lo,at:frame(la,lo)[0],ore:list[i+3]*1e6,grade:list[i+4],deep:list[i+5],holds:list[i+3]*1e6*list[i+4]})}
+ for(const l of Object.values(ores))l.sort((a,b)=>b.holds-a.holds);
+ picked=null;tell();shelf();
+}
+function shelf(){
+ $('ores').innerHTML=Object.keys(ores).sort().map(o=>`<button type="button" data-ore="${o}" aria-pressed="${chosen.includes(o)}"><i style="background:${ink[o]||'#8fd3ff'}"></i>${plain(o)}</button>`).join('');
+ $('amounts').innerHTML=chosen.filter(o=>ores[o]).map(o=>{const l=ores[o];return l.length?`<button type="button" data-top="${o}">${plain(o)}: ${mass(l.reduce((s,d)=>s+d.holds,0))} in ${num(l.length)} deposits. Go to the largest</button>`:`<p class="note">${plain(o)}: none on this planet</p>`}).join('');
+}
+const marks=$('marks'),pen=marks.getContext('2d');
+function mark(){
+ const d=Math.min(devicePixelRatio||1,2),W=cv.clientWidth,H=cv.clientHeight,w=Math.round(W*d),h=Math.round(H*d);
+ if(marks.width!==w||marks.height!==h){marks.width=w;marks.height=h}
+ pen.setTransform(d,0,0,d,0,0);pen.clearRect(0,0,W,H);shown=[];
+ const f=frame(lat,lon),r=globeRadius(),most=Math.round(500/Math.max(1,chosen.length));
+ for(const o of chosen){
+  let n=0;const l=ores[o]||[];pen.fillStyle=ink[o]||'#8fd3ff';pen.strokeStyle='#0a2540';
+  for(let i=0;i<l.length&&n<most;i++){
+   const a=l[i].at,z=a[0]*f[0][0]+a[1]*f[0][1]+a[2]*f[0][2];if(z<.08)continue;
+   const x=W/2+r*(a[0]*f[1][0]+a[1]*f[1][1]),y=H/2-r*(a[0]*f[2][0]+a[1]*f[2][1]+a[2]*f[2][2]);
+   if(x<-9||y<-9||x>W+9||y>H+9)continue;
+   n++;const size=Math.max(2.6,Math.min(8,(6+1.8*Math.log10(l[i].holds/l[0].holds))*Math.min(1.3,.75+.12*Math.log2(Math.max(1,zoom)))));
+   shown.push({x,y,size,d:l[i],o});
+  }
+ }
+ // Small ones on top, so none hides under a large one.
+ shown.sort((a,b)=>b.size-a.size);
+ for(const s of shown){pen.beginPath();pen.arc(s.x,s.y,s.size+1.2,0,7);pen.fillStyle=s.o==='coal'?'#fff':'#0a2540';pen.fill();pen.beginPath();pen.arc(s.x,s.y,s.size,0,7);pen.fillStyle=ink[s.o]||'#8fd3ff';pen.fill();
+  if(s.d===picked){pen.beginPath();pen.arc(s.x,s.y,s.size+6,0,7);pen.lineWidth=3;pen.strokeStyle='#ff5c8a';pen.stroke()}}
+}
+function tell(){
+ const e=$('found'),d=picked;e.hidden=!d;if(!d)return;
+ const b=document.createElement('b');b.textContent=d.k.name;
+ const fuel=['oil','gas'].includes(d.k.of),pct=d.grade*100,rich=pct>=.1?num(pct,pct<10?1:0)+'%':num(pct*1e4,pct*1e4<10?1:0)+' g a tonne';
+ e.replaceChildren(b,(fuel?mass(d.ore)+' that can be recovered':mass(d.ore)+' to dig, '+rich+' '+d.k.of.replaceAll('_',' ')+' ('+mass(d.holds)+')')+'. '+(d.deep<1?'At the surface.':num(d.deep)+' m down.')+(d.k.also.length?' Also holds '+d.k.also.join(', ')+'.':''));
+}
+$('ores').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const o=b.dataset.ore;chosen=chosen.includes(o)?chosen.filter(x=>x!==o):[...chosen,o];if(picked&&!chosen.includes(picked.k.of)){picked=null;tell()}shelf();$('ores').querySelector(`[data-ore=${o}]`).focus();mark()});
+$('amounts').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=ores[b.dataset.top][0];spin=false;picked=d;lat=Math.max(-1.55,Math.min(1.55,d.la));lon=d.lo;tell();setZoom(Math.max(zoom,6));if(matchMedia('(max-width:640px)').matches)scrollTo({top:0})});
 // A bar as long as a round number of kilometres at the middle of the picture.
 function scale(){
  const km=planetKm()/globeRadius();let n=10**Math.floor(Math.log10(km*110));n*=[5,2,1].find(k=>n*k<=km*110);
@@ -188,19 +247,19 @@ function show(m){
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.generateMipmap(gl.TEXTURE_2D);draw();
 }
 function facts(f){
- $('facts').replaceChildren(...[['Land',num(f.land*100)+'%'],['Surface',num(f.surface/1e6)+' million km²'],['Plates',f.plates],['Highest cell',num(f.highest)+' m'],['Deepest cell',num(-f.deepest)+' m down'],['Average land height',num(f.mean_land)+' m'],['Average temperature',num(f.warmth,1)+' °C'],['Rain on land',num(f.rain)+' mm a year'],['Largest river',num(f.river)+' m³/s']]
+ $('facts').replaceChildren(...[['Land',num(f.land*100)+'%'],['Surface',num(f.surface/1e6)+' million km²'],['Plates',f.plates],['Highest cell',num(f.highest)+' m'],['Deepest cell',num(-f.deepest)+' m down'],['Average land height',num(f.mean_land)+' m'],['Average temperature',num(f.warmth,1)+' °C'],['Rain on land',num(f.rain)+' mm a year'],['Largest river',num(f.river)+' m³/s'],['Deposits',num(f.deposits)]]
  .flatMap(([a,b])=>[['dt',a],['dd',b]]).map(([t,x])=>{const e=document.createElement(t);e.textContent=x;return e}));
 }
 // The finest map takes a minute or more, so a second worker makes it while the
 // first one keeps answering.
 let better=null,finest=false;
 const background=t=>{$('fine').textContent=t};
-const spec=r=>JSON.stringify({schema_version:1,base_resolution:r,planet:{radius_km:planetKm(),surface_gravity_ms2:set.gravity===9.8?9.81:set.gravity,axial_tilt_degrees:set.tilt===23?23.44:set.tilt,star_luminosity_solar:set.sun},surface:{land_fraction:set.land/100,plate_count:set.plates&&Math.max(2,set.plates)}}).replace('{','{"seed":'+seed+',');
+const spec=r=>JSON.stringify({schema_version:1,base_resolution:r,planet:{radius_km:planetKm(),surface_gravity_ms2:set.gravity===9.8?9.81:set.gravity,axial_tilt_degrees:set.tilt===23?23.44:set.tilt,star_luminosity_solar:set.sun},surface:{land_fraction:set.land/100,plate_count:set.plates&&Math.max(2,set.plates)},life:{land_plants_myr_ago:set.plants}}).replace('{','{"seed":'+seed+',');
 function hear({data:m},w=worker){
  if(m.id!==job)return;
  if(m.error){return fail('No planet: '+m.error)}
  if(m.view)return seen(m,w);
- if(m.summary)return facts(m.summary);
+ if(m.summary){facts(m.summary);stock(m.deposits,m.types);return mark()}
  const first=m.final&&!ready;
  if(m.final)ready=true;
  if(m.layer!==layers[layer].id)paint(); // another map was picked meanwhile
@@ -216,9 +275,9 @@ function improve(){
  w.onmessage=({data:m})=>{
   if(mine!==job)return stop('');
   if(m.error)return stop('The finest map could not be made: '+m.error);
-  if(m.summary){sum=m.summary;return}
+  if(m.summary){sum=m;return}
   worker.terminate();dismiss();patch=null;worker=w;better=null;w.onmessage=e=>hear(e,w);w.onerror=()=>fail('The generator stopped.');
-  facts(sum);background('This is the finest map.');hear({data:m});
+  facts(sum.summary);stock(sum.deposits,sum.types);background('This is the finest map.');hear({data:m});
  };
  w.postMessage({id:job,spec:spec(5),layer:layers[layer].id,width:4096,final:true});
 }
@@ -249,17 +308,20 @@ function menu(){
  $('key').innerHTML=layers[layer].key.map(k=>`<div><i style="background:${k[0]}"></i>${k[1]}</div>`).join('');
 }
 $('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];menu();$(b.id).focus();patch=null;if(ready)paint()});
-window.claude?.hot?.snapshot(()=>({seed,set,layer,recent}));
-const start=d=>{if(d&&d.seed){set={...set,...d.set};layer=d.layer|0;recent=d.recent||[]}dial();menu();if(d&&d.seed)plant(d.seed);else roll()};
+window.claude?.hot?.snapshot(()=>({seed,set,layer,recent,chosen}));
+const start=d=>{if(d&&d.seed){set={...set,...d.set};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[]}dial();menu();if(d&&d.seed)plant(d.seed);else roll()};
 const turn=(x,y)=>{lon=(lon-x)%(2*Math.PI);lat=Math.max(-1.55,Math.min(1.55,lat+y));draw();look()};
-const touch=new Map();let gap=0;
+const touch=new Map();let gap=0,moved=0;
 // The closest view is 1 km wide.
 const closest=()=>planetKm()*cv.clientWidth/(Math.min(cv.clientWidth,cv.clientHeight)*.43);
 const setZoom=z=>{zoom=Math.min(closest(),Math.max(.6,z));if(zoom<CLOSE){patch=null;if(ready)$('wait').textContent=''}draw();look()};
-cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);touch.set(e.pointerId,[e.clientX,e.clientY]);spin=false;gap=0});
-cv.addEventListener('pointermove',e=>{const was=touch.get(e.pointerId);if(!was)return;touch.set(e.pointerId,[e.clientX,e.clientY]);
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);touch.set(e.pointerId,[e.clientX,e.clientY]);spin=false;gap=0;if(touch.size===1)moved=0;else moved=99});
+cv.addEventListener('pointermove',e=>{const was=touch.get(e.pointerId);if(!was)return;touch.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(e.clientX-was[0])+Math.abs(e.clientY-was[1]);
  if(touch.size>1){const[a,b]=[...touch.values()],g=Math.hypot(a[0]-b[0],a[1]-b[1]);if(gap)setZoom(zoom*g/gap);gap=g;return}
  const r=globeRadius();turn((e.clientX-was[0])/r/Math.max(.2,Math.cos(lat)),(e.clientY-was[1])/r)});
+// A tap picks the nearest deposit, if one is close.
+cv.addEventListener('pointerup',e=>{if(moved>8)return;const b=cv.getBoundingClientRect(),far=s=>Math.hypot(s.x-e.clientX+b.left,s.y-e.clientY+b.top);
+ let best=null;for(const s of shown)if(far(s)<24&&(!best||far(s)<far(best)))best=s;picked=best&&best.d;tell();mark()});
 for(const t of['pointerup','pointercancel'])cv.addEventListener(t,e=>{touch.delete(e.pointerId);gap=0});
 cv.addEventListener('wheel',e=>{e.preventDefault();spin=false;setZoom(zoom*Math.exp(-e.deltaY*.0015))},{passive:false});
 cv.addEventListener('keydown',e=>{const s=.12/zoom,k={ArrowLeft:()=>turn(s,0),ArrowRight:()=>turn(-s,0),ArrowUp:()=>turn(0,s),ArrowDown:()=>turn(0,-s),'+':()=>setZoom(zoom*1.2),'=':()=>setZoom(zoom*1.2),'-':()=>setZoom(zoom/1.2)}[e.key];

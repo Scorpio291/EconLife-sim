@@ -5,7 +5,7 @@
 
 namespace worldgen {
 
-WorldAtlas generate(const WorldSpec& spec) {
+WorldAtlas generate(const WorldSpec& spec, const std::vector<DepositType>& deposit_types) {
     validate(spec);
     const Grid grid = build_grid(spec.base_resolution, spec.planet.radius_km);
 
@@ -18,10 +18,12 @@ WorldAtlas generate(const WorldSpec& spec) {
     layer.area_km2 = grid.area_km2;
 
     build_plates(spec, grid, atlas);
-    build_relief(spec, grid, atlas);
+    const Traces traces = build_relief(spec, grid, atlas);
     build_insolation(spec, grid, atlas);
     build_climate(spec, grid, atlas);
     build_rivers(spec, grid, atlas);
+    build_geology(spec, grid, traces, atlas);
+    build_deposits(spec, grid, deposit_types, atlas);
     return atlas;
 }
 
