@@ -413,8 +413,12 @@ void build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
         total_area += a;
     const double wanted_ocean = (1.0 - spec.surface.land_fraction) * total_area;
     const double smallest = kSmallestOceanShare * total_area;
-    double low = *std::min_element(height.begin(), height.end());
-    double high = *std::max_element(height.begin(), height.end());
+    double low = kInfinity;
+    double high = -kInfinity;
+    for (const double h : height) {
+        low = std::min(low, h);
+        high = std::max(high, h);
+    }
     double level = low;
     double best_miss = kInfinity;
     for (int round = 0; round < 40; ++round) {
