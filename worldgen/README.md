@@ -27,11 +27,21 @@ worldgen spec > my_planet.json            # the settings, with their defaults
 worldgen generate --spec my_planet.json --seed 42 --out world
 worldgen map world --layer elevation --out map.png
 worldgen info world
+worldgen view world --at 27.3,-79.6 --across 400 --out region.png
 worldgen csv world --out cells.csv
 ```
 
 From C++, link `worldgen` and call `worldgen::generate(spec)`
 (`include/worldgen/generator.h`).
+
+## Zooming in
+
+`Terrain` (`include/worldgen/terrain.h`) gives the ground height at any point and
+any level of detail. It draws a smooth surface through the atlas cells and adds
+fractal hills below their size, down to waves of about 10 m at resolution 4. The detail follows
+from the seed, the place and how rough the land around it is, so a region can be
+made alone and always comes out the same. It is not stored in the atlas. Rivers
+have not shaped it yet.
 
 ## Viewer
 

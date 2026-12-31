@@ -28,6 +28,7 @@ enum class Stage : uint64_t {
     warp = 13,
     plumes = 14,
     plateau_shape = 15,
+    terrain_detail = 16,
 };
 
 inline uint64_t mix(uint64_t x) {  // SplitMix64 finaliser
@@ -54,6 +55,9 @@ Vec3 random_direction(uint64_t seed, Stage stage, uint64_t a);
 // multiplies the amplitude by `persistence`.
 double fractal_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves,
                      double persistence = 0.5);
+
+// One octave of that noise, in about -1..1.
+double octave_noise(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p);
 
 // 0..1 with crests along connected lines, for mountain ridges.
 double ridged_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves);

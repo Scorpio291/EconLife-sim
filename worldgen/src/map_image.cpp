@@ -1,7 +1,5 @@
 #include "worldgen/map_image.h"
 
-#include <h3api.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -50,22 +48,70 @@ const std::vector<Stop> kAge = {{0, {190, 40, 40}},
 const std::vector<Stop> kSun = {
     {0.10, {30, 20, 80}}, {0.18, {140, 40, 110}}, {0.25, {230, 110, 60}}, {0.32, {252, 230, 130}}};
 
-// Neighbours of every cell, itself first; kNoCell fills the gap at pentagons.
-std::vector<std::array<uint32_t, 7>> neighbourhoods(const PhysicalLayer& p) {
-    std::vector<std::array<uint32_t, 7>> out(p.cell.size());
-    for (std::size_t i = 0; i < out.size(); ++i) {
-        out[i].fill(kNoCell);
-        out[i][0] = static_cast<uint32_t>(i);
-        H3Index disk[7] = {};
-        if (gridDisk(p.cell[i], 1, disk) != E_SUCCESS)
-            throw WorldGenError("H3 failed: gridDisk");
-        std::size_t next = 1;
-        for (const H3Index c : disk) {
-            if (c != 0 && c != p.cell[i])
-                out[i][next++] = find_cell(p.cell, c);
+// Slopes are drawn steeper than they are, or a planet would look flat. The
+// smaller the pixels, the steeper the ground in them and the less it needs.
+double exaggeration(double km_per_pixel, bool sea) {
+    const double land = std::clamp(7.0 * std::pow(km_per_pixel, 0.6), 1.5, 40.0);
+    return sea ? 0.4 * land : land;
+}
+
+// Brightness of ground whose height changes by `east` and `north` metres a metre.
+double shade(double east, double north) {
+    // Light from the north-west, 45 degrees up.
+    const Vec3 normal = normalized({-east, -north, 1.0});
+    const double light = dot(normal, normalized({-1.0, 1.0, std::sqrt(2.0)})) / std::sqrt(0.5);
+    // Slopes turned away still get light from the sky.
+    return 0.25 + 0.75 * std::max(0.0, light);
+}
+
+Color paint(const WorldAtlas& atlas, MapLayer layer, const GroundPoint& ground, double relief) {
+    const PhysicalLayer& p = atlas.physical;
+    const uint32_t i = ground.cell;
+    const bool sea = ground.sea;
+    Color color{};
+    double light = 1.0;
+    switch (layer) {
+        case MapLayer::elevation:
+            color = ramp(sea ? kSea : kLand, ground.elevation_m);
+            light = relief;
+            break;
+        case MapLayer::plates: {
+            const uint64_t h = mix(uint64_t{p.plate[i]} + 17);
+            for (std::size_t c = 0; c < 3; ++c)
+                color[c] = 70.0 + static_cast<double>((h >> (8 * c)) & 0x7F);
+            light = sea ? 0.8 : 1.35;
+            break;
         }
+        case MapLayer::boundaries: {
+            static constexpr std::array<Color, 6> kKinds = {{{0, 0, 0},
+                                                             {240, 90, 60},
+                                                             {250, 210, 70},
+                                                             {170, 80, 220},
+                                                             {60, 200, 120},
+                                                             {40, 130, 230}}};
+            color = p.boundary[i] == 0 ? (sea ? Color{36, 48, 66} : Color{110, 116, 112})
+                                       : kKinds[p.boundary[i]];
+            break;
+        }
+        case MapLayer::crust_age:
+            color = p.crust[i] == static_cast<uint8_t>(CrustType::continental)
+                        ? Color{170, 170, 166}
+                        : ramp(kAge, static_cast<double>(p.ocean_crust_age_myr[i]));
+            break;
+        case MapLayer::insolation:
+            color = ramp(
+                kSun, static_cast<double>(p.insolation_wm2[i]) / atlas.summary.solar_constant_wm2);
+            light = sea ? 0.85 : 1.0;
+            break;
     }
-    return out;
+    for (double& c : color)
+        c = std::clamp(c * light, 0.0, 255.0);
+    return color;
+}
+
+void put(MapImage& image, std::size_t pixel, const Color& color) {
+    for (std::size_t c = 0; c < 3; ++c)
+        image.rgb[pixel * 3 + c] = static_cast<uint8_t>(color[c]);
 }
 
 }  // namespace
@@ -86,139 +132,110 @@ MapLayer map_layer_from_name(const std::string& name) {
 }
 
 MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width) {
+    return render_map(Terrain(atlas), layer, width);
+}
+
+MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width) {
     if (width < 16 || width > 16384)
         throw WorldGenError("map width must be between 16 and 16384");
+    const WorldAtlas& atlas = terrain.atlas();
     const uint32_t height = width / 2;
-    const PhysicalLayer& p = atlas.physical;
-
-    std::vector<Vec3> centers(atlas.cell_count());
-    for (std::size_t i = 0; i < centers.size(); ++i) {
-        const double lat = static_cast<double>(p.latitude_deg[i]) * kPi / 180.0;
-        const double lng = static_cast<double>(p.longitude_deg[i]) * kPi / 180.0;
-        centers[i] = {std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng), std::sin(lat)};
-    }
-    // Spacing of neighbouring hexagons with the average area.
-    const double cell_area = 4.0 * kPi / static_cast<double>(atlas.cell_count());
-    const double spacing = std::sqrt(cell_area * 2.0 / std::sqrt(3.0));
-
-    const auto around = neighbourhoods(p);
-    const double reach = 1.25 * spacing;
-
-    const std::size_t pixels = std::size_t{width} * height;
-    std::vector<uint32_t> at(pixels);
-    std::vector<double> metres(pixels);
-    uint32_t row_start = 0;
-    for (uint32_t y = 0; y < height; ++y) {
-        const double lat = (90.0 - (y + 0.5) * 180.0 / height) * kPi / 180.0;
-        uint32_t cell = row_start;
-        for (uint32_t x = 0; x < width; ++x) {
-            const double lng = ((x + 0.5) * 360.0 / width - 180.0) * kPi / 180.0;
-            const Vec3 point{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng),
-                             std::sin(lat)};
-            // The nearest centre is at most a step or two from the last pixel's.
-            double best = dot(point, centers[cell]);
-            for (bool moved = true; moved;) {
-                moved = false;
-                for (const uint32_t c : around[cell]) {
-                    if (c != kNoCell && dot(point, centers[c]) > best) {
-                        best = dot(point, centers[c]);
-                        cell = c;
-                        moved = true;
-                        break;
-                    }
-                }
-            }
-            if (x == 0)
-                row_start = cell;
-            // Height between centres: neighbours count for less the farther away
-            // they are, and for nothing beyond `reach`, so there are no steps.
-            double sum = 0.0, weight = 0.0;
-            for (const uint32_t c : around[cell]) {
-                if (c == kNoCell)
-                    continue;
-                const double t = std::max(0.0, 1.0 - length(point - centers[c]) / reach);
-                const double w = t * t + 1e-9;
-                sum += w * static_cast<double>(p.elevation_m[c]);
-                weight += w;
-            }
-            const std::size_t k = std::size_t{y} * width + x;
-            at[k] = cell;
-            metres[k] = sum / weight;
-        }
-    }
-
-    // The drawn coast follows the smoothed height, so it does not show hexagons.
-    // Only cells beside the ocean can be under it; basins stay dry.
-    std::vector<uint8_t> can_flood(atlas.cell_count(), 0);
-    for (std::size_t i = 0; i < can_flood.size(); ++i) {
-        if (p.surface[i] != static_cast<uint8_t>(Surface::ocean))
-            continue;
-        for (const uint32_t c : around[i]) {
-            if (c != kNoCell && p.surface[c] != static_cast<uint8_t>(Surface::basin))
-                can_flood[c] = 1;
-        }
-    }
-
-    MapImage image{width, height, std::vector<uint8_t>(pixels * 3)};
     const double km_per_row = kPi * atlas.spec.planet.radius_km / height;
+    std::vector<GroundPoint> ground(std::size_t{width} * height);
+    uint32_t near = 0;
+    for (uint32_t y = 0; y < height; ++y) {
+        const double lat = 90.0 - (y + 0.5) * 180.0 / height;
+        for (uint32_t x = 0; x < width; ++x) {
+            const double lng = (x + 0.5) * 360.0 / width - 180.0;
+            GroundPoint& g = ground[std::size_t{y} * width + x];
+            g = terrain.at(lat, lng, km_per_row, near);
+            near = g.cell;
+        }
+        near = ground[std::size_t{y} * width].cell;
+    }
+
+    MapImage image{width, height, std::vector<uint8_t>(ground.size() * 3)};
     for (uint32_t y = 0; y < height; ++y) {
         const double lat = (90.0 - (y + 0.5) * 180.0 / height) * kPi / 180.0;
         const double km_per_column = km_per_row * std::max(0.05, std::cos(lat));
+        const std::size_t row = std::size_t{y} * width;
         for (uint32_t x = 0; x < width; ++x) {
-            const std::size_t row = std::size_t{y} * width;
             const std::size_t k = row + x;
-            const uint32_t i = at[k];
-            const bool sea = can_flood[i] != 0 && metres[k] < 0.0;
-            const auto shaded = [&](double exaggeration) {
-                const double west = metres[row + (x + width - 1) % width];
-                const double east = metres[row + (x + 1) % width];
-                const double north = metres[y > 0 ? k - width : k];
-                const double south = metres[y + 1 < height ? k + width : k];
-                const double dx = (east - west) / (2000.0 * km_per_column) * exaggeration;
-                const double dy = (north - south) / (2000.0 * km_per_row) * exaggeration;
-                // Light from the north-west, 45 degrees up.
-                const Vec3 normal = normalized({-dx, -dy, 1.0});
-                return dot(normal, normalized({-1.0, 1.0, std::sqrt(2.0)})) / std::sqrt(0.5);
-            };
-            Color color{};
+            const double dx = ground[row + (x + 1) % width].elevation_m -
+                              ground[row + (x + width - 1) % width].elevation_m;
+            const double dy = ground[y > 0 ? k - width : k].elevation_m -
+                              ground[y + 1 < height ? k + width : k].elevation_m;
+            const double steeper = exaggeration(km_per_row, ground[k].sea);
+            put(image, k,
+                paint(atlas, layer, ground[k],
+                      shade(dx / (2000.0 * km_per_column) * steeper,
+                            dy / (2000.0 * km_per_row) * steeper)));
+        }
+    }
+    return image;
+}
+
+MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view) {
+    if (view.width < 16 || view.width > 4096 || view.height < 16 || view.height > 4096)
+        throw WorldGenError("view width and height must be between 16 and 4096");
+    if (!(view.half_width > 0.0 && view.half_width <= 2.0) ||
+        !(std::abs(view.latitude_deg) <= 90.0) || !std::isfinite(view.longitude_deg))
+        throw WorldGenError("view must have a half width in (0, 2] and a real place");
+    const WorldAtlas& atlas = terrain.atlas();
+    const double lat = view.latitude_deg * kPi / 180.0, lng = view.longitude_deg * kPi / 180.0;
+    const Vec3 up{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng), std::sin(lat)};
+    const Vec3 east{-std::sin(lng), std::cos(lng), 0.0};
+    const Vec3 north = cross(up, east);
+    const double pixel = 2.0 * view.half_width / view.width;  // in planet radii
+    const double km = pixel * atlas.spec.planet.radius_km;
+
+    // One pixel more on every side, for the slopes at the edge.
+    const std::size_t wide = view.width + std::size_t{2}, high = view.height + std::size_t{2};
+    std::vector<GroundPoint> ground(wide * high);
+    std::vector<double> depth(wide * high, 0.0);  // towards the viewer; 0 beside the planet
+    uint32_t near = 0;
+    for (std::size_t j = 0; j < high; ++j) {
+        const double v = (0.5 * view.height + 0.5 - static_cast<double>(j)) * pixel;
+        for (std::size_t i = 0; i < wide; ++i) {
+            const double u = (static_cast<double>(i) - 0.5 * view.width - 0.5) * pixel;
+            const double left = 1.0 - u * u - v * v;
+            if (left <= 0.0)
+                continue;
+            const std::size_t k = j * wide + i;
+            depth[k] = std::sqrt(left);
+            const Vec3 d = up * depth[k] + east * u + north * v;
+            // Towards the edge of the disc a pixel covers more and more ground.
+            ground[k] =
+                terrain.at_direction(d.x, d.y, d.z, km / std::sqrt(std::max(depth[k], 0.05)), near);
+            near = ground[k].cell;
+        }
+    }
+
+    MapImage image{view.width, view.height,
+                   std::vector<uint8_t>(std::size_t{view.width} * view.height * 3)};
+    for (std::size_t y = 0; y < view.height; ++y) {
+        for (std::size_t x = 0; x < view.width; ++x) {
+            const std::size_t k = (y + 1) * wide + x + 1;
+            if (depth[k] <= 0.0)
+                continue;
             double light = 1.0;
-            switch (layer) {
-                case MapLayer::elevation:
-                    color = sea ? ramp(kSea, metres[k]) : ramp(kLand, metres[k]);
-                    light = shaded(sea ? 18.0 : 45.0);
-                    break;
-                case MapLayer::plates: {
-                    const uint64_t h = mix(uint64_t{p.plate[i]} + 17);
-                    for (std::size_t c = 0; c < 3; ++c)
-                        color[c] = 70.0 + static_cast<double>((h >> (8 * c)) & 0x7F);
-                    light = sea ? 0.8 : 1.35;
-                    break;
-                }
-                case MapLayer::boundaries: {
-                    static constexpr std::array<Color, 6> kKinds = {{{0, 0, 0},
-                                                                     {240, 90, 60},
-                                                                     {250, 210, 70},
-                                                                     {170, 80, 220},
-                                                                     {60, 200, 120},
-                                                                     {40, 130, 230}}};
-                    color = p.boundary[i] == 0 ? (sea ? Color{36, 48, 66} : Color{110, 116, 112})
-                                               : kKinds[p.boundary[i]];
-                    break;
-                }
-                case MapLayer::crust_age:
-                    color = p.crust[i] == static_cast<uint8_t>(CrustType::continental)
-                                ? Color{170, 170, 166}
-                                : ramp(kAge, static_cast<double>(p.ocean_crust_age_myr[i]));
-                    break;
-                case MapLayer::insolation:
-                    color = ramp(kSun, static_cast<double>(p.insolation_wm2[i]) /
-                                           atlas.summary.solar_constant_wm2);
-                    light = sea ? 0.85 : 1.0;
-                    break;
+            if (depth[k - 1] > 0.0 && depth[k + 1] > 0.0 && depth[k - wide] > 0.0 &&
+                depth[k + wide] > 0.0) {
+                // Slopes along the picture, turned to slopes along the ground.
+                const double du =
+                    (ground[k + 1].elevation_m - ground[k - 1].elevation_m) / (2000.0 * km);
+                const double dv =
+                    (ground[k - wide].elevation_m - ground[k + wide].elevation_m) / (2000.0 * km);
+                const double u = (static_cast<double>(x) + 0.5 - 0.5 * view.width) * pixel;
+                const double v = (0.5 * view.height - 0.5 - static_cast<double>(y)) * pixel;
+                const Vec3 d = up * depth[k] + east * u + north * v;
+                const Vec3 to_east = normalized(cross({0.0, 0.0, 1.0}, d));
+                const Vec3 to_north = cross(d, to_east);
+                const double steeper = exaggeration(km, ground[k].sea);
+                light = shade((du * dot(to_east, east) + dv * dot(to_east, north)) * steeper,
+                              (du * dot(to_north, east) + dv * dot(to_north, north)) * steeper);
             }
-            for (std::size_t c = 0; c < 3; ++c)
-                image.rgb[k * 3 + c] =
-                    static_cast<uint8_t>(std::clamp(color[c] * light, 0.0, 255.0));
+            put(image, y * view.width + x, paint(atlas, layer, ground[k], light));
         }
     }
     return image;

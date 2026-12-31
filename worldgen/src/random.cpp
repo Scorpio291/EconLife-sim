@@ -42,6 +42,10 @@ double lattice_noise(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p)
 
 }  // namespace
 
+double octave_noise(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p) {
+    return lattice_noise(seed, stage, octave, p);
+}
+
 double fractal_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves, double persistence) {
     double sum = 0.0, amplitude = 1.0, frequency = 1.0;
     for (int o = 0; o < octaves; ++o) {

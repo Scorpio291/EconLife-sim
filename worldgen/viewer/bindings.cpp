@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <exception>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -11,6 +12,7 @@
 
 namespace {
 worldgen::WorldAtlas g_atlas;
+std::optional<worldgen::Terrain> g_terrain;
 worldgen::MapImage g_image;
 std::string g_text;
 }  // namespace
@@ -20,7 +22,9 @@ extern "C" {
 // Returns 1 and keeps the planet, or returns 0 and leaves the reason in wg_text().
 int wg_generate(const char* spec_json) {
     try {
+        g_terrain.reset();
         g_atlas = worldgen::generate(worldgen::spec_from_json(spec_json));
+        g_terrain.emplace(g_atlas);
         const worldgen::PlanetSummary& s = g_atlas.summary;
         std::ostringstream out;
         out << "{\"cells\":" << g_atlas.cell_count() << ",\"plates\":" << g_atlas.plates.size()
@@ -43,7 +47,21 @@ const char* wg_text() {
 // RGB pixels of the kept planet, width * width / 2 * 3 bytes; null on failure.
 const uint8_t* wg_map(const char* layer, uint32_t width) {
     try {
-        g_image = worldgen::render_map(g_atlas, worldgen::map_layer_from_name(layer), width);
+        g_image =
+            worldgen::render_map(g_terrain.value(), worldgen::map_layer_from_name(layer), width);
+        return g_image.rgb.data();
+    } catch (const std::exception& e) {
+        g_text = e.what();
+        return nullptr;
+    }
+}
+
+// RGB pixels of the ground seen from above a place; null on failure.
+const uint8_t* wg_view(const char* layer, double latitude_deg, double longitude_deg,
+                       double half_width, uint32_t width, uint32_t height) {
+    try {
+        g_image = worldgen::render_view(g_terrain.value(), worldgen::map_layer_from_name(layer),
+                                        {latitude_deg, longitude_deg, half_width, width, height});
         return g_image.rgb.data();
     } catch (const std::exception& e) {
         g_text = e.what();

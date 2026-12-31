@@ -14,6 +14,7 @@ add_library(worldgen STATIC
     src/random.cpp
     src/relief.cpp
     src/spec_io.cpp
+    src/terrain.cpp
 )
 target_include_directories(worldgen
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -36,6 +37,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/atlas_test.cpp
         tests/planet_test.cpp
         tests/spec_test.cpp
+        tests/terrain_test.cpp
     )
     target_link_libraries(worldgen_tests PRIVATE Catch2::Catch2WithMain worldgen)
     econlife_set_warnings(worldgen_tests)

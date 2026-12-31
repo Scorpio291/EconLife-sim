@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "worldgen/terrain.h"
 #include "worldgen/world_atlas.h"
 
 namespace worldgen {
@@ -20,7 +21,20 @@ struct MapImage {
 };
 
 // Equirectangular map of the whole planet, width : height = 2 : 1.
+MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width);
 MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width);
+
+// The planet seen from straight above a point, as in a photograph from far away.
+// `half_width` is in planet radii: 1 shows half the planet, 0.01 about 130 km of
+// Earth. North is up at the centre. Pixels beside the planet are black.
+struct View {
+    double latitude_deg = 0.0;
+    double longitude_deg = 0.0;
+    double half_width = 1.0;
+    uint32_t width = 1024;
+    uint32_t height = 1024;
+};
+MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view);
 void write_png(const MapImage& image, const std::string& file);
 
 }  // namespace worldgen

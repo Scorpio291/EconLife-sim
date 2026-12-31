@@ -1,6 +1,8 @@
 // Command-line front end, so a game in any language can use the generator.
 
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <iostream>
@@ -17,6 +19,7 @@ constexpr const char* kUsage =
     "worldgen generate --out DIR [--spec FILE] [--seed N] [--resolution N]\n"
     "worldgen info DIR\n"
     "worldgen map DIR --out FILE.png [--layer NAME] [--width N]\n"
+    "worldgen view DIR --out FILE.png --at LAT,LNG --across KM [--layer NAME] [--width N]\n"
     "worldgen csv DIR --out FILE.csv\n"
     "worldgen spec                     print the default settings\n"
     "\n"
@@ -42,13 +45,20 @@ uint64_t whole_number(const std::string& name, const std::string& text) {
     return std::stoull(text);
 }
 
+// Reads one number and moves past it.
+double number(const std::string& name, const char*& at) {
+    char* end = nullptr;
+    const double value = std::strtod(at, &end);
+    if (end == at || !std::isfinite(value))
+        throw worldgen::WorldGenError("--" + name + " is not a number");
+    at = end;
+    return value;
+}
+
 Arguments parse(int argc, char** argv) {
     static const std::map<std::string, std::string> kAllowed = {
-        {"generate", " out spec seed resolution "},
-        {"info", " "},
-        {"map", " out layer width "},
-        {"csv", " out "},
-        {"spec", " "},
+        {"generate", " out spec seed resolution "}, {"info", " "},    {"map", " out layer width "},
+        {"view", " out at across layer width "},    {"csv", " out "}, {"spec", " "},
     };
     Arguments a;
     a.command = argv[1];
@@ -130,9 +140,23 @@ int run(int argc, char** argv) {
         const uint64_t width =
             a.options.count("width") != 0 ? whole_number("width", a.need("width")) : 2048;
         const auto checked = static_cast<uint32_t>(width > 16384 ? 16385 : width);
-        worldgen::write_png(
-            worldgen::render_map(atlas, worldgen::map_layer_from_name(layer), checked),
-            a.need("out"));
+        const worldgen::Terrain terrain(atlas);
+        const worldgen::MapLayer drawn = worldgen::map_layer_from_name(layer);
+        if (a.command == "map") {
+            worldgen::write_png(worldgen::render_map(terrain, drawn, checked), a.need("out"));
+            return 0;
+        }
+        worldgen::View view;
+        const std::string place = a.need("at"), across = a.need("across");
+        const char* text = place.c_str();
+        view.latitude_deg = number("at", text);
+        if (*text++ != ',')
+            throw worldgen::WorldGenError("--at must be latitude,longitude");
+        view.longitude_deg = number("at", text);
+        text = across.c_str();
+        view.half_width = 0.5 * number("across", text) / atlas.spec.planet.radius_km;
+        view.width = view.height = checked;
+        worldgen::write_png(worldgen::render_view(terrain, drawn, view), a.need("out"));
     }
     return 0;
 }
