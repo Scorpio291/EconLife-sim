@@ -1,0 +1,344 @@
+// Plates: their shape, motion and boundaries, and the age of the sea floor.
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <tuple>
+#include <utility>
+
+#include "random.h"
+#include "stages.h"
+
+namespace worldgen {
+
+namespace {
+
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+constexpr double kKmPerMyrPerCmPerYear = 10.0;
+
+// Earth is usually described with 7 major and about 8 minor plates.
+constexpr uint32_t kAutoPlatesMin = 10;
+constexpr uint32_t kAutoPlatesMax = 20;
+
+// Present-day plates move at roughly 1 to 10 cm a year.
+constexpr double kPlateSpeedMin = 1.0;
+constexpr double kPlateSpeedMax = 10.0;
+
+// Boundaries within 20 degrees of pure sliding are read as transform faults.
+constexpr double kTransformSine = 0.342;
+
+// Sea floor older than about 200 Myr has nearly all been subducted on Earth.
+constexpr double kSeaFloorLifetimeMyr = 200.0;
+// The slowest ridges on Earth (Gakkel) open at about 1 cm a year in total.
+constexpr double kSlowestHalfRateKmPerMyr = 5.0;
+
+// How far around a boundary cell to look when judging which way the boundary
+// faces. One ring sees only the zigzag of the hexagons.
+constexpr int kBoundaryRings = 3;
+
+Vec3 plate_velocity(const Plate& p, const Vec3& at) {
+    return cross({p.axis_x, p.axis_y, p.axis_z}, at) * p.speed_cm_per_year;
+}
+
+// Continental crust covers 41% of Earth while land covers 29%; the rest is
+// flooded shelf. This curve passes through that point and through 0 and 1.
+double continental_crust_fraction(double land_fraction) {
+    return 1.0 - std::pow(1.0 - land_fraction, 1.54);
+}
+
+void grow_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
+    const uint64_t seed = spec.seed;
+    uint32_t count = spec.surface.plate_count;
+    if (count == 0) {
+        count = kAutoPlatesMin +
+                static_cast<uint32_t>(random_unit(seed, Stage::plate_count) *
+                                      static_cast<double>(kAutoPlatesMax - kAutoPlatesMin + 1));
+    }
+
+    std::vector<uint32_t> start;
+    std::vector<uint32_t> label;
+    std::vector<double> growth;
+    for (uint32_t p = 0; p < count; ++p) {
+        // The cell nearest a random point. If it is taken, try the next point.
+        uint32_t cell = kNoCell;
+        for (uint64_t attempt = 0; cell == kNoCell; ++attempt) {
+            const Vec3 d = random_direction(seed, Stage::plate_seed, (uint64_t{p} << 32) | attempt);
+            const double lat = std::asin(d.z) * 180.0 / kPi;
+            const double lng = std::atan2(d.y, d.x) * 180.0 / kPi;
+            const uint32_t found = find_cell(grid.cell, cell_at(lat, lng, spec.base_resolution));
+            if (std::find(start.begin(), start.end(), found) == start.end())
+                cell = found;
+        }
+        start.push_back(cell);
+        label.push_back(p);
+        // Unequal growth gives a few large plates and several small ones.
+        growth.push_back(std::exp(1.6 * (random_unit(seed, Stage::plate_growth, p) - 0.5)));
+
+        Plate plate;
+        const Vec3 axis = random_direction(seed, Stage::plate_motion, uint64_t{p} << 32);
+        plate.axis_x = axis.x;
+        plate.axis_y = axis.y;
+        plate.axis_z = axis.z;
+        const double u = random_unit(seed, Stage::plate_motion, p, 1);
+        plate.speed_cm_per_year = kPlateSpeedMin * std::pow(kPlateSpeedMax / kPlateSpeedMin, u);
+        atlas.plates.push_back(plate);
+    }
+
+    // Plates spread from their starting cells at once. Uneven ground makes the
+    // boundaries wander instead of following straight midlines.
+    std::vector<double> resistance(grid.size());
+    for (std::size_t i = 0; i < grid.size(); ++i) {
+        const Vec3 p = grid.center[i] * (grid.radius_km / 2500.0);
+        resistance[i] = std::exp(1.8 * fractal_noise(seed, Stage::plate_growth, p, 5));
+    }
+    // Each plate's own speed of growth must follow it, so run them as one queue
+    // over (cell) with the owner's speed looked up from the settled neighbour.
+    std::vector<uint16_t> owner(grid.size(), 0);
+    std::vector<double> best(grid.size(), kInfinity);
+    using Entry = std::tuple<double, uint32_t, uint32_t>;
+    std::vector<Entry> heap;
+    const auto later = std::greater<>{};
+    for (std::size_t k = 0; k < start.size(); ++k)
+        heap.emplace_back(0.0, label[k], start[k]);
+    std::make_heap(heap.begin(), heap.end(), later);
+    while (!heap.empty()) {
+        std::pop_heap(heap.begin(), heap.end(), later);
+        const auto [cost, plate, cell] = heap.back();
+        heap.pop_back();
+        if (best[cell] < kInfinity)
+            continue;
+        best[cell] = cost;
+        owner[cell] = static_cast<uint16_t>(plate);
+        for (uint32_t k = grid.first_neighbor[cell]; k < grid.first_neighbor[cell + 1]; ++k) {
+            const uint32_t next = grid.neighbor[k];
+            if (best[next] < kInfinity)
+                continue;
+            const double step = grid.distance_km(cell, next) * 0.5 *
+                                (resistance[cell] + resistance[next]) / growth[plate];
+            heap.emplace_back(cost + step, plate, next);
+            std::push_heap(heap.begin(), heap.end(), later);
+        }
+    }
+    atlas.physical.plate = std::move(owner);
+}
+
+void place_continents(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
+    std::vector<double> field(grid.size());
+    std::vector<uint32_t> order(grid.size());
+    double total = 0.0;
+    for (std::size_t i = 0; i < grid.size(); ++i) {
+        const Vec3 p = grid.center[i] * (grid.radius_km / 5500.0);
+        field[i] = fractal_noise(spec.seed, Stage::crust, p, 6);
+        order[i] = static_cast<uint32_t>(i);
+        total += grid.area_km2[i];
+    }
+    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+        return field[a] != field[b] ? field[a] > field[b] : a < b;
+    });
+    const double wanted = total * continental_crust_fraction(spec.surface.land_fraction);
+    atlas.physical.crust.assign(grid.size(), static_cast<uint8_t>(CrustType::oceanic));
+    double covered = 0.0;
+    for (const uint32_t i : order) {
+        if (covered >= wanted)
+            break;
+        atlas.physical.crust[i] = static_cast<uint8_t>(CrustType::continental);
+        covered += grid.area_km2[i];
+    }
+
+    // Scraps of sea floor caught inside a continent are pushed under or buried
+    // in sediment, as in the Tarim and southern Caspian basins. Left in place
+    // they would be pits several kilometres deep in the middle of dry land.
+    std::vector<uint8_t> visited(grid.size(), 0);
+    for (uint32_t i = 0; i < grid.size(); ++i) {
+        if (visited[i] != 0 ||
+            atlas.physical.crust[i] == static_cast<uint8_t>(CrustType::continental))
+            continue;
+        std::vector<uint32_t> members{i};
+        visited[i] = 1;
+        double area = 0.0;
+        for (std::size_t k = 0; k < members.size(); ++k) {
+            const uint32_t a = members[k];
+            area += grid.area_km2[a];
+            for (uint32_t e = grid.first_neighbor[a]; e < grid.first_neighbor[a + 1]; ++e) {
+                const uint32_t b = grid.neighbor[e];
+                if (visited[b] == 0 &&
+                    atlas.physical.crust[b] == static_cast<uint8_t>(CrustType::oceanic)) {
+                    visited[b] = 1;
+                    members.push_back(b);
+                }
+            }
+        }
+        if (area < kSmallestOceanShare * total) {
+            for (const uint32_t a : members)
+                atlas.physical.crust[a] = static_cast<uint8_t>(CrustType::continental);
+        }
+    }
+}
+
+// What one boundary cell sees of the plate on the other side.
+struct Contact {
+    uint32_t cell = 0;
+    uint16_t other = 0;
+    double closing = 0.0;  // cm a year
+    double relative_speed = 0.0;
+    bool own_continental = false;
+    bool other_continental = false;
+};
+
+std::vector<Contact> find_contacts(const Grid& grid, const WorldAtlas& atlas) {
+    const auto& plate = atlas.physical.plate;
+    std::vector<Contact> contacts;
+    std::vector<uint32_t> seen_by(grid.size(), kNoCell);
+    for (uint32_t i = 0; i < grid.size(); ++i) {
+        std::map<uint16_t, int> touching;
+        for (uint32_t k = grid.first_neighbor[i]; k < grid.first_neighbor[i + 1]; ++k) {
+            if (plate[grid.neighbor[k]] != plate[i])
+                ++touching[plate[grid.neighbor[k]]];
+        }
+        if (touching.empty())
+            continue;
+        Contact c;
+        c.cell = i;
+        int most = 0;
+        for (const auto& [other, edges] : touching) {  // ties go to the lowest id
+            if (edges > most) {
+                most = edges;
+                c.other = other;
+            }
+        }
+
+        std::vector<uint32_t> ring{i};
+        std::vector<uint32_t> nearby{i};
+        seen_by[i] = i;
+        for (int r = 0; r < kBoundaryRings; ++r) {
+            std::vector<uint32_t> next_ring;
+            for (const uint32_t a : ring) {
+                for (uint32_t k = grid.first_neighbor[a]; k < grid.first_neighbor[a + 1]; ++k) {
+                    const uint32_t b = grid.neighbor[k];
+                    if (seen_by[b] != i) {
+                        seen_by[b] = i;
+                        next_ring.push_back(b);
+                        nearby.push_back(b);
+                    }
+                }
+            }
+            ring = std::move(next_ring);
+        }
+        Vec3 own_sum, other_sum;
+        int own_n = 0, other_n = 0, own_land = 0, other_land = 0;
+        for (const uint32_t b : nearby) {
+            const bool continental =
+                atlas.physical.crust[b] == static_cast<uint8_t>(CrustType::continental);
+            if (plate[b] == plate[i]) {
+                own_sum = own_sum + grid.center[b];
+                ++own_n;
+                own_land += continental ? 1 : 0;
+            } else if (plate[b] == c.other) {
+                other_sum = other_sum + grid.center[b];
+                ++other_n;
+                other_land += continental ? 1 : 0;
+            }
+        }
+        c.own_continental = 2 * own_land >= own_n;
+        c.other_continental = 2 * other_land >= other_n;
+
+        const Vec3& at = grid.center[i];
+        Vec3 across = other_sum * (1.0 / other_n) - own_sum * (1.0 / own_n);
+        across = normalized(across - at * dot(across, at));
+        const Vec3 relative =
+            plate_velocity(atlas.plates[c.other], at) - plate_velocity(atlas.plates[plate[i]], at);
+        c.closing = -dot(relative, across);
+        c.relative_speed = length(relative);
+        contacts.push_back(c);
+    }
+    return contacts;
+}
+
+}  // namespace
+
+void build_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
+    grow_plates(spec, grid, atlas);
+    place_continents(spec, grid, atlas);
+
+    PhysicalLayer& layer = atlas.physical;
+    const std::size_t n = grid.size();
+    layer.boundary.assign(n, static_cast<uint8_t>(Boundary::none));
+    layer.closing_rate_cm_per_year.assign(n, 0.0f);
+    layer.ocean_crust_age_myr.assign(n, 0.0f);
+
+    for (std::size_t i = 0; i < n; ++i) {
+        Plate& p = atlas.plates[layer.plate[i]];
+        p.area_km2 += grid.area_km2[i];
+        if (layer.crust[i] == static_cast<uint8_t>(CrustType::continental))
+            p.continental_fraction += grid.area_km2[i];
+    }
+    for (Plate& p : atlas.plates)
+        p.continental_fraction /= p.area_km2;
+
+    const std::vector<Contact> contacts = find_contacts(grid, atlas);
+
+    // Sea floor is made at ridges and carried away at half the opening rate, so
+    // its age is its distance to its own plate's ridge divided by that rate.
+    std::vector<uint32_t> ridges;
+    for (const Contact& c : contacts) {
+        layer.closing_rate_cm_per_year[c.cell] = static_cast<float>(c.closing);
+        if (-c.closing > kTransformSine * c.relative_speed) {
+            layer.boundary[c.cell] = static_cast<uint8_t>(Boundary::divergent);
+            ridges.push_back(c.cell);
+        }
+    }
+    const NearestSource ridge = nearest_source(grid, ridges, [&](uint32_t a, uint32_t b) {
+        return layer.plate[a] == layer.plate[b] ? grid.distance_km(a, b) : kInfinity;
+    });
+    for (std::size_t i = 0; i < n; ++i) {
+        if (layer.crust[i] == static_cast<uint8_t>(CrustType::continental))
+            continue;
+        double age = kSeaFloorLifetimeMyr;  // the plate's own ridge is gone
+        if (ridge.source[i] != kNoCell) {
+            const double opening =
+                -static_cast<double>(layer.closing_rate_cm_per_year[ridge.source[i]]);
+            const double half_rate =
+                std::max(0.5 * opening * kKmPerMyrPerCmPerYear, kSlowestHalfRateKmPerMyr);
+            const double transit = ridge.distance[i] / half_rate;
+            age = kSeaFloorLifetimeMyr * (1.0 - std::exp(-transit / kSeaFloorLifetimeMyr));
+        }
+        layer.ocean_crust_age_myr[i] = static_cast<float>(age);
+    }
+
+    // Where two ocean floors meet, the older, colder and denser one goes down.
+    // Decided once for each pair of plates so the two sides always agree.
+    std::map<std::pair<uint16_t, uint16_t>, std::pair<double, int>> floor_age;
+    for (const Contact& c : contacts) {
+        if (c.own_continental || c.other_continental)
+            continue;
+        auto& [sum, count] = floor_age[{layer.plate[c.cell], c.other}];
+        sum += static_cast<double>(layer.ocean_crust_age_myr[c.cell]);
+        ++count;
+    }
+    const auto mean_age = [&](uint16_t a, uint16_t b) {
+        const auto it = floor_age.find({a, b});
+        return it == floor_age.end() ? 0.0 : it->second.first / it->second.second;
+    };
+    for (const Contact& c : contacts) {
+        if (layer.boundary[c.cell] == static_cast<uint8_t>(Boundary::divergent))
+            continue;
+        Boundary kind = Boundary::transform;
+        if (c.closing > kTransformSine * c.relative_speed) {
+            const uint16_t own = layer.plate[c.cell];
+            if (c.own_continental && c.other_continental) {
+                kind = Boundary::collision;
+            } else if (c.own_continental != c.other_continental) {
+                kind = c.own_continental ? Boundary::subduction_upper : Boundary::subduction_lower;
+            } else {
+                const double own_age = mean_age(own, c.other);
+                const double other_age = mean_age(c.other, own);
+                const bool dives = own_age != other_age ? own_age > other_age : own > c.other;
+                kind = dives ? Boundary::subduction_lower : Boundary::subduction_upper;
+            }
+        }
+        layer.boundary[c.cell] = static_cast<uint8_t>(kind);
+    }
+}
+
+}  // namespace worldgen

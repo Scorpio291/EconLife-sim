@@ -1,0 +1,37 @@
+#include "worldgen/generator.h"
+
+#include "grid.h"
+#include "stages.h"
+
+namespace worldgen {
+
+WorldAtlas generate(const WorldSpec& spec) {
+    validate(spec);
+    const Grid grid = build_grid(spec.base_resolution, spec.planet.radius_km);
+
+    WorldAtlas atlas;
+    atlas.spec = spec;
+    PhysicalLayer& layer = atlas.physical;
+    layer.cell = grid.cell;
+    layer.latitude_deg.assign(grid.latitude_deg.begin(), grid.latitude_deg.end());
+    layer.longitude_deg.assign(grid.longitude_deg.begin(), grid.longitude_deg.end());
+    layer.area_km2 = grid.area_km2;
+
+    build_plates(spec, grid, atlas);
+    build_relief(spec, grid, atlas);
+    build_insolation(spec, grid, atlas);
+    return atlas;
+}
+
+std::size_t WorldAtlas::index_of(uint64_t h3_cell) const {
+    const uint32_t i = find_cell(physical.cell, h3_cell);
+    if (i == kNoCell)
+        throw WorldGenError("cell is not part of this atlas");
+    return i;
+}
+
+std::size_t WorldAtlas::index_at(double latitude_deg, double longitude_deg) const {
+    return index_of(cell_at(latitude_deg, longitude_deg, spec.base_resolution));
+}
+
+}  // namespace worldgen

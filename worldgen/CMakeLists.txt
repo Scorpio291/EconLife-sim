@@ -1,0 +1,45 @@
+# Reusable world generator.
+#
+# A library of its own: it knows no game and has no economy. It must not
+# include or link anything from simulation/ or ui/ (checked in CI). The
+# dependency goes the other way, from a game's adapter to this library.
+
+add_library(worldgen STATIC
+    src/atlas_io.cpp
+    src/generator.cpp
+    src/grid.cpp
+    src/insolation.cpp
+    src/map_image.cpp
+    src/plates.cpp
+    src/random.cpp
+    src/relief.cpp
+    src/spec_io.cpp
+)
+target_include_directories(worldgen
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_compile_features(worldgen PUBLIC cxx_std_20)
+target_link_libraries(worldgen PRIVATE h3 nlohmann_json::nlohmann_json)
+econlife_set_warnings(worldgen)
+econlife_maybe_werror(worldgen)
+
+add_executable(worldgen_cli cli/main.cpp)
+set_target_properties(worldgen_cli PROPERTIES OUTPUT_NAME worldgen)
+target_link_libraries(worldgen_cli PRIVATE worldgen)
+econlife_set_warnings(worldgen_cli)
+econlife_maybe_werror(worldgen_cli)
+
+if(ECONLIFE_BUILD_TESTS)
+    # Links the generator alone, which is itself the proof that it stands alone.
+    add_executable(worldgen_tests
+        tests/atlas_test.cpp
+        tests/planet_test.cpp
+        tests/spec_test.cpp
+    )
+    target_link_libraries(worldgen_tests PRIVATE Catch2::Catch2WithMain worldgen)
+    econlife_set_warnings(worldgen_tests)
+    econlife_maybe_werror(worldgen_tests)
+    econlife_relax_test_warnings(worldgen_tests)
+    catch_discover_tests(worldgen_tests PROPERTIES LABELS "module")
+endif()

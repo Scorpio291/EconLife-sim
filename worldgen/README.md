@@ -1,0 +1,78 @@
+# World generator
+
+Generates whole planets for any game. It is a C++20 library with a command-line
+tool. It knows no game and has no economy: no prices, wages, firms or taxes.
+
+## What it makes today
+
+The physical layer, for every cell of the planet:
+
+| Step | Result | File |
+|---|---|---|
+| Plates | Shape, rotation axis and speed of each plate | `src/plates.cpp` |
+| Crust | Continental or oceanic | `src/plates.cpp` |
+| Boundaries | Parting, sliding, colliding or diving, from the plates' relative motion | `src/plates.cpp` |
+| Sea floor age | Distance to the plate's own ridge, over its opening rate | `src/plates.cpp` |
+| Relief | Crust thickness and height, with mountains, rifts, trenches and island arcs | `src/relief.cpp` |
+| Sea level | Solved to leave the requested share of land | `src/relief.cpp` |
+| Sunlight | Yearly mean from star, distance and tilt | `src/insolation.cpp` |
+
+Not here yet: wind, rain, rivers, erosion, resources, people, settlements, roads,
+time periods, magic fields and zooming below the stored resolution.
+
+## Use
+
+```
+worldgen spec > my_planet.json            # the settings, with their defaults
+worldgen generate --spec my_planet.json --seed 42 --out world
+worldgen map world --layer elevation --out map.png
+worldgen info world
+worldgen csv world --out cells.csv
+```
+
+From C++, link `worldgen` and call `worldgen::generate(spec)`
+(`include/worldgen/generator.h`).
+
+## Settings
+
+| Setting | Default | Effect |
+|---|---|---|
+| `seed` | 1 | Which planet |
+| `base_resolution` | 3 | H3 resolution, 2 to 5. 3 has 41,162 cells and 4 has 288,122 |
+| `planet.radius_km` | 6371 | Size, and so the number of mountain ranges that fit |
+| `planet.surface_gravity_ms2` | 9.81 | Lower gravity carries higher mountains |
+| `planet.axial_tilt_degrees` | 23.44 | How sunlight is shared between equator and poles |
+| `planet.solar_distance_au` | 1 | Sunlight, by the inverse square |
+| `planet.star_luminosity_solar` | 1 | Sunlight |
+| `surface.plate_count` | 0 | 0 draws 10 to 20 from the seed |
+| `surface.land_fraction` | 0.29 | Share of the surface that is not ocean |
+
+A setting that no step reads is an error, never ignored.
+
+## World files
+
+`manifest.json` lists every column with its type, and the meaning of the codes.
+Each column is one little-endian array in `physical/<name>.bin`. Entry *i* of
+every column describes entry *i* of `cell`, which holds H3 indexes in ascending
+order. The content hash is checked on loading.
+
+## Rules for contributors
+
+- Nothing from `simulation/` or `ui/`. CI checks this.
+- Random values are addressed by seed, stage and cell (`src/random.h`), never
+  drawn from a shared sequence. Stage numbers are part of the world format.
+- Constants are physical, with units and a source or a reason.
+- A new column goes in `for_each_column` in `src/atlas_io.cpp`. Saving, loading,
+  hashing and CSV follow from it.
+
+## Known limits
+
+- The same spec gives the same bytes on the same platform. Across compilers and
+  C libraries this has not been tested; `sin` and `cos` may differ in the last bit.
+- Oceans hold about 1.76 billion km3 with Earth's settings; Earth has 1.33. The
+  model has no hot spots, oceanic plateaus or sediment, which make real oceans
+  shallower.
+- Peaks are averages over a cell. At resolution 3 a cell is about 12,400 km2, so
+  the highest value is a plateau, not a summit.
+- A rift inside a continent can lie up to about 3 km below sea level and is marked
+  `basin`. Whether it holds a lake is for the climate step to decide.

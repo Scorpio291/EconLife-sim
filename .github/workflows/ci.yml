@@ -385,6 +385,7 @@ jobs:
           CHANGED=$(git diff --name-only --diff-filter=ACMR \
             "origin/${BASE_REF}...HEAD" -- \
             ':(glob)simulation/**/*.h' ':(glob)simulation/**/*.hpp' ':(glob)simulation/**/*.cpp' \
+            ':(glob)worldgen/**/*.h' ':(glob)worldgen/**/*.cpp' \
             ':(glob)ui/**/*.h' ':(glob)ui/**/*.hpp' ':(glob)ui/**/*.cpp' || true)
           echo "files<<EOF" >> "$GITHUB_OUTPUT"
           echo "$CHANGED" >> "$GITHUB_OUTPUT"
@@ -440,13 +441,27 @@ jobs:
           fi
           echo "Dependency direction check passed."
 
+      - name: Verify the world generator stands alone
+        run: |
+          # worldgen/ is reusable: it may include itself, the standard library,
+          # H3, nlohmann/json and Catch2, and nothing from the game.
+          if grep -rnE '#include[^"<]*["<](\.\./|simulation/|core/|modules/|ui/)' worldgen/ --include="*.h" --include="*.cpp"; then
+            echo "ERROR: worldgen/ must not depend on simulation/ or ui/."
+            exit 1
+          fi
+          if grep -nE 'target_link_libraries|target_include_directories' -A3 worldgen/CMakeLists.txt | grep -E 'econlife_(core|modules)|simulation'; then
+            echo "ERROR: worldgen targets must not link the simulation."
+            exit 1
+          fi
+          echo "World generator boundary check passed."
+
       - name: Verify test names are ASCII
         run: |
           # ctest passes each Catch2 test name back to the test binary as a filter.
           # On Windows that round trip mangles non-ASCII characters (an em dash
           # arrives as "ΓÇö"), the filter matches nothing and the test fails there
           # while passing on Linux. Keep test names ASCII.
-          if grep -rnP '(TEST_CASE|TEST_CASE_METHOD|SCENARIO)\((\s*\w+\s*,)?\s*"[^"]*[^\x00-\x7F]' simulation/tests; then
+          if grep -rnP '(TEST_CASE|TEST_CASE_METHOD|SCENARIO)\((\s*\w+\s*,)?\s*"[^"]*[^\x00-\x7F]' simulation/tests worldgen/tests; then
             echo "ERROR: test names must be ASCII (use '-' for a dash)."
             exit 1
           fi
@@ -478,7 +493,7 @@ jobs:
           # Allowed: std::chrono clocks (for profiling in CLI/tests).
           # Forbidden: C random/time functions that break determinism.
           FORBIDDEN_PATTERNS='std::rand\b|[^:]\bsrand\b|std::random_device|std::time\b[^s]|\btime\(nullptr\)|\bclock\(\)'
-          if grep -rE "$FORBIDDEN_PATTERNS" simulation/ --include="*.h" --include="*.cpp" --include="*.hpp" | grep -v '//' | grep -v 'DeterministicRNG'; then
+          if grep -rE "$FORBIDDEN_PATTERNS" simulation/ worldgen/ --include="*.h" --include="*.cpp" --include="*.hpp" | grep -v '//' | grep -v 'DeterministicRNG'; then
             echo "ERROR: Simulation code must use DeterministicRNG only."
             echo "Found forbidden randomness/time source."
             exit 1
@@ -495,5 +510,5 @@ jobs:
 
       - name: Check formatting
         run: |
-          find simulation/ -name "*.h" -o -name "*.cpp" -o -name "*.hpp" | \
+          find simulation/ worldgen/ -name "*.h" -o -name "*.cpp" -o -name "*.hpp" | \
             xargs clang-format-18 --dry-run --Werror

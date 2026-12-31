@@ -1,0 +1,54 @@
+#pragma once
+
+// Random numbers addressed by what they are for, not by when they are drawn.
+//
+// Every value is a pure function of (seed, stage, a, b), so adding a draw to one
+// stage or visiting cells in another order cannot change any other value.
+
+#include <cstdint>
+
+#include "vec3.h"
+
+namespace worldgen {
+
+// Part of the world format: never renumber.
+enum class Stage : uint64_t {
+    plate_count = 1,
+    plate_seed = 2,
+    plate_growth = 3,
+    plate_motion = 4,
+    crust = 5,
+    crust_thickness = 6,
+    old_mountains = 7,
+    mountain_texture = 8,
+    arc_texture = 9,
+    fine_relief = 10,
+};
+
+inline uint64_t mix(uint64_t x) {  // SplitMix64 finaliser
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31);
+}
+
+inline uint64_t random_u64(uint64_t seed, Stage stage, uint64_t a = 0, uint64_t b = 0) {
+    return mix(mix(mix(mix(seed) ^ static_cast<uint64_t>(stage)) ^ a) ^ b);
+}
+
+// Uniform in [0, 1).
+inline double random_unit(uint64_t seed, Stage stage, uint64_t a = 0, uint64_t b = 0) {
+    return static_cast<double>(random_u64(seed, stage, a, b) >> 11) * 0x1.0p-53;
+}
+
+// Uniform on the unit sphere.
+Vec3 random_direction(uint64_t seed, Stage stage, uint64_t a);
+
+// Smooth 3-D noise with mean near 0 and most values within -1..1. `p` is in
+// units of the longest wavelength; each octave halves wavelength and amplitude.
+double fractal_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves);
+
+// 0..1 with crests along connected lines, for mountain ridges.
+double ridged_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves);
+
+}  // namespace worldgen
