@@ -28,12 +28,21 @@ using Catch::Matchers::WithinAbs;
 
 namespace {
 
+// The first world from seed 42 upward in which a business is for sale when the
+// scripted player goes looking for one. See the harness for why this is a rule
+// and not a seed.
+uint64_t career_seed() {
+    static const uint64_t seed = first_world_with_business_for_sale(42, 20, 500, 6, 60);
+    REQUIRE(seed != 0);
+    return seed;
+}
+
 // One standard play session, shared by the ratchets below so a full year is
 // simulated once rather than once per assertion.
 const PlayerRun& standard_session() {
     static const PlayerRun run_once = [] {
         RunConfig cfg{};
-        cfg.seed = 42;
+        cfg.seed = career_seed();
         cfg.npc_count = 500;
         cfg.province_count = 6;
         cfg.ticks = 365;
@@ -44,6 +53,22 @@ const PlayerRun& standard_session() {
 }
 
 }  // namespace
+
+// The gap behind career_seed(), asserted as failing so it stays visible: in every
+// world a new player SHOULD be able to buy into a trading business, and in about
+// half of them nothing is for sale. This belongs to the economy, not to world
+// generation. When it starts passing, drop the [!shouldfail] tag and let
+// career_seed() return 42. See flagged_issues.md 2026-12-31.
+TEST_CASE("player_loop: every world has a business the player can buy",
+          "[player_loop][!shouldfail]") {
+    std::size_t without = 0;
+    for (uint64_t seed = 42; seed < 52; ++seed) {
+        if (!has_business_for_sale(seed, 500, 6, 60))
+            ++without;
+    }
+    INFO("worlds with nothing for sale: " << without << " of 10");
+    REQUIRE(without == 0);
+}
 
 // ---------------------------------------------------------------------------
 // RATCHET 1 — the player can operate an economically real business.
@@ -197,7 +222,14 @@ TEST_CASE("player_loop: the calendar does not accumulate dead appointments", "[p
 // a player-owned firm never decided anything at all.
 // ---------------------------------------------------------------------------
 TEST_CASE("player_loop: the player's business responds to the choices they make", "[player_loop]") {
-    const PlayerRun& r = standard_session();
+    // Investment buys staffing up to the stations a plant has, so the firm must
+    // start with some empty. A firm bought at full strength (95 of 95) cannot
+    // show the effect either way.
+    RunConfig cfg{};
+    cfg.seed = first_world_with_business_for_sale(42, 40, 500, 6, 60, true);
+    REQUIRE(cfg.seed != 0);
+    cfg.script = buy_a_business_at_tick(60);
+    const PlayerRun r = run(cfg);
 
     // The scripted player always takes the first choice, which is to invest.
     // What investment BUYS is capacity: the firm's plants are staffed up, each
@@ -538,11 +570,19 @@ TEST_CASE("player_loop: a career survives being put down and picked up again", "
     uint32_t workers_at_close = 0;
 
     {
-        Session first(42, 500, 6);
+        Session first(career_seed(), 500, 6);
         first.play(60);  // let the world settle; a firm trading for a season is
                          // a firm you can buy
         first.play(1, buy_a_business_at_tick(first.world.current_tick));
         first.play(120);  // due diligence closes, then a quarter of trading
+
+        // save_game() refuses while effects are travelling between provinces, and
+        // the buffer's contract is to keep ticking until they land. So does the
+        // player: they save on the first day the game lets them. The longest refusal
+        // seen over seeds 42-49 was 39 days; see flagged_issues.md 2026-12-31.
+        for (int waited = 0;
+             waited < 60 && !first.world.cross_province_delta_buffer.entries.empty(); ++waited)
+            first.play(1);
 
         REQUIRE(first.world.player != nullptr);
         const uint32_t pid = first.world.player->id;
@@ -571,7 +611,7 @@ TEST_CASE("player_loop: a career survives being put down and picked up again", "
     // The first session is destroyed here — the program has been closed.
 
     // --- Second sitting: pick the same character back up ---
-    Session second(42, 500, 6);
+    Session second(career_seed(), 500, 6);
     const SaveResult lr = load_game(save, second.world, second.orch);
     INFO("load: " << lr.error);
     REQUIRE(lr.ok);
