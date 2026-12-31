@@ -38,7 +38,7 @@ From C++, link `worldgen` and call `worldgen::generate(spec)`
 
 `Terrain` (`include/worldgen/terrain.h`) gives the ground height at any point and
 any level of detail. It draws a smooth surface through the atlas cells and adds
-fractal hills below their size, down to waves of about 10 m at resolution 4. The detail follows
+fractal hills below their size, down to waves of a few metres at resolution 4. The detail follows
 from the seed, the place and how rough the land around it is, so a region can be
 made alone and always comes out the same. It is not stored in the atlas. Rivers
 have not shaped it yet.
