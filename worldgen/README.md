@@ -69,7 +69,7 @@ order. The content hash is checked on loading.
 
 - The same spec gives the same bytes on the same platform. Across compilers and
   C libraries this has not been tested; `sin` and `cos` may differ in the last bit.
-- Oceans hold about 1.76 billion km3 with Earth's settings; Earth has 1.33. The
+- Oceans hold about 1.77 billion km3 with Earth's settings; Earth has 1.33. The
   model has no hot spots, oceanic plateaus or sediment, which make real oceans
   shallower.
 - Peaks are averages over a cell. At resolution 3 a cell is about 12,400 km2, so

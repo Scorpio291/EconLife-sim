@@ -34,8 +34,9 @@ constexpr double kSeaFloorLifetimeMyr = 200.0;
 constexpr double kSlowestHalfRateKmPerMyr = 5.0;
 
 // How far around a boundary cell to look when judging which way the boundary
-// faces. One ring sees only the zigzag of the hexagons.
-constexpr int kBoundaryRings = 3;
+// faces. Its nearest neighbours show only the zigzag of the hexagons. This is a
+// distance and not a number of cells, so every resolution sees the same boundary.
+constexpr double kBoundaryViewKm = 450.0;
 
 Vec3 plate_velocity(const Plate& p, const Vec3& at) {
     return cross({p.axis_x, p.axis_y, p.axis_z}, at) * p.speed_cm_per_year;
@@ -190,6 +191,11 @@ std::vector<Contact> find_contacts(const Grid& grid, const WorldAtlas& atlas) {
     const auto& plate = atlas.physical.plate;
     std::vector<Contact> contacts;
     std::vector<uint32_t> seen_by(grid.size(), kNoCell);
+    // Neighbouring hexagons of area A have centres sqrt(2 A / sqrt 3) apart.
+    const double cell_area =
+        4.0 * kPi * grid.radius_km * grid.radius_km / static_cast<double>(grid.size());
+    const double spacing_km = std::sqrt(2.0 * cell_area / std::sqrt(3.0));
+    const int rings = std::max(2, static_cast<int>(std::lround(kBoundaryViewKm / spacing_km)));
     for (uint32_t i = 0; i < grid.size(); ++i) {
         std::map<uint16_t, int> touching;
         for (uint32_t k = grid.first_neighbor[i]; k < grid.first_neighbor[i + 1]; ++k) {
@@ -211,7 +217,7 @@ std::vector<Contact> find_contacts(const Grid& grid, const WorldAtlas& atlas) {
         std::vector<uint32_t> ring{i};
         std::vector<uint32_t> nearby{i};
         seen_by[i] = i;
-        for (int r = 0; r < kBoundaryRings; ++r) {
+        for (int r = 0; r < rings; ++r) {
             std::vector<uint32_t> next_ring;
             for (const uint32_t a : ring) {
                 for (uint32_t k = grid.first_neighbor[a]; k < grid.first_neighbor[a + 1]; ++k) {
