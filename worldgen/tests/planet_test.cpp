@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cmath>
 #include <set>
+#include <vector>
 
 #include "worldgen/generator.h"
 
@@ -206,4 +207,46 @@ TEST_CASE("worldgen: the plate count is respected and plates cover the planet", 
         total += p.area_km2;
     }
     REQUIRE_THAT(total, WithinRel(atlas.summary.surface_area_km2, 1e-9));
+}
+
+TEST_CASE("worldgen: a finer grid shows the same planet", "[worldgen]") {
+    // Compares each coarse cell with the average of the fine cells inside it.
+    for (uint64_t seed = 1; seed <= 3; ++seed) {
+        const WorldAtlas coarse = generate(small_planet(seed));
+        WorldSpec spec = small_planet(seed);
+        spec.base_resolution = 3;
+        const WorldAtlas fine = generate(spec);
+
+        std::vector<double> sum(coarse.cell_count(), 0.0);
+        std::vector<int> count(coarse.cell_count(), 0);
+        for (std::size_t i = 0; i < fine.cell_count(); ++i) {
+            const std::size_t parent =
+                coarse.index_at(static_cast<double>(fine.physical.latitude_deg[i]),
+                                static_cast<double>(fine.physical.longitude_deg[i]));
+            sum[parent] += static_cast<double>(fine.physical.elevation_m[i]);
+            ++count[parent];
+        }
+        double a = 0.0, b = 0.0, aa = 0.0, bb = 0.0, ab = 0.0, n = 0.0;
+        for (std::size_t i = 0; i < sum.size(); ++i) {
+            if (count[i] == 0)
+                continue;
+            const double x = static_cast<double>(coarse.physical.elevation_m[i]);
+            const double y = sum[i] / count[i];
+            a += x, b += y, aa += x * x, bb += y * y, ab += x * y, n += 1.0;
+        }
+        const double correlation =
+            (n * ab - a * b) / std::sqrt((n * aa - a * a) * (n * bb - b * b));
+        INFO("seed " << seed << ", correlation " << correlation);
+        REQUIRE(correlation > 0.9);
+    }
+}
+
+TEST_CASE("worldgen: nothing stands higher than its weight allows", "[worldgen]") {
+    // Slow plates once let volcanoes pile up to 31 km.
+    for (uint64_t seed = 1; seed <= 12; ++seed) {
+        const WorldAtlas atlas = generate(small_planet(seed));
+        INFO("seed " << seed);
+        REQUIRE(atlas.summary.max_elevation_m > 3000.0);
+        REQUIRE(atlas.summary.max_elevation_m < 10000.0);
+    }
 }

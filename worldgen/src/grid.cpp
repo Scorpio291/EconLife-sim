@@ -81,41 +81,38 @@ Grid build_grid(int resolution, double radius_km) {
         g.neighbor.insert(g.neighbor.end(), around.begin(), around.end());
         g.first_neighbor.push_back(static_cast<uint32_t>(g.neighbor.size()));
     }
+    // Neighbouring hexagons of area A have centres sqrt(2 A / sqrt 3) apart.
+    const double cell_area = 4.0 * kPi * radius_km * radius_km / static_cast<double>(n);
+    g.spacing_km = std::sqrt(2.0 * cell_area / std::sqrt(3.0));
     return g;
 }
 
 NearestSource nearest_source(const Grid& grid, const std::vector<uint32_t>& sources,
-                             const std::function<double(uint32_t, uint32_t)>& step,
-                             const std::vector<uint32_t>* labels) {
+                             const std::function<bool(uint32_t, uint32_t)>& allowed) {
     constexpr double kInfinity = std::numeric_limits<double>::infinity();
     NearestSource out;
     out.distance.assign(grid.size(), kInfinity);
     out.source.assign(grid.size(), kNoCell);
 
     // Ordered by distance, then source, then cell, so ties never depend on the
-    // order in which the queue was filled.
+    // order in which the queue was filled. The key is the straight distance to
+    // the source carried along, so a cell takes the nearest source its
+    // neighbours know of.
     using Entry = std::tuple<double, uint32_t, uint32_t>;
     std::priority_queue<Entry, std::vector<Entry>, std::greater<>> queue;
-    for (std::size_t k = 0; k < sources.size(); ++k) {
-        const uint32_t label = labels ? (*labels)[k] : sources[k];
-        queue.emplace(0.0, label, sources[k]);
-    }
-    std::vector<bool> settled(grid.size(), false);
+    for (const uint32_t s : sources)
+        queue.emplace(0.0, s, s);
     while (!queue.empty()) {
-        const auto [distance, label, cell] = queue.top();
+        const auto [distance, source, cell] = queue.top();
         queue.pop();
-        if (settled[cell])
+        if (out.source[cell] != kNoCell)
             continue;
-        settled[cell] = true;
         out.distance[cell] = distance;
-        out.source[cell] = label;
+        out.source[cell] = source;
         for (uint32_t k = grid.first_neighbor[cell]; k < grid.first_neighbor[cell + 1]; ++k) {
             const uint32_t next = grid.neighbor[k];
-            if (settled[next])
-                continue;
-            const double cost = step(cell, next);
-            if (cost < kInfinity)
-                queue.emplace(distance + cost, label, next);
+            if (out.source[next] == kNoCell && allowed(cell, next))
+                queue.emplace(grid.distance_km(source, next), source, next);
         }
     }
     return out;

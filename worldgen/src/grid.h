@@ -24,6 +24,9 @@ struct Grid {
     std::vector<uint32_t> first_neighbor;
     std::vector<uint32_t> neighbor;
 
+    // Distance between the centres of neighbouring cells, on average.
+    double spacing_km = 0.0;
+
     std::size_t size() const { return cell.size(); }
     double distance_km(uint32_t a, uint32_t b) const {
         return radius_km * angle_between(center[a], center[b]);
@@ -35,14 +38,15 @@ Grid build_grid(int resolution, double radius_km);
 uint32_t find_cell(const std::vector<uint64_t>& sorted_cells, uint64_t cell);
 uint64_t cell_at(double latitude_deg, double longitude_deg, int resolution);
 
-// Shortest paths from many sources at once.
+// The nearest of many source cells, for every cell.
 struct NearestSource {
-    std::vector<double> distance;  // infinity where no source reaches
-    std::vector<uint32_t> source;  // kNoCell where no source reaches
+    std::vector<double> distance;  // km along the surface; infinity where none reaches
+    std::vector<uint32_t> source;  // kNoCell where none reaches
 };
-// `step(from, to)` is the cost of one move, or infinity where it is not allowed.
+// Reach spreads from cell to cell where `allowed(from, to)`. The distance is then
+// measured straight to the source, because a path over hexagons is up to 15% too
+// long in some directions and would draw their grain into the result.
 NearestSource nearest_source(const Grid& grid, const std::vector<uint32_t>& sources,
-                             const std::function<double(uint32_t, uint32_t)>& step,
-                             const std::vector<uint32_t>* labels = nullptr);
+                             const std::function<bool(uint32_t, uint32_t)>& allowed);
 
 }  // namespace worldgen

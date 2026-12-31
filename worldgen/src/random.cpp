@@ -42,11 +42,11 @@ double lattice_noise(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p)
 
 }  // namespace
 
-double fractal_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves) {
+double fractal_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves, double persistence) {
     double sum = 0.0, amplitude = 1.0, frequency = 1.0;
     for (int o = 0; o < octaves; ++o) {
         sum += amplitude * lattice_noise(seed, stage, static_cast<uint64_t>(o), p * frequency);
-        amplitude *= 0.5;
+        amplitude *= persistence;
         frequency *= 2.0;
     }
     return sum;
@@ -63,6 +63,23 @@ double ridged_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves) {
         frequency *= 2.0;
     }
     return sum / total;
+}
+
+Vec3 warped(uint64_t seed, const Vec3& p, double amount) {
+    // Three unrelated parts of one noise field.
+    const Vec3 q = p + Vec3{31.7, 11.3, 5.9}, r = p + Vec3{-17.1, 43.9, 23.3};
+    return p + Vec3{fractal_noise(seed, Stage::warp, p, 3), fractal_noise(seed, Stage::warp, q, 3),
+                    fractal_noise(seed, Stage::warp, r, 3)} *
+                   amount;
+}
+
+int visible_octaves(double wavelength_km, double spacing_km, int most) {
+    int octaves = 1;
+    while (octaves < most && wavelength_km / 2.0 >= 2.0 * spacing_km) {
+        wavelength_km /= 2.0;
+        ++octaves;
+    }
+    return octaves;
 }
 
 }  // namespace worldgen

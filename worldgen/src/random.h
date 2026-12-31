@@ -23,6 +23,11 @@ enum class Stage : uint64_t {
     mountain_texture = 8,
     arc_texture = 9,
     fine_relief = 10,
+    belt_shape = 11,
+    margin_shape = 12,
+    warp = 13,
+    plumes = 14,
+    plateau_shape = 15,
 };
 
 inline uint64_t mix(uint64_t x) {  // SplitMix64 finaliser
@@ -45,10 +50,21 @@ inline double random_unit(uint64_t seed, Stage stage, uint64_t a = 0, uint64_t b
 Vec3 random_direction(uint64_t seed, Stage stage, uint64_t a);
 
 // Smooth 3-D noise with mean near 0 and most values within -1..1. `p` is in
-// units of the longest wavelength; each octave halves wavelength and amplitude.
-double fractal_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves);
+// units of the longest wavelength; each octave halves the wavelength and
+// multiplies the amplitude by `persistence`.
+double fractal_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves,
+                     double persistence = 0.5);
 
 // 0..1 with crests along connected lines, for mountain ridges.
 double ridged_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves);
+
+// Moves a point by up to about `amount` in a smooth random direction, so that
+// patterns sampled there bend instead of running in even curves.
+Vec3 warped(uint64_t seed, const Vec3& p, double amount);
+
+// How many octaves a grid can show, starting from `wavelength_km`. Shorter waves
+// than two cells would be noise, and leaving them out keeps the coarse planet a
+// blurred version of the fine one.
+int visible_octaves(double wavelength_km, double spacing_km, int most);
 
 }  // namespace worldgen

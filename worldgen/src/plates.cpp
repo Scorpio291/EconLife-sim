@@ -21,6 +21,8 @@ constexpr double kKmPerMyrPerCmPerYear = 10.0;
 constexpr uint32_t kAutoPlatesMin = 10;
 constexpr uint32_t kAutoPlatesMax = 20;
 
+constexpr uint64_t kPlacesTried = 4;
+
 // Present-day plates move at roughly 1 to 10 cm a year.
 constexpr double kPlateSpeedMin = 1.0;
 constexpr double kPlateSpeedMax = 10.0;
@@ -61,20 +63,28 @@ void grow_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
     std::vector<uint32_t> label;
     std::vector<double> growth;
     for (uint32_t p = 0; p < count; ++p) {
-        // The cell nearest a random point. If it is taken, try the next point.
+        // Of a few random places, the one farthest from the plates already
+        // placed. Without this, some start side by side and one of them stays a
+        // tiny ring of boundary inside the other.
         uint32_t cell = kNoCell;
-        for (uint64_t attempt = 0; cell == kNoCell; ++attempt) {
+        double cell_gap = 0.0;
+        for (uint64_t attempt = 0; attempt < kPlacesTried || cell == kNoCell; ++attempt) {
             const Vec3 d = random_direction(seed, Stage::plate_seed, (uint64_t{p} << 32) | attempt);
             const double lat = std::asin(d.z) * 180.0 / kPi;
             const double lng = std::atan2(d.y, d.x) * 180.0 / kPi;
             const uint32_t found = find_cell(grid.cell, cell_at(lat, lng, spec.base_resolution));
-            if (std::find(start.begin(), start.end(), found) == start.end())
+            double gap = kInfinity;
+            for (const uint32_t other : start)
+                gap = std::min(gap, grid.distance_km(found, other));
+            if (gap > cell_gap) {
+                cell_gap = gap;
                 cell = found;
+            }
         }
         start.push_back(cell);
         label.push_back(p);
         // Unequal growth gives a few large plates and several small ones.
-        growth.push_back(std::exp(1.6 * (random_unit(seed, Stage::plate_growth, p) - 0.5)));
+        growth.push_back(std::exp(1.3 * (random_unit(seed, Stage::plate_growth, p) - 0.5)));
 
         Plate plate;
         const Vec3 axis = random_direction(seed, Stage::plate_motion, uint64_t{p} << 32);
@@ -89,9 +99,10 @@ void grow_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
     // Plates spread from their starting cells at once. Uneven ground makes the
     // boundaries wander instead of following straight midlines.
     std::vector<double> resistance(grid.size());
+    const int octaves = visible_octaves(2500.0, grid.spacing_km, 7);
     for (std::size_t i = 0; i < grid.size(); ++i) {
         const Vec3 p = grid.center[i] * (grid.radius_km / 2500.0);
-        resistance[i] = std::exp(1.8 * fractal_noise(seed, Stage::plate_growth, p, 5));
+        resistance[i] = std::exp(1.8 * fractal_noise(seed, Stage::plate_growth, p, octaves));
     }
     // Each plate's own speed of growth must follow it, so run them as one queue
     // over (cell) with the owner's speed looked up from the settled neighbour.
@@ -127,10 +138,11 @@ void grow_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
 void place_continents(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
     std::vector<double> field(grid.size());
     std::vector<uint32_t> order(grid.size());
+    const int octaves = visible_octaves(5500.0, grid.spacing_km, 9);
     double total = 0.0;
     for (std::size_t i = 0; i < grid.size(); ++i) {
         const Vec3 p = grid.center[i] * (grid.radius_km / 5500.0);
-        field[i] = fractal_noise(spec.seed, Stage::crust, p, 6);
+        field[i] = fractal_noise(spec.seed, Stage::crust, p, octaves, 0.56);
         order[i] = static_cast<uint32_t>(i);
         total += grid.area_km2[i];
     }
@@ -191,11 +203,7 @@ std::vector<Contact> find_contacts(const Grid& grid, const WorldAtlas& atlas) {
     const auto& plate = atlas.physical.plate;
     std::vector<Contact> contacts;
     std::vector<uint32_t> seen_by(grid.size(), kNoCell);
-    // Neighbouring hexagons of area A have centres sqrt(2 A / sqrt 3) apart.
-    const double cell_area =
-        4.0 * kPi * grid.radius_km * grid.radius_km / static_cast<double>(grid.size());
-    const double spacing_km = std::sqrt(2.0 * cell_area / std::sqrt(3.0));
-    const int rings = std::max(2, static_cast<int>(std::lround(kBoundaryViewKm / spacing_km)));
+    const int rings = std::max(2, static_cast<int>(std::lround(kBoundaryViewKm / grid.spacing_km)));
     for (uint32_t i = 0; i < grid.size(); ++i) {
         std::map<uint16_t, int> touching;
         for (uint32_t k = grid.first_neighbor[i]; k < grid.first_neighbor[i + 1]; ++k) {
@@ -294,9 +302,8 @@ void build_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
             ridges.push_back(c.cell);
         }
     }
-    const NearestSource ridge = nearest_source(grid, ridges, [&](uint32_t a, uint32_t b) {
-        return layer.plate[a] == layer.plate[b] ? grid.distance_km(a, b) : kInfinity;
-    });
+    const NearestSource ridge = nearest_source(
+        grid, ridges, [&](uint32_t a, uint32_t b) { return layer.plate[a] == layer.plate[b]; });
     for (std::size_t i = 0; i < n; ++i) {
         if (layer.crust[i] == static_cast<uint8_t>(CrustType::continental))
             continue;
