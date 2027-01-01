@@ -22,9 +22,11 @@ WorldAtlas generate(const WorldSpec& spec, const std::vector<DepositType>& depos
     build_insolation(spec, grid, atlas);
     // Rain decides what rivers cut, and valleys and worn mountains change the climate.
     cut_valleys(grid, build_climate(spec, grid, atlas), atlas);
-    build_rivers(grid, build_climate(spec, grid, atlas), atlas);
+    const Climate climate = build_climate(spec, grid, atlas);
+    build_rivers(grid, climate, atlas);
     build_geology(spec, grid, traces, atlas);
     cut_gorges(grid, traces, atlas);
+    carve_ice(spec, grid, climate, atlas);
     build_deposits(spec, grid, deposit_types, atlas);
     return atlas;
 }

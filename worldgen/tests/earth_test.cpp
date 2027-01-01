@@ -8,6 +8,7 @@
 #include <fstream>
 #include <vector>
 
+#include "ice.h"
 #include "stages.h"
 
 using namespace worldgen;
@@ -154,4 +155,42 @@ TEST_CASE("worldgen: Earth's map gets about as much rain as Earth", "[worldgen][
     REQUIRE(runs_off / water < 0.5);
     REQUIRE(dry / land > 0.08);  // (0.19 is arid, UNEP 1997)
     REQUIRE(dry / land < 0.35);
+}
+
+TEST_CASE("worldgen: an ice age on Earth's map covers Canada and spares the tropics",
+          "[worldgen][earth]") {
+    const Earth& e = earth();
+    const PhysicalLayer& p = e.atlas.physical;
+    const std::size_t n = e.grid.size();
+    IceAgeInput in;
+    in.height_m.assign(p.elevation_m.begin(), p.elevation_m.end());
+    in.rough_m.assign(n, 300.0);
+    in.downstream.assign(n, kNoCell);
+    in.cut.assign(n, 1.0);
+    in.ocean.resize(n);
+    for (std::size_t i = 0; i < n; ++i)
+        in.ocean[i] = p.surface[i] == static_cast<uint8_t>(Surface::ocean) ? 1 : 0;
+    WorldAtlas then = e.atlas;
+    const Climate cold = build_climate(then.spec, e.grid, then, 6.1);
+    in.warm = &e.climate;
+    in.cold = &cold;
+    const IceAges ages = follow_ice(e.grid, in);
+    const std::vector<float> ice(ages.thickest_m.begin(), ages.thickest_m.end());
+
+    const double canada = near(ice, 65, -80, 500.0), antarctica = near(ice, -80, 60, 800.0);
+    const double greenland = near(ice, 72, -40, 300.0);  // (3,000 m today)
+    CAPTURE(canada, antarctica, greenland);
+    REQUIRE(canada > 1000.0);
+    REQUIRE(antarctica > 2000.0);
+    REQUIRE(greenland > 1500.0);
+    REQUIRE(near(ice, -5, -63, 600.0) == 0.0);   // the Amazon
+    REQUIRE(near(ice, 23, 10, 600.0) == 0.0);    // the Sahara
+    REQUIRE(near(ice, -25, 130, 600.0) == 0.0);  // Australia
+    double volume = 0.0;
+    for (std::size_t i = 0; i < n; ++i)
+        volume += ages.thickest_m[i] / 1000.0 * e.grid.area_km2[i];
+    CAPTURE(volume);
+    // About 30 million km3 today and 50 more in the last ice age.
+    REQUIRE(volume > 50.0e6);
+    REQUIRE(volume < 120.0e6);
 }

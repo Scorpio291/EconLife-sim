@@ -129,12 +129,12 @@ const char* climate_zone_name(ClimateZone zone) {
     return kNames[static_cast<std::size_t>(zone)];
 }
 
-Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
+Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas, double cooler_k) {
     PhysicalLayer& layer = atlas.physical;
     const std::size_t n = grid.size();
     const double solar_constant = atlas.summary.solar_constant_wm2;
     const double mean = std::pow(solar_constant / 4.0 * (1.0 - kAlbedo) / kStefanBoltzmann, 0.25) +
-                        kGreenhouseK - 273.15;
+                        kGreenhouseK - 273.15 - cooler_k;
     const double lapse = kLapseKPerKm * spec.planet.surface_gravity_ms2 / 9.81;
 
     Ground ground;
