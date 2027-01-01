@@ -14,11 +14,10 @@ namespace worldgen {
 
 namespace {
 
-// How fast hills shrink with their width. Measured landscapes have a Hurst
-// exponent of about 0.7 to 0.8: halving the width leaves 0.6 of the height.
-constexpr double kHurst = 0.8;
 // The noise swings by about this much, root mean square, over half a wave.
 constexpr double kNoiseSwing = 0.38;
+// From ridge to valley, hills are this many times their root mean square.
+constexpr double kRidgeToValley = 2.8;
 // Even plains roll by some tens of metres from one cell to the next.
 constexpr double kPlainsRoughnessM = 35.0;
 constexpr int kMostOctaves = 16;
@@ -65,8 +64,6 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
     const PhysicalLayer& p = atlas.physical;
     const std::size_t n = atlas.cell_count();
     const double radius = atlas.spec.planet.radius_km;
-    streams_ =
-        std::make_shared<const Streams>(atlas.spec.seed, radius, getResolution(p.cell.front()));
     lapse_c_per_m_ = kLapseKPerKm / 1000.0 * atlas.spec.planet.surface_gravity_ms2 / 9.81;
     center_.assign(n, {0.0, 0.0, 0.0});
     around_.assign(n, {});
@@ -96,6 +93,8 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
                 around_[i][next++] = find_cell(p.cell, c);
         }
     }
+    streams_ = std::make_shared<const Streams>(atlas.spec.seed, radius, spacing_km_,
+                                               getResolution(p.cell.front()));
     for (std::size_t i = 0; i < n; ++i) {
         // The slope through the neighbours. They stand evenly around the cell, so
         // the least-squares plane is a plain sum.
@@ -376,6 +375,11 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         height += (river_level + 1.0 - height) * valley;
     slope = slope * (1.0 - valley);
 
+    shaped.streams.relief_m = kRidgeToValley * rough;
+    if (open > 0.0)
+        shaped.streams.above_m = height;
+    if (bed_weight > 0.0)
+        shaped.streams.above_m = std::min(shaped.streams.above_m, height - river_level);
     // Small valleys, the widest first: each cuts the ground that the next ones see.
     const Streams::Ground ground = [this](const Vec3& at, std::size_t level, uint32_t near) {
         return shape(at, streams_->levels()[level].apart_km, near, level).streams;
@@ -420,6 +424,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         if (inside <= 0.0)
             continue;
         const double lower = bed / sum - height;
+        shaped.streams.above_m = std::min(shaped.streams.above_m, std::max(0.0, -lower));
         if (lower >= 0.0)
             continue;
         const double cut = shown * inside * std::sqrt(inside);

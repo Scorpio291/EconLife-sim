@@ -17,6 +17,10 @@
 
 namespace worldgen {
 
+// How fast hills shrink with their width. Measured landscapes have a Hurst
+// exponent of about 0.7 to 0.8: halving the width leaves 0.6 of the height.
+inline constexpr double kHurst = 0.8;
+
 // A piece of a stream between two points, with the height of its bed at both ends.
 struct Stretch {
     Vec3 from, to;
@@ -26,7 +30,9 @@ struct Stretch {
 // What the streams need to know of the ground that the coarser ones have cut.
 struct StreamGround {
     double height_m = 0.0;
-    uint32_t cell = 0;  // of the atlas
+    double relief_m = 0.0;   // from ridge to valley, over twice the width of a cell
+    double above_m = 1.0e9;  // the nearest river, coarser stream or sea
+    uint32_t cell = 0;       // of the atlas
     bool by_stream = false;
     Vec3 stream;               // the nearest point of the next coarser streams
     double stream_km = 1.0e9;  // how far that is
@@ -36,6 +42,7 @@ struct StreamLevel {
     int resolution = 0;     // of H3
     double apart_km = 0.0;  // from one point to the next
     double reach_km = 0.0;  // to the edge of a stream's valley
+    double relief = 0.0;    // how much of the relief over two cells is left at this width
 };
 
 class Streams {
@@ -43,7 +50,7 @@ class Streams {
     using Ground = std::function<StreamGround(const Vec3& at, std::size_t level, uint32_t near)>;
 
     // Levels finer than cells of `cell_resolution`.
-    Streams(uint64_t seed, double radius_km, int cell_resolution);
+    Streams(uint64_t seed, double radius_km, double cell_spacing_km, int cell_resolution);
 
     const std::vector<StreamLevel>& levels() const { return levels_; }
 

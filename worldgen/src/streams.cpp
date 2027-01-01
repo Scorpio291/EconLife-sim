@@ -18,15 +18,10 @@ constexpr double kOffCentre = 0.32;    // of the distance between points
 constexpr double kJoins = 0.35;        // a point this near to a coarser stream lies on it
 constexpr double kValleyReach = 0.55;
 
-// The depth of a valley is a share of the drop across it.
-constexpr double kDepth = 0.21;
-constexpr double kWidestKm = 14.0;
-// Soil creep and vegetation blunt small ones more than large ones.
-constexpr double kBlunting = 0.33;
-// Steeper ground than this slides, so valleys stop growing with the slope.
+// The sides of a valley steeper than this slide into it.
 constexpr double kSteepest = 0.7;
 
-constexpr std::size_t kKeptPoints = 4096, kKeptHomes = 1024;
+constexpr std::size_t kKeptPoints = 16384, kKeptHomes = 4096;
 
 Vec3 centre_of(H3Index cell) {
     LatLng at;
@@ -46,6 +41,7 @@ struct Point {
     H3Index cell = 0;
     Vec3 at;
     double height_m = 0.0;
+    double relief_m = 0.0, above_m = 0.0;
 };
 struct Link {
     H3Index cell = 0;
@@ -58,11 +54,36 @@ struct Home {
     std::vector<Stretch> stretches;
 };
 
+// Keeps what was asked for lately, by cell. What does not fit takes the place of the
+// oldest of four, so it changes the speed and never the result.
+template <typename T, std::size_t kSize>
+class Lately {
+   public:
+    const T* find(H3Index cell) const {
+        const std::size_t set = mix(cell) % (kSize / 4) * 4;
+        for (std::size_t k = set; k < set + 4; ++k)
+            if (held_[k].cell == cell)
+                return &held_[k];
+        return nullptr;
+    }
+    const T& keep(T&& what) {
+        const std::size_t set = mix(what.cell) % (kSize / 4);
+        T& slot = held_[set * 4 + oldest_[set]];
+        oldest_[set] = static_cast<uint8_t>((oldest_[set] + 1) % 4);
+        slot = std::move(what);
+        return slot;
+    }
+
+   private:
+    std::vector<T> held_ = std::vector<T>(kSize);
+    std::vector<uint8_t> oldest_ = std::vector<uint8_t>(kSize / 4, 0);
+};
+
 struct KeptLevel {
-    std::vector<Place> places = std::vector<Place>(kKeptPoints);
-    std::vector<Point> points = std::vector<Point>(kKeptPoints);
-    std::vector<Link> links = std::vector<Link>(kKeptPoints);
-    std::vector<Home> homes = std::vector<Home>(kKeptHomes);
+    Lately<Place, kKeptPoints> places;
+    Lately<Point, kKeptPoints> points;
+    Lately<Link, kKeptPoints> links;
+    Lately<Home, kKeptHomes> homes;
     H3Index last = 0;
 };
 
@@ -81,11 +102,10 @@ class Finder {
 
     const Home& home(const Vec3& at) {
         const H3Index cell = cell_at(at);
-        Home& out = kept_.homes[mix(cell) % kKeptHomes];
-        if (out.cell == cell)
-            return out;
-        out.cell = 0;
-        out.stretches.clear();
+        if (const Home* const known = kept_.homes.find(cell))
+            return *known;
+        Home out;
+        out.cell = cell;
         const Vec3 centre = place(cell).centre;
         // A stretch whose valley reaches into the cell starts at most three rings away.
         std::array<H3Index, 37> ring{};
@@ -107,8 +127,7 @@ class Finder {
             if (dot(gap, gap) < within * within)
                 out.stretches.push_back({from.at, to.at, from.bed_m, to.bed_m});
         }
-        out.cell = cell;
-        return out;
+        return kept_.homes.keep(std::move(out));
     }
 
    private:
@@ -145,9 +164,9 @@ class Finder {
     }
 
     const Place& place(H3Index cell) {
-        Place& out = kept_.places[mix(cell) % kKeptPoints];
-        if (out.cell == cell)
-            return out;
+        if (const Place* const known = kept_.places.find(cell))
+            return *known;
+        Place out;
         out.cell = cell;
         out.centre = centre_of(cell);
         H3Index disk[7] = {};
@@ -162,13 +181,12 @@ class Finder {
             out.around[next] = c;
             out.around_centre[next++] = centre_of(c);
         }
-        return out;
+        return kept_.places.keep(std::move(out));
     }
 
     Point point(H3Index cell) {
-        Point& kept = kept_.points[mix(cell) % kKeptPoints];
-        if (kept.cell == cell)
-            return kept;
+        if (const Point* const known = kept_.points.find(cell))
+            return *known;
         Point out;
         out.cell = cell;
         const Vec3 centre = place(cell).centre;
@@ -182,26 +200,24 @@ class Finder {
         }
         near_ = g.cell;
         out.height_m = g.height_m;
-        kept = out;
-        return out;
+        out.relief_m = g.relief_m;
+        out.above_m = std::max(0.0, g.above_m);
+        return kept_.points.keep(std::move(out));
     }
 
     Link link(H3Index cell) {
-        Link& kept = kept_.links[mix(cell) % kKeptPoints];
-        if (kept.cell == cell)
-            return kept;
+        if (const Link* const known = kept_.links.find(cell))
+            return *known;
         const Point here = point(cell);
         Link out;
         out.cell = cell;
         out.at = here.at;
-        double lowest = here.height_m, drop = 0.0, count = 0.0;
+        double lowest = here.height_m;
         const std::array<H3Index, 6> around = place(cell).around;
         for (const H3Index c : around) {
             if (c == 0)
                 continue;
             const Point there = point(c);
-            drop += std::abs(there.height_m - here.height_m);
-            count += 1.0;
             if (there.height_m < lowest) {
                 lowest = there.height_m;
                 out.down = c;
@@ -211,15 +227,14 @@ class Finder {
             out.down = 0;
             out.bed_m = here.height_m;
         } else {
-            const double fall = drop / count / (level_.apart_km * 1000.0);
-            const double felt = fall / std::sqrt(1.0 + (fall / kSteepest) * (fall / kSteepest));
-            const double depth = kDepth * std::pow(level_.apart_km / kWidestKm, kBlunting) * felt *
-                                 level_.apart_km * 1000.0;
-            // No stream cuts below the sea that it runs to.
-            out.bed_m = std::max(std::min(here.height_m, 0.5), here.height_m - depth);
+            const double sides = kSteepest * level_.reach_km * 1000.0;
+            const double wanted = here.relief_m * level_.relief;
+            const double depth = wanted / std::hypot(1.0, wanted / sides);
+            // No stream cuts below the water it runs to.
+            const double room = here.above_m;
+            out.bed_m = here.height_m - (room > 0.0 ? room * -std::expm1(-depth / room) : 0.0);
         }
-        kept = out;
-        return out;
+        return kept_.links.keep(std::move(out));
     }
 
     KeptLevel& kept_;
@@ -238,7 +253,7 @@ struct Streams::Kept {
     std::vector<KeptLevel> levels;
 };
 
-Streams::Streams(uint64_t seed, double radius_km, int cell_resolution)
+Streams::Streams(uint64_t seed, double radius_km, double cell_spacing_km, int cell_resolution)
     : seed_(seed), radius_km_(radius_km) {
     static std::atomic<uint64_t> made{0};
     id_ = ++made;
@@ -251,7 +266,8 @@ Streams::Streams(uint64_t seed, double radius_km, int cell_resolution)
         const double apart = std::sqrt(2.0 * area / std::sqrt(3.0));
         if (apart < kNarrowestKm)
             break;
-        levels_.push_back({r, apart, kValleyReach * apart});
+        levels_.push_back(
+            {r, apart, kValleyReach * apart, std::pow(apart / (2.0 * cell_spacing_km), kHurst)});
     }
 }
 
