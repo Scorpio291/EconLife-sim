@@ -87,6 +87,23 @@ Grid build_grid(int resolution, double radius_km) {
     return g;
 }
 
+// Averages values over a distance: each round with the neighbours spreads by 3/7
+// of the spacing squared.
+std::vector<double> spread(const Grid& grid, std::vector<double> value, double km) {
+    const double rounds = km * km / (3.0 / 7.0 * grid.spacing_km * grid.spacing_km);
+    std::vector<double> next(value.size());
+    for (long k = std::lround(rounds); k > 0; --k) {
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            double sum = value[i];
+            for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e)
+                sum += value[grid.neighbor[e]];
+            next[i] = sum / (1 + grid.first_neighbor[i + 1] - grid.first_neighbor[i]);
+        }
+        value.swap(next);
+    }
+    return value;
+}
+
 NearestSource nearest_source(const Grid& grid, const std::vector<uint32_t>& sources,
                              const std::function<bool(uint32_t, uint32_t)>& allowed) {
     constexpr double kInfinity = std::numeric_limits<double>::infinity();

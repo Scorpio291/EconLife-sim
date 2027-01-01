@@ -5,6 +5,17 @@
 
 namespace worldgen {
 
+// It gets this much colder with each km of height, at Earth's gravity. Ground cools
+// less than free air (6.5), because the sun warms high ground too. Fitted to ERA5.
+inline constexpr double kLapseKPerKm = 4.5;
+
+// The warmth that plants feel: they sleep through the winter, so summer counts for
+// more than the yearly mean. Equal to it where all months are alike; 4 C is the
+// edge of the trees in Siberia as in the Alps.
+inline double growing_warmth(double yearly_c, double warmest_month_c) {
+    return 0.45 * yearly_c + 0.55 * warmest_month_c - 2.0;
+}
+
 // How far warmth and rain allow plants to grow, 0 to 1 each. Warmth as in
 // Lieth's Miami model (1975); rain counts for more where less of it evaporates.
 struct Growth {

@@ -74,6 +74,7 @@ int wg_generate(const char* spec_json) {
             << ",\"mean_land\":" << s.mean_land_elevation_m
             << ",\"warmth\":" << s.mean_temperature_c
             << ",\"rain\":" << s.mean_land_precipitation_mm << ",\"river\":" << s.largest_river_m3s
+            << ",\"inland\":" << s.inland_drainage_fraction
             << ",\"deposits\":" << g_atlas.deposits.size() << ",\"hash\":\"" << std::hex
             << worldgen::content_hash(g_atlas) << "\"}";
         g_text = out.str();

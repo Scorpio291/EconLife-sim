@@ -39,10 +39,17 @@ void for_each_column(Layer& p, Visitor&& visit) {
     visit("elevation_m", p.elevation_m);
     visit("insolation_wm2", p.insolation_wm2);
     visit("temperature_c", p.temperature_c);
+    visit("coldest_month_c", p.coldest_month_c);
+    visit("warmest_month_c", p.warmest_month_c);
     visit("precipitation_mm", p.precipitation_mm);
+    visit("driest_month_mm", p.driest_month_mm);
+    visit("wettest_month_mm", p.wettest_month_mm);
+    visit("climate_zone", p.climate_zone);
     visit("water_level_m", p.water_level_m);
     visit("downstream", p.downstream);
     visit("discharge_m3s", p.discharge_m3s);
+    visit("low_flow_m3s", p.low_flow_m3s);
+    visit("high_flow_m3s", p.high_flow_m3s);
     visit("rock", p.rock);
     visit("rock_age_myr", p.rock_age_myr);
     visit("sediment_km", p.sediment_km);
@@ -124,7 +131,8 @@ json summary_json(const PlanetSummary& s) {
             {"mean_temperature_c", s.mean_temperature_c},
             {"mean_land_precipitation_mm", s.mean_land_precipitation_mm},
             {"lake_area_km2", s.lake_area_km2},
-            {"largest_river_m3s", s.largest_river_m3s}};
+            {"largest_river_m3s", s.largest_river_m3s},
+            {"inland_drainage_fraction", s.inland_drainage_fraction}};
 }
 
 void write_file(const fs::path& path, const void* data, std::size_t bytes) {
@@ -191,6 +199,9 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
     write_file(root / "plates.json", plates.data(), plates.size());
 
     // The manifest goes last: an interrupted save has none and will not load.
+    json zones = json::array();
+    for (std::size_t z = 0; z < kClimateZones; ++z)
+        zones.push_back(climate_zone_name(static_cast<ClimateZone>(z)));
     const json manifest = {
         {"schema_version", atlas.schema_version},
         {"content_hash", hex(content_hash(atlas))},
@@ -204,6 +215,7 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
          {{"crust", {"oceanic", "continental"}},
           {"surface", {"ocean", "land", "basin"}},
           {"rock", rock_names()},
+          {"climate_zone", zones},
           {"setting_bits", setting_names()},
           {"boundary",
            {"none", "divergent", "transform", "collision", "subduction_upper",
@@ -237,6 +249,7 @@ WorldAtlas load_atlas(const std::string& directory) {
         s.at("mean_land_precipitation_mm").get_to(atlas.summary.mean_land_precipitation_mm);
         s.at("lake_area_km2").get_to(atlas.summary.lake_area_km2);
         s.at("largest_river_m3s").get_to(atlas.summary.largest_river_m3s);
+        s.at("inland_drainage_fraction").get_to(atlas.summary.inland_drainage_fraction);
         const auto cells = manifest.at("cell_count").get<std::size_t>();
 
         for (const json& p : json::parse(read_file(root / "plates.json"))) {

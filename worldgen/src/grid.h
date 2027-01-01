@@ -38,6 +38,9 @@ Grid build_grid(int resolution, double radius_km);
 uint32_t find_cell(const std::vector<uint64_t>& sorted_cells, uint64_t cell);
 uint64_t cell_at(double latitude_deg, double longitude_deg, int resolution);
 
+// Averages values over a distance.
+std::vector<double> spread(const Grid& grid, std::vector<double> value, double km);
+
 // The nearest of many source cells, for every cell.
 struct NearestSource {
     std::vector<double> distance;  // km along the surface; infinity where none reaches

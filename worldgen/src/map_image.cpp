@@ -110,7 +110,8 @@ struct Pixel {
 };
 
 double wood_share(const GroundPoint& g) {
-    const Growth lush = growth(g.temperature_c, g.precipitation_mm);
+    const Growth lush =
+        growth(growing_warmth(g.temperature_c, g.warmest_month_c), g.precipitation_mm);
     return step(0.13, 0.26, lush.warmth) * step(0.34, 0.62, lush.rain) *
            (1.0 - step(0.6, 1.0, g.slope));
 }
@@ -129,17 +130,18 @@ Color ground_color(const Pixel& px) {
         const double ice = step(-8.0, -12.0, g.temperature_c + 2.5 * px.broad + px.patches);
         return mixed(c, {226, 236, 242}, 0.92 * ice);
     }
+    const double warmth = growing_warmth(g.temperature_c, g.warmest_month_c);
     const double lush =
-        px.life * growth(g.temperature_c, g.precipitation_mm * (1.0 + 0.2 * px.patches)).both();
+        px.life * growth(warmth, g.precipitation_mm * (1.0 + 0.2 * px.patches)).both();
     const Color sand = mixed({206, 178, 132}, {184, 142, 100}, 0.5 + 0.5 * px.patches);
     const Color steppe{160, 154, 98};
     const Color meadow = mixed({122, 138, 72}, {104, 132, 62}, 0.5 + 0.5 * px.patches);
     Color c = mixed(mixed(sand, steppe, step(0.06, 0.2, lush)), meadow, step(0.18, 0.36, lush));
     const Color tundra{134, 128, 100};
-    c = mixed(tundra, c, step(-5.0, 2.0, g.temperature_c));
+    c = mixed(tundra, c, step(-5.0, 2.0, warmth));
     const Color taiga{56, 78, 54}, broadleaf{58, 88, 42}, jungle{34, 74, 34};
-    Color trees = mixed(mixed(taiga, broadleaf, step(3.0, 11.0, g.temperature_c)), jungle,
-                        step(17.0, 24.0, g.temperature_c));
+    Color trees =
+        mixed(mixed(taiga, broadleaf, step(3.0, 11.0, warmth)), jungle, step(17.0, 24.0, warmth));
     for (double& v : trees)
         v *= 0.92 + 0.35 * (px.crowns - 0.4);
     for (double& v : c)
@@ -151,32 +153,34 @@ Color ground_color(const Pixel& px) {
     const double hidden = px.ground.slope * std::pow(std::max(1.0, px.km / 0.05), 0.25);
     const Color rock = mixed({126, 116, 104}, {104, 96, 90}, 0.5 + 0.5 * px.patches);
     c = mixed(c, rock, 0.9 * step(0.5, 0.95, hidden));
-    c = mixed(c, rock, 0.7 * step(-2.0, -7.0, g.temperature_c) * step(0.1, 0.4, hidden));
+    c = mixed(c, rock, 0.7 * step(-2.0, -7.0, warmth) * step(0.1, 0.4, hidden));
     // Damp ground beside a river is green even in a desert.
     if (g.river_discharge_m3s > 0.0) {
         const double beside =
             (g.river_distance_km - 0.5 * g.river_width_km) / (0.15 + 3.0 * g.river_width_km);
         c = mixed(c, {86, 116, 58},
-                  0.75 * std::exp(-beside * beside) * step(0.0, 6.0, g.temperature_c) *
+                  0.75 * std::exp(-beside * beside) * step(0.0, 6.0, warmth) *
                       (1.0 - step(0.3, 0.6, lush)) * px.life);
     }
     if (g.elevation_m < 4.0 && g.elevation_m > -5.0)  // beach
         c = mixed(c, {214, 200, 160},
                   0.8 * (1.0 - step(1.5, 4.0, g.elevation_m)) * step(0.3, 0.6, g.near_sea));
-    // Snow stays all year below about -7 C on average, less on steep faces.
+    // Snow stays where even the warmest month hardly melts it, less on steep faces.
     const double cold =
-        -g.temperature_c - 6.5 + 2.5 * px.broad + px.patches - 4.0 * step(0.5, 1.2, hidden);
+        0.5 - g.warmest_month_c + 2.5 * px.broad + px.patches - 4.0 * step(0.5, 1.2, hidden);
     return mixed(c, {208, 217, 229}, step(-1.0, 1.5, cold));
 }
 
 // A river narrower than a pixel is still drawn when it is large for the map.
 double river_ink(const GroundPoint& g, double km) {
-    if (g.river_discharge_m3s <= 0.0 || g.temperature_c < -7.0 ||  // under the ice
+    if (g.river_discharge_m3s <= 0.0 || g.warmest_month_c < 0.5 ||  // under the ice
         g.water == Water::sea || g.water == Water::lake)
         return 0.0;
     const double shown = step(0.6, 1.6, g.river_discharge_m3s / (90.0 * std::pow(km, 1.3)));
     const double half = std::max(0.5 * g.river_width_km, 0.55 * km * shown);
-    return shown * std::clamp((half - g.river_distance_km) / km + 0.5, 0.0, 1.0);
+    // A bed that lies dry for part of the year shows faintly.
+    const double wet = 0.45 + 0.55 * step(0.0, 0.05, g.river_low_flow);
+    return wet * shown * std::clamp((half - g.river_distance_km) / km + 0.5, 0.0, 1.0);
 }
 
 Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
@@ -210,6 +214,26 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
             color = ramp(kRain, ground.precipitation_mm);
             light = sea ? 0.7 : 0.4 + 0.6 * px.relief;
             break;
+        case MapLayer::climate: {
+            static constexpr std::array<Color, kClimateZones> kZones = {{{34, 52, 78},
+                                                                         {18, 92, 62},
+                                                                         {44, 128, 84},
+                                                                         {146, 176, 78},
+                                                                         {222, 124, 76},
+                                                                         {224, 178, 140},
+                                                                         {226, 168, 62},
+                                                                         {226, 208, 128},
+                                                                         {198, 92, 132},
+                                                                         {104, 176, 108},
+                                                                         {84, 168, 164},
+                                                                         {110, 142, 206},
+                                                                         {92, 100, 166},
+                                                                         {170, 174, 186},
+                                                                         {236, 242, 248}}};
+            color = wet && !sea ? Color{92, 152, 196} : kZones[p.climate_zone[px.rock_cell]];
+            light = sea ? 1.0 : 0.4 + 0.6 * px.relief;
+            break;
+        }
         case MapLayer::people:
             color = ramp(kPeople, std::log10(std::max(0.001, px.people)));
             if (sea)
@@ -270,7 +294,8 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
     for (double& c : color)
         c = std::clamp(c * light, 0.0, 255.0);
     if (layer == MapLayer::natural || layer == MapLayer::elevation ||
-        layer == MapLayer::precipitation || layer == MapLayer::rocks || layer == MapLayer::people ||
+        layer == MapLayer::precipitation || layer == MapLayer::climate ||
+        layer == MapLayer::rocks || layer == MapLayer::climate || layer == MapLayer::people ||
         layer == MapLayer::roads) {
         const Color ink = layer == MapLayer::natural ? Color{36, 78, 98} : Color{52, 112, 168};
         color = mixed(color, ink, river_ink(ground, px.km));
@@ -383,8 +408,10 @@ MapLayer map_layer_from_name(const std::string& name) {
         return MapLayer::rocks;
     if (name == "precipitation")
         return MapLayer::precipitation;
+    if (name == "climate")
+        return MapLayer::climate;
     throw WorldGenError("unknown map layer '" + name +
-                        "'; use natural, elevation, temperature, precipitation, "
+                        "'; use natural, elevation, temperature, precipitation, climate, "
                         "rocks, people, roads, magic, plates, boundaries, crust_age or insolation");
 }
 
@@ -546,7 +573,7 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, cons
                           std::sin(lat)};
             if (layer == MapLayer::natural)
                 add_plants(terrain, at, px);
-            if (layer == MapLayer::rocks)
+            if (layer == MapLayer::rocks || layer == MapLayer::climate)
                 px.rock_cell = rock_cell(terrain, at, px);
             if (layer == MapLayer::people)
                 px.people = terrain.blend(at.x, at.y, at.z, px.ground.cell, crowd);
@@ -673,8 +700,8 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, c
             roads->sort_over(columns, lines, where);
         }
     }
-    if (layer == MapLayer::natural || layer == MapLayer::rocks || layer == MapLayer::people ||
-        layer == MapLayer::roads || layer == MapLayer::magic) {
+    if (layer == MapLayer::natural || layer == MapLayer::rocks || layer == MapLayer::climate ||
+        layer == MapLayer::people || layer == MapLayer::roads || layer == MapLayer::magic) {
         for (std::size_t j = 0; j < high; ++j) {
             for (std::size_t i = 0; i < wide; ++i) {
                 Pixel& px = pixels[j * wide + i];
@@ -697,7 +724,7 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, c
                 }
                 if (layer == MapLayer::people)
                     px.people = terrain.blend(at.x, at.y, at.z, px.ground.cell, crowd);
-                if (layer == MapLayer::rocks)
+                if (layer == MapLayer::rocks || layer == MapLayer::climate)
                     px.rock_cell = rock_cell(terrain, at, px);
             }
         }

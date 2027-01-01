@@ -21,10 +21,11 @@ enum class MapLayer : uint8_t {
     natural,  // the colours of the ground as seen from above
     temperature,
     precipitation,
-    rocks,   // the kind of rock at the surface
-    people,  // how many live on each km2; only for a planet that has been settled
-    roads,   // a road map; only for a planet that has been settled
-    magic,   // fields and zones; only for a planet that has them
+    climate,  // ClimateZone
+    rocks,    // the kind of rock at the surface
+    people,   // how many live on each km2; only for a planet that has been settled
+    roads,    // a road map; only for a planet that has been settled
+    magic,    // fields and zones; only for a planet that has them
 };
 
 // Accepts the enum's names. Throws WorldGenError for anything else.

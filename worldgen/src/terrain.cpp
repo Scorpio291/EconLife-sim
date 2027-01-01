@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "grid.h"
+#include "growth.h"
 #include "random.h"
 
 namespace worldgen {
@@ -63,7 +64,7 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
     const PhysicalLayer& p = atlas.physical;
     const std::size_t n = atlas.cell_count();
     const double radius = atlas.spec.planet.radius_km;
-    lapse_c_per_m_ = 0.0065 * atlas.spec.planet.surface_gravity_ms2 / 9.81;
+    lapse_c_per_m_ = kLapseKPerKm / 1000.0 * atlas.spec.planet.surface_gravity_ms2 / 9.81;
     center_.assign(n, {0.0, 0.0, 0.0});
     around_.assign(n, {});
     slope_.assign(n, {0.0, 0.0, 0.0});
@@ -178,7 +179,7 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
     // counts most. The result has no steps, no kinks and no flat hexagons.
     const PhysicalLayer& p = atlas_->physical;
     double weight = 0.0, height = 0.0, rough = 0.0, open = 0.0;
-    double warmth = 0.0, rain = 0.0, lake = 0.0, lake_level = 0.0;
+    double warmth = 0.0, summer = 0.0, rain = 0.0, lake = 0.0, lake_level = 0.0;
     Vec3 slope;  // metres per planet radius
     for (const uint32_t c : around_[cell]) {
         if (c == kNoCell)
@@ -198,6 +199,7 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
         // As it would be at sea level; the point's own height is added below.
         warmth +=
             w * (static_cast<double>(p.temperature_c[c]) + lapse_c_per_m_ * std::max(0.0, ground));
+        summer += w * static_cast<double>(p.warmest_month_c[c] - p.temperature_c[c]);
         rain += w * static_cast<double>(p.precipitation_mm[c]);
         if (can_flood_[c] == 0 && p.water_level_m[c] > p.elevation_m[c]) {
             lake += w;
@@ -293,6 +295,7 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
                 out.river_distance_km = distance;
                 out.river_width_km = width;
                 out.river_discharge_m3s = flow;
+                out.river_low_flow = static_cast<double>(p.low_flow_m3s[c]) / flow_b;
             }
         };
         for (const uint32_t c : around_[cell]) {
@@ -421,6 +424,7 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
         }
     }
     out.temperature_c = warmth / weight - lapse_c_per_m_ * std::max(0.0, out.elevation_m);
+    out.warmest_month_c = out.temperature_c + summer / weight;
     return out;
 }
 
