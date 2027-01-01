@@ -62,7 +62,7 @@ void EnergyBaseModule::execute_province(uint32_t province_idx, const WorldState&
     const ResourceDeposit* seam = nullptr;
     float best_workability = 0.0f;
     for (const ResourceDeposit& dep : prov.deposits) {
-        if (dep.type != ResourceType::Coal || dep.quantity_remaining <= 0.0f)
+        if (dep.type != ResourceType::Coal || dep.quantity_remaining <= 0.0)
             continue;
         const float w = seam_workability(dep);
         // Ties broken by the lower id so the choice is deterministic.
@@ -101,9 +101,13 @@ void EnergyBaseModule::execute_province(uint32_t province_idx, const WorldState&
     // --- What is actually there -----------------------------------------------------
     // The seam is finite and located. This is the whole point: the escape from the
     // organic economy is a stock being spent, so it has an end.
-    const float in_the_ground =
-        std::max(0.0f, seam->quantity_remaining) * std::max(1.0f, cfg_.tonnes_per_deposit_unit);
-    float burned = std::min(wanted_tonnes, in_the_ground);
+    const double tonnes_per_unit =
+        seam->unit == StockUnit::Tonnes
+            ? 1.0
+            : static_cast<double>(std::max(1.0f, cfg_.tonnes_per_deposit_unit));
+    const double in_the_ground =
+        as_stock(seam->unit, std::max(0.0, seam->quantity_remaining) * tonnes_per_unit);
+    float burned = std::min(wanted_tonnes, drawable(in_the_ground));
     if (!(burned > 0.0f))
         burned = 0.0f;
 
@@ -121,7 +125,7 @@ void EnergyBaseModule::execute_province(uint32_t province_idx, const WorldState&
         DepositDelta dd{};
         dd.province_id = province_idx;
         dd.deposit_id = seam->id;
-        dd.quantity_extracted = burned / std::max(1.0f, cfg_.tonnes_per_deposit_unit);
+        dd.quantity_extracted = as_stock(seam->unit, static_cast<double>(burned) / tonnes_per_unit);
         province_delta.deposit_deltas.push_back(dd);
     }
 }

@@ -465,8 +465,8 @@ class WorldGenerator {
                                  const WorldGeneratorConfig& config, const PlanetRegion* region);
     static ProvinceArchetype planet_archetype(const std::vector<PlanetProvince>& all,
                                               std::size_t index);
-    static void apply_planet(const WorldState& world, Province& province,
-                             const PlanetProvince& facts, const WorldGeneratorConfig& config);
+    static void apply_planet(Province& province, const PlanetProvince& facts,
+                             const WorldGeneratorConfig& config);
     static void finish_planet_provinces(WorldState& world, const PlanetRegion& region,
                                         DeterministicRNG& atmosphere_rng,
                                         DeterministicRNG& hydrology_rng,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -166,10 +167,21 @@ enum class ResourceType : uint8_t {
     // [EX] full deposit list from GDD Section 8.3 expanded in later passes
 };
 
+// What a deposit's quantity counts.
+enum class StockUnit : uint8_t {
+    // What the built-in generator draws. Its readers disagree: production takes a unit as
+    // a tonne, energy_base as EnergyBaseConfig::tonnes_per_deposit_unit tonnes, and for
+    // heat, wind and sunlight it is a capacity. Amounts are kept to float precision.
+    Legacy = 0,
+    // Tonnes in the ground, for every reader, kept to double precision: a day's draw of
+    // some tonnes must still count against billions.
+    Tonnes = 1,
+};
+
 struct ResourceDeposit {
     uint32_t id;
     ResourceType type;
-    float quantity;
+    double quantity;
     float quality;  // 0.0-1.0; affects processing conversion efficiency
     float depth;    // 0.0-1.0; affects extraction cost
     float
@@ -188,14 +200,27 @@ struct ResourceDeposit {
                         //     permafrost_thaw_threshold = 0.40  // climate_stress_current 0.0-1.0
                         //     scale arctic_latitude_threshold  = 66.5  // degrees; Arctic Circle
     float depletion_rate;  // fraction depleted per tick at full production
-    float quantity_remaining;
+    double quantity_remaining;
     uint8_t era_unlock = 1;  // era required before deposit appears on the map.
                              // V1: all base deposits are era 1 (year 2000).
                              // Higher eras gate shale (2), oil sands (2),
                              // arctic offshore (3), deep sea minerals (3).
                              // Production module skips deposits where
                              // world.technology.current_era < era_unlock.
+    StockUnit unit = StockUnit::Legacy;
 };
+
+// An amount of a deposit as it is kept: see StockUnit. Legacy amounts round to float
+// after every step, so old worlds run as they did when they were stored as floats.
+inline double as_stock(StockUnit unit, double amount) {
+    return unit == StockUnit::Legacy ? static_cast<double>(static_cast<float>(amount)) : amount;
+}
+
+// The most a float can carry out of a stock without exceeding it. Goods move as floats.
+inline float drawable(double amount) {
+    const auto nearest = static_cast<float>(amount);
+    return static_cast<double>(nearest) > amount ? std::nextafter(nearest, 0.0f) : nearest;
+}
 
 // ---------------------------------------------------------------------------
 // KoppenZone

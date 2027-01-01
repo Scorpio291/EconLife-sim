@@ -57,6 +57,11 @@ bool is_ore(const ResourceDeposit& d) {
     }
 }
 
+// The rest are the built-in generator's own: sand, gravel, sunlight, wind and heat.
+bool from_the_planet(const ResourceDeposit& d) {
+    return is_ore(d) || d.type == ResourceType::LimestoneSilica || d.type == ResourceType::Timber;
+}
+
 uint64_t people(const WorldState& world) {
     uint64_t sum = 0;
     for (const Province& p : world.provinces)
@@ -115,7 +120,7 @@ TEST_CASE("planet: provinces are what the planet says they are", "[integration][
         }
         std::size_t here = 0;
         for (const ResourceDeposit& d : p.deposits) {
-            CHECK(d.quantity >= 0.0f);
+            CHECK(d.quantity >= 0.0);
             CHECK(d.quality >= 0.0f);
             CHECK(d.quality <= 1.0f);
             CHECK(d.depth < 1.0f);
@@ -148,7 +153,7 @@ TEST_CASE("planet: provinces are what the planet says they are", "[integration][
         CHECK(now->geography.terrain_roughness == was.geography.terrain_roughness);
         CHECK(now->demographics.total_population == was.demographics.total_population);
         const auto ore_tonnes = [](const Province& p) {
-            std::vector<float> out;
+            std::vector<double> out;
             for (const ResourceDeposit& d : p.deposits) {
                 if (is_ore(d))
                     out.push_back(d.quantity);
@@ -169,6 +174,37 @@ TEST_CASE("planet: provinces are what the planet says they are", "[integration][
         modern.starting_era = 8;
         CHECK(people(WorldGenerator::generate(medieval)) <
               people(WorldGenerator::generate(modern)));
+    }
+
+    SECTION("deposits hold the planet's tonnes, in every period") {
+        // Every ore of the planet by size, as the game should show it at this richness.
+        WorldGeneratorConfig rich = config;
+        rich.eras_directory = resolve_base_game_paths(find_base_game_root()).eras_dir;
+        rich.planet_start = {static_cast<double>(world.provinces[0].geography.latitude),
+                             static_cast<double>(world.provinces[0].geography.longitude)};
+        rich.resource_richness = 1.5f;
+        const auto& on_planet = atlas->deposits.ore_tonnes;
+        for (const uint8_t era : {uint8_t{5}, uint8_t{6}, uint8_t{8}}) {
+            CAPTURE(static_cast<int>(era));
+            rich.starting_era = era;
+            const WorldState w = WorldGenerator::generate(rich);
+            double least = 1.0e300;
+            double most = 0.0;
+            for (const Province& p : w.provinces) {
+                for (const ResourceDeposit& d : p.deposits) {
+                    CAPTURE(static_cast<int>(d.type));
+                    CHECK((d.unit == StockUnit::Tonnes) == from_the_planet(d));
+                    CHECK(d.quantity_remaining == d.quantity);
+                    if (!is_ore(d))
+                        continue;
+                    CHECK(std::any_of(on_planet.begin(), on_planet.end(),
+                                      [&](double t) { return t * 1.5 == d.quantity; }));
+                    least = std::min(least, d.quantity);
+                    most = std::max(most, d.quantity);
+                }
+            }
+            CHECK(most > 100.0 * least);  // nothing is cut to one size
+        }
     }
 
     SECTION("the far south freezes like the far north") {

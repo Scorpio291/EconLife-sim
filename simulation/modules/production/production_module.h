@@ -54,7 +54,7 @@ struct ProvincePower {
 // Mirrors the `available_supply` scratch pattern: only ever probed by explicit
 // key, never iterated, so the unordered container cannot affect determinism.
 // ---------------------------------------------------------------------------
-using DepositDrawLedger = std::unordered_map<uint64_t, float>;
+using DepositDrawLedger = std::unordered_map<uint64_t, double>;
 
 // ---------------------------------------------------------------------------
 // RecipeRegistry — holds all loaded recipes, keyed by recipe id.
