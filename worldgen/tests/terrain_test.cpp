@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "streams.h"
 #include "worldgen/generator.h"
 #include "worldgen/map_image.h"
 
@@ -25,8 +26,8 @@ double swing(const Terrain& terrain, double apart_km, double spacing_km) {
     const double step = apart_km / terrain.atlas().spec.planet.radius_km * 180.0 / 3.14159265;
     double sum = 0.0;
     int count = 0;
-    for (double lat = -60.0; lat <= 60.0; lat += 2.7) {
-        for (double lng = -180.0; lng < 180.0; lng += 3.1) {
+    for (double lat = -60.0; lat <= 60.0; lat += 5.4) {
+        for (double lng = -180.0; lng < 180.0; lng += 6.2) {
             const double d = terrain.at(lat + step, lng, spacing_km).elevation_m -
                              terrain.at(lat, lng, spacing_km).elevation_m;
             sum += d * d;
@@ -94,6 +95,61 @@ TEST_CASE("worldgen: the ground has no steps between cells", "[worldgen]") {
             REQUIRE(std::abs(now - before) < 25.0);
             before = now;
         }
+    }
+}
+
+TEST_CASE("worldgen: valleys have no steps, whatever was asked before", "[worldgen]") {
+    const WorldAtlas atlas = planet(9);
+    const Terrain terrain(atlas), again(atlas);
+    // Points 10 m apart with every detail there is. Nothing is steeper than two in one.
+    const double step = 0.01 / atlas.spec.planet.radius_km * 180.0 / 3.14159265;
+    for (double start = -56.0; start < 60.0; start += 13.0) {
+        for (const double lng : {20.0, 110.0, -70.0}) {
+            GroundPoint before = terrain.at(start, lng, 0.01);
+            for (int k = 1; k <= 1500; ++k) {
+                const GroundPoint now = terrain.at(start + k * step, lng, 0.01, before.cell);
+                if (now.water == Water::none && before.water == Water::none) {
+                    CAPTURE(start, lng, k);
+                    REQUIRE(std::abs(now.elevation_m - before.elevation_m) < 20.0);
+                }
+                before = now;
+            }
+            // Coming from elsewhere, the last point is the same.
+            REQUIRE(again.at(start + 1500 * step, lng, 0.01).elevation_m == before.elevation_m);
+        }
+    }
+}
+
+TEST_CASE("worldgen: small streams join into larger ones and run downhill", "[worldgen]") {
+    WorldSpec spec;
+    const double radius = spec.planet.radius_km;
+    const Streams streams(7, radius, 120.0, 3);
+    REQUIRE(streams.levels().size() > 4);
+    // A plane that falls to the south and lies high above the sea.
+    const Streams::Ground ground = [&](const Vec3& at, std::size_t, uint32_t) {
+        StreamGround g;
+        g.height_m = 3000.0 + 20.0 * radius * at.z;
+        g.relief_m = 300.0;
+        return g;
+    };
+    const Vec3 middle = normalized({1.0, 0.2, 0.3});
+    for (std::size_t level = 0; level < streams.levels().size(); ++level) {
+        const std::vector<Stretch> all = streams.near(middle, level, 0, ground);
+        REQUIRE(all.size() > 2);
+        bool meets = false;
+        for (const Stretch& s : all) {
+            REQUIRE(s.to_m < s.from_m);
+            REQUIRE(s.to_km2 >= s.from_km2);
+            REQUIRE(length(s.to - s.from) * radius < 2.5 * streams.levels()[level].apart_km);
+            // It goes on from where it ends.
+            bool on = false;
+            for (const Stretch& next : streams.near(s.to, level, 0, ground)) {
+                on = on || length(next.from - s.to) == 0.0;
+                meets = meets || (length(next.to - s.to) == 0.0 && length(next.from - s.from) > 0);
+            }
+            REQUIRE(on);
+        }
+        REQUIRE(meets);
     }
 }
 

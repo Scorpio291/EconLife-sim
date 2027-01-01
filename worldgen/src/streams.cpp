@@ -14,14 +14,16 @@ namespace worldgen {
 namespace {
 
 constexpr double kNarrowestKm = 0.12;  // below this, slopes are smooth soil
-constexpr double kOffCentre = 0.32;    // of the distance between points
-constexpr double kJoins = 0.35;        // a point this near to a coarser stream lies on it
-constexpr double kValleyReach = 0.55;
+// Ravines closer than this carry water only after rain.
+constexpr double kBrooksKm = 0.8;
+constexpr double kOffCentre = 0.32;  // of the distance between points
+constexpr double kJoins = 0.35;      // a point this near to a coarser stream lies on it
+constexpr double kValleyReach = 0.5;
 
 // The sides of a valley steeper than this slide into it.
 constexpr double kSteepest = 0.7;
 
-constexpr std::size_t kKeptPoints = 16384, kKeptHomes = 4096;
+constexpr std::size_t kKeptPoints = 8192, kKeptHomes = 2048;
 
 Vec3 centre_of(H3Index cell) {
     LatLng at;
@@ -42,12 +44,14 @@ struct Point {
     Vec3 at;
     double height_m = 0.0;
     double relief_m = 0.0, above_m = 0.0;
+    bool joined = false;  // lies on a coarser stream
 };
 struct Link {
     H3Index cell = 0;
     H3Index down = 0;  // 0 where water gathers
     Vec3 at;
     double bed_m = 0.0;
+    bool joined = false;
 };
 struct Home {
     H3Index cell = 0;
@@ -107,12 +111,15 @@ class Finder {
         Home out;
         out.cell = cell;
         const Vec3 centre = place(cell).centre;
-        // A stretch whose valley reaches into the cell starts at most three rings away.
-        std::array<H3Index, 37> ring{};
-        if (gridDisk(cell, 3, ring.data()) != E_SUCCESS)
+        // A stretch whose valley reaches into the cell starts at most two rings away: farther
+        // out both its ends lie over 1.3 distances from the centre, and a corner of the cell
+        // with the width of a valley is 1.1. Cells vary in shape, but what one more ring adds
+        // is too little to see.
+        std::array<H3Index, 19> ring{};
+        if (gridDisk(cell, 2, ring.data()) != E_SUCCESS)
             throw WorldGenError("H3 failed: gridDisk");
         std::sort(ring.begin(), ring.end());
-        const double within = (0.85 * level_.apart_km + level_.reach_km) / radius_km_;
+        const double within = (0.75 * level_.apart_km + level_.reach_km) / radius_km_;
         for (const H3Index c : ring) {
             if (c == 0)
                 continue;
@@ -124,8 +131,19 @@ class Finder {
             const double part = std::clamp(
                 dot(centre - from.at, line) / std::max(1e-18, dot(line, line)), 0.0, 1.0);
             const Vec3 gap = centre - (from.at + line * part);
-            if (dot(gap, gap) < within * within)
-                out.stretches.push_back({from.at, to.at, from.bed_m, to.bed_m});
+            if (dot(gap, gap) < within * within) {
+                const double own = std::sqrt(0.75) * level_.apart_km * level_.apart_km;
+                double upstream = 0.0;
+                if (level_.apart_km > kBrooksKm)
+                    for (const H3Index a : place(c).around)
+                        upstream += a != 0 && link(a).down == c ? own : 0.0;
+                Stretch s{from.at, to.at, from.bed_m, to.bed_m, 0.0, 0.0};
+                if (!from.joined && level_.apart_km > kBrooksKm) {
+                    s.from_km2 = upstream + 0.3 * own;  // it starts inside its own land
+                    s.to_km2 = upstream + own;
+                }
+                out.stretches.push_back(s);
+            }
         }
         return kept_.homes.keep(std::move(out));
     }
@@ -196,6 +214,7 @@ class Finder {
         StreamGround g = ground_(out.at, index_, near_);
         if (g.by_stream && g.stream_km < kJoins * level_.apart_km) {
             out.at = normalized(g.stream);
+            out.joined = true;
             g = ground_(out.at, index_, g.cell);
         }
         near_ = g.cell;
@@ -212,6 +231,7 @@ class Finder {
         Link out;
         out.cell = cell;
         out.at = here.at;
+        out.joined = here.joined;
         double lowest = here.height_m;
         const std::array<H3Index, 6> around = place(cell).around;
         for (const H3Index c : around) {

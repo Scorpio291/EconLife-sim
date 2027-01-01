@@ -23,7 +23,7 @@ constexpr double kPlainsRoughnessM = 35.0;
 constexpr int kMostOctaves = 16;
 
 // Running water starts to shape slopes at a few kilometres.
-constexpr double kWidestGullyKm = 14.0;
+constexpr double kWidestStreamKm = 14.0;
 // Shapes smaller than this are stones and hummocks, which soften every slope
 // but do not make it steeper.
 constexpr double kSlopeOverKm = 0.1;
@@ -71,6 +71,14 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
     reach_.resize(n);
     roughness_m_.resize(n);
     can_flood_.assign(n, 0);
+    // What a cell adds to its river, over its area.
+    std::vector<double> adds(p.discharge_m3s.begin(), p.discharge_m3s.end());
+    for (std::size_t i = 0; i < n; ++i)
+        if (p.downstream[i] != kNowhere)
+            adds[p.downstream[i]] -= static_cast<double>(p.discharge_m3s[i]);
+    runoff_m3s_km2_.resize(n);
+    for (std::size_t i = 0; i < n; ++i)
+        runoff_m3s_km2_[i] = static_cast<float>(std::max(0.0, adds[i]) / p.area_km2[i]);
     for (std::size_t i = 0; i < n; ++i) {
         const double lat = static_cast<double>(p.latitude_deg[i]) * kPi / 180.0;
         const double lng = static_cast<double>(p.longitude_deg[i]) * kPi / 180.0;
@@ -186,7 +194,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     // counts most. The result has no steps, no kinks and no flat hexagons.
     const PhysicalLayer& p = atlas_->physical;
     double weight = 0.0, height = 0.0, rough = 0.0, open = 0.0;
-    double warmth = 0.0, summer = 0.0, rain = 0.0, lake = 0.0, lake_level = 0.0;
+    double runoff = 0.0, warmth = 0.0, summer = 0.0, rain = 0.0, lake = 0.0, lake_level = 0.0;
     Vec3 slope;  // metres per planet radius
     for (const uint32_t c : around_[cell]) {
         if (c == kNoCell)
@@ -208,6 +216,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             w * (static_cast<double>(p.temperature_c[c]) + lapse_c_per_m_ * std::max(0.0, ground));
         summer += w * static_cast<double>(p.warmest_month_c[c] - p.temperature_c[c]);
         rain += w * static_cast<double>(p.precipitation_mm[c]);
+        runoff += w * static_cast<double>(runoff_m3s_km2_[c]);
         if (can_flood_[c] == 0 && p.water_level_m[c] > p.elevation_m[c]) {
             lake += w;
             lake_level += w * static_cast<double>(p.water_level_m[c]);
@@ -354,8 +363,8 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         const double sharp = steep * smooth(wavelength / 4.0);
         const double shape = (1.0 - sharp) * v + sharp * (crest * crest - 0.37);
         const double change = (1.0 - sharp) - sharp * 4.0 * crest * v / size;
-        // Below the size of the widest gullies water shapes the ground, not this.
-        const double own = 0.3 + 0.7 * smooth(wavelength / kWidestGullyKm - 0.5);
+        // Below the size of the widest small valleys water shapes the ground, not this.
+        const double own = 0.3 + 0.7 * smooth(wavelength / kWidestStreamKm - 0.5);
         const double soft = std::pow(std::min(1.0, wavelength), 0.35);
         const double strength = shown * amplitude * carry * own * soft;
         detail += strength * shape;
@@ -365,7 +374,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         carry = std::pow(carry, 0.7) * std::clamp(0.85 + 1.5 * shape, 0.25, 1.4);
     }
 
-    // The sides of a river valley fall towards the river, which turns the gullies
+    // The sides of a river valley fall towards the river, which turns the streams
     // to it. Near the water the ground is the river's own flat floor.
     height += detail;
     // A river ends where the sea floor begins to fall away.
@@ -392,12 +401,20 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             for_points ? 1.0 : std::clamp(level.apart_km / (2.5 * spacing_km) - 1.0, 0.0, 1.0);
         if (shown <= 0.0)
             break;
-        const Vec3 q = point * (radius / (0.8 * level.apart_km));
-        const Vec3 bend = Vec3{octave_noise(seed, Stage::stream_bends, 3 * l, q),
-                               octave_noise(seed, Stage::stream_bends, 3 * l + 1, q),
-                               octave_noise(seed, Stage::stream_bends, 3 * l + 2, q)} *
-                          (kStreamBends * level.apart_km / radius);
-        const Vec3 here = point + bend;
+        Vec3 here = point;
+        double wave = 0.8 * level.apart_km, swing = kStreamBends * level.apart_km;
+        // Streams wind at every size; ravines run straighter down their slopes.
+        const uint64_t sizes = l < 4 ? 5 - l : 1;
+        for (uint64_t o = 0; o < sizes && (o == 0 || wave > 4.0 * spacing_km); ++o) {
+            const Vec3 q = point * (radius / wave);
+            const uint64_t field = 3 * (8 * l + o);
+            here = here + Vec3{octave_noise(seed, Stage::stream_bends, field, q),
+                               octave_noise(seed, Stage::stream_bends, field + 1, q),
+                               octave_noise(seed, Stage::stream_bends, field + 2, q)} *
+                              (swing / radius);
+            wave *= 0.5;
+            swing *= 0.5;
+        }
         double inside = 0.0, sum = 0.0, bed = 0.0, nearest = 1.0e9;
         Vec3 beside;
         for (const Stretch& s : streams_->near(point, l, cell, ground)) {
@@ -410,6 +427,18 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             if (distance < nearest) {
                 nearest = distance;
                 beside = gap;
+            }
+            const double flow = runoff / weight * (s.from_km2 + (s.to_km2 - s.from_km2) * part);
+            const double width = river_width_km(flow);
+            // Of streams that cover the point, the largest counts.
+            const double off = std::max(distance - 0.5 * width, spacing_km);
+            const double other =
+                std::max(out.stream_distance_km - 0.5 * out.stream_width_km, spacing_km);
+            if (flow > 0.0 && (out.stream_discharge_m3s <= 0.0 || off < other ||
+                               (off == other && flow > out.stream_discharge_m3s))) {
+                out.stream_distance_km = distance;
+                out.stream_width_km = width;
+                out.stream_discharge_m3s = flow;
             }
             const double in = 1.0 - distance / level.reach_km;
             if (in <= 0.0)

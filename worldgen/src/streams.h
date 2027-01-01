@@ -25,6 +25,8 @@ inline constexpr double kHurst = 0.8;
 struct Stretch {
     Vec3 from, to;
     double from_m = 0.0, to_m = 0.0;
+    // The land that sheds its water into it; 0 where it follows a coarser stream.
+    double from_km2 = 0.0, to_km2 = 0.0;
 };
 
 // What the streams need to know of the ground that the coarser ones have cut.

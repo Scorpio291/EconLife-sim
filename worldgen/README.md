@@ -66,12 +66,14 @@ a smooth surface through the atlas cells and adds what is smaller than a cell:
 
 - valleys along the atlas's own rivers, with width and depth from their flow;
 - fractal hills;
-- gullies that run down each slope, with smaller ones branching off their sides.
+- small valleys, down to about a hundred metres wide, that branch, join and run into those
+  rivers, with brooks in the larger ones (`src/streams.h`).
 
 All of it follows from the seed, the place and the atlas, so a region can be made
-alone and always comes out the same. It is not stored in the atlas. Gullies are a
-pattern that looks like erosion, not water followed downhill: below the size of a
-cell only the rivers are certain to reach the sea.
+alone and always comes out the same. It is not stored in the atlas. In the small
+valleys water runs from point to point to the lowest neighbour. Where hills close a hollow
+it ends there, and no pond is drawn: below the size of a cell only the rivers are certain
+to reach the sea.
 
 The `natural` map colours the ground by climate and slope. Its woods and trees are
 part of the picture and are not stored either.

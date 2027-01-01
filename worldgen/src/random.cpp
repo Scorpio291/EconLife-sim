@@ -25,7 +25,6 @@ struct Corners {
     uint64_t seed = 0, place = ~uint64_t{0}, octave = 0;
     Stage stage{};
     double edge_x[8] = {}, edge_y[8] = {}, edge_z[8] = {};  // one of a cube's 12 edges
-    double unit[8] = {};                                    // 0 to 1
 };
 const Corners& corners_at(uint64_t seed, Stage stage, uint64_t octave, double x, double y,
                           double z) {
@@ -52,7 +51,6 @@ const Corners& corners_at(uint64_t seed, Stage stage, uint64_t octave, double x,
             c.edge_x[k] = edge[0];
             c.edge_y[k] = edge[1];
             c.edge_z[k] = edge[2];
-            c.unit[k] = static_cast<double>(h >> 11) * 0x1.0p-53;
         }
     }
     return c;
@@ -107,28 +105,6 @@ double octave_noise(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p) 
 
 NoiseSlope octave_noise_slope(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p) {
     return lattice_noise<true>(seed, stage, octave, p);
-}
-
-NoiseSlope stripes(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p, const Vec3& across) {
-    const double fx = std::floor(p.x), fy = std::floor(p.y), fz = std::floor(p.z);
-    const double dx = p.x - fx, dy = p.y - fy, dz = p.z - fz;
-    const double u = fade(dx), v = fade(dy), w = fade(dz);
-    // Every corner carries its own waves; near a corner its waves count most.
-    double along = 0.0, beside = 0.0;
-    const Corners& corner = corners_at(seed, stage, octave, fx, fy, fz);
-    for (int c = 0; c < 8; ++c) {
-        const int cx = c & 1, cy = (c >> 1) & 1, cz = c >> 2;
-        const double weight =
-            (cx != 0 ? u : 1.0 - u) * (cy != 0 ? v : 1.0 - v) * (cz != 0 ? w : 1.0 - w);
-        const double phase =
-            2.0 * kPi *
-            (corner.unit[c] + (dx - cx) * across.x + (dy - cy) * across.y + (dz - cz) * across.z);
-        along += weight * std::cos(phase);
-        beside += weight * std::sin(phase);
-    }
-    // Where waves cancel, the result fades instead of jumping from side to side.
-    const double size = std::sqrt(along * along + beside * beside + 0.01);
-    return {along / size, across * (-2.0 * kPi * beside / size)};
 }
 
 double fractal_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves, double persistence) {

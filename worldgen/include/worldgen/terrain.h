@@ -39,6 +39,10 @@ struct GroundPoint {
     double river_width_km = 0.0;
     double river_discharge_m3s = 0.0;
     double river_low_flow = 1.0;  // in its lowest month, as a share of that; 0 is a dry bed
+    // The same for the nearest small stream, too small for the atlas's rivers.
+    double stream_distance_km = 0.0;
+    double stream_width_km = 0.0;
+    double stream_discharge_m3s = 0.0;
 };
 
 class Terrain {
@@ -85,6 +89,7 @@ class Terrain {
     std::vector<std::array<float, 3>> slope_;
     std::vector<float> reach_;
     std::vector<float> roughness_m_;
+    std::vector<float> runoff_m3s_km2_;
     std::vector<uint8_t> can_flood_;
 };
 
