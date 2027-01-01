@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "worldgen/habitation.h"
 #include "worldgen/terrain.h"
 #include "worldgen/world_atlas.h"
 
@@ -18,7 +19,8 @@ enum class MapLayer : uint8_t {
     natural,  // the colours of the ground as seen from above
     temperature,
     precipitation,
-    rocks,  // the kind of rock at the surface
+    rocks,   // the kind of rock at the surface
+    people,  // how many live on each km2; only for a planet that has been settled
 };
 
 // Accepts the enum's names. Throws WorldGenError for anything else.
@@ -31,7 +33,10 @@ struct MapImage {
 };
 
 // Equirectangular map of the whole planet, width : height = 2 : 1.
-MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width);
+// With `people`, farmland, villages and towns are drawn on the natural map too. They
+// must come from the same terrain.
+MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width,
+                    Places* people = nullptr);
 MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width);
 
 // The planet seen from straight above a point, as in a photograph from far away.
@@ -48,7 +53,8 @@ struct View {
     uint32_t top = 0;
     uint32_t rows = 0;
 };
-MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view);
+MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view,
+                     Places* people = nullptr);
 void write_png(const MapImage& image, const std::string& file);
 
 }  // namespace worldgen

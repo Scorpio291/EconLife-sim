@@ -2,6 +2,7 @@
 
 Generates whole planets for any game. It is a C++20 library with a command-line
 tool. It knows no game and has no economy: no prices, wages, firms or taxes.
+People are a separate layer, put on a finished planet for the time period you choose.
 
 ## What it makes today
 
@@ -23,8 +24,17 @@ For every cell of the planet, and then for the ground beneath it:
 | Rock | Kind and age of the rock, depth of layered rock, and what shaped the ground | `src/geology.cpp` |
 | Deposits | Ore, coal, oil, gas, salt and more, each with place, tonnage, grade and depth | `src/geology.cpp` |
 
-Not here yet: seasons, ice sheets that move, soils, people, settlements,
-roads, time periods, and magic fields.
+Then, as often as you like, on the same planet:
+
+| Step | Result | File |
+|---|---|---|
+| Farmland | The best land first, as much as the period tills | `src/habitation.cpp` |
+| Towns | Where spare food can be carried to, by land, river and sea | `src/habitation.cpp` |
+| Places | The spot, name and size of every village, market town, mine and city | `src/places.cpp` |
+| Close up | Fields, streets, blocks, houses and parks, only as a picture | `src/town_picture.cpp` |
+
+Not here yet: seasons, ice sheets that move, soils, roads, railways, and magic
+fields.
 
 ## Use
 
@@ -36,6 +46,8 @@ worldgen info world
 worldgen view world --at 27.3,-79.6 --across 400 --out region.png
 worldgen csv world --out cells.csv
 worldgen deposits world --out deposits.csv
+worldgen people world --period medieval --out cities.csv
+worldgen map world --layer people --period modern --out people.png
 ```
 
 From C++, link `worldgen` and call `worldgen::generate(spec)`
@@ -84,6 +96,54 @@ calibration and not a prediction. Means of seeds 1 to 6 at resolution 4:
 
 The amounts of all other commodities are unchecked.
 
+## People and time periods
+
+`settle(atlas, period)` (`include/worldgen/habitation.h`) reads a planet and changes
+nothing in it, so one planet can be seen in any period. A game that wants no people
+never calls it.
+
+1. Farmland goes to the land with the best warmth, rain, level ground and rock. A
+   large river waters a dry valley.
+2. Farm families live on it. What they can spare feeds everyone else.
+3. Carriers eat part of each load, so food goes farther by river than by cart, and
+   farthest by sea.
+4. Towns form at the points that the most food can reach. Each size of market is
+   twice as far apart as the last, and each size gets an equal part.
+5. No town is wider than people can cross in about an hour on each side.
+
+A place has the same spot, name and id in every period. The periods are data, in
+`data/periods.csv`. A game adds its own, such as one with elves, with one more line,
+and passes the list with `--periods`.
+
+Population, in millions, with Earth's settings at resolution 4. Earth's figures are
+the ranges that the [US Census Bureau](https://www.census.gov/data/tables/time-series/demo/international-programs/historical-est-worldpop.html)
+collects, for the nearest year it lists:
+
+| Period | Planet, mean of seeds 1 to 6 | Earth | In towns over 10,000 | Largest town |
+|---|---|---|---|---|
+| 4000 BC | 7 | 7 | 0% | about 1,000 |
+| 1500 BC | 38 | 27 to 50 | 0.2% | 14,000 to 23,000 |
+| 800 BC | 64 | 50, two centuries earlier | 1% | 50,000 to 74,000 |
+| AD 100 | 236 | 170 to 400 | 5% | 220,000 to 350,000 |
+| 1300 | 387 | 360 to 432 | 7% | 340,000 to 570,000 |
+| 1700 | 622 | 600 to 679 | 16% | 0.8 to 1.1 million |
+| 1900 | 1,562 | 1,550 to 1,762 | 29% | 4.4 to 5.4 million |
+| 2000 | 7,297 | not in the table | 54% | 27 to 28 million |
+
+How sure the numbers in `data/periods.csv` are:
+
+- **From a source.** Farmland for 1700 and 1900 to 2000 follows the HYDE 3.2 history of
+  [cropland](https://essd.copernicus.org/articles/9/927/2017/essd-9-927-2017.html). The
+  medieval and 1700 grain yields follow
+  [English accounts](https://warwick.ac.uk/fac/soc/economics/seminars/seminars/conferences/venice3/programme/english_economic_growth_1270-1700.pdf),
+  after seed and fodder.
+- **Chosen to fit.** Farmland before 1700 was set so that the population comes near the
+  estimates above. Total population is therefore a calibration, not a prediction.
+- **Round typical values without a source.** Haulage distances, town densities, mine
+  depths, ore per miner, walking distances and street patterns.
+
+Sizes of towns were not fitted to anything. They follow from the steps above.
+
 ## Viewer
 
 `viewer/` runs the generator in a web page, with a globe, a seed box and a few
@@ -127,6 +187,13 @@ order. The content hash is checked on loading.
   hashing and CSV follow from it.
 
 ## Known limits
+
+- Each period stands alone. Nobody migrates, and a town does not remember that it was
+  large before. War, plague, religion and borders don't exist.
+- Every region of a planet is in the same period.
+- Only one town in a cell serves other cells. At resolution 4 that is one in about
+  1,800 km2.
+- Industry doesn't draw people yet, except to mines. Modern cities live on food alone.
 
 - The same spec gives the same bytes on the same platform. Across platforms the
   bytes differ: a Linux build and the browser build agree on the figures shown

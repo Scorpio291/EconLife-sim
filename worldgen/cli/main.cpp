@@ -7,10 +7,12 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 
 #include "worldgen/generator.h"
+#include "worldgen/habitation.h"
 #include "worldgen/map_image.h"
 
 namespace {
@@ -20,14 +22,17 @@ constexpr const char* kUsage =
     "                  [--deposit-types FILE.csv]\n"
     "worldgen info DIR\n"
     "worldgen map DIR --out FILE.png [--layer NAME] [--width N]\n"
+    "             [--period NAME]           with farmland, villages and towns\n"
     "worldgen view DIR --out FILE.png --at LAT,LNG --across KM [--layer NAME] [--width N]\n"
+    "             [--period NAME]\n"
     "worldgen csv DIR --out FILE.csv\n"
     "worldgen deposits DIR --out FILE.csv\n"
+    "worldgen people DIR --period NAME [--out CITIES.csv] [--periods FILE.csv]\n"
     "worldgen deposit-types            print the list of deposit types\n"
     "worldgen spec                     print the default settings\n"
     "\n"
-    "layers: natural, elevation, temperature, precipitation, rocks, plates,\n"
-    "        boundaries, crust_age, insolation\n";
+    "layers: natural, elevation, temperature, precipitation, rocks, people,\n"
+    "        plates, boundaries, crust_age, insolation\n";
 
 struct Arguments {
     std::string command;
@@ -63,10 +68,11 @@ Arguments parse(int argc, char** argv) {
     static const std::map<std::string, std::string> kAllowed = {
         {"generate", " out spec seed resolution deposit-types "},
         {"info", " "},
-        {"map", " out layer width "},
-        {"view", " out at across layer width "},
+        {"map", " out layer width period periods "},
+        {"view", " out at across layer width period periods "},
         {"csv", " out "},
         {"deposits", " out "},
+        {"people", " period periods out "},
         {"deposit-types", " "},
         {"spec", " "},
     };
@@ -123,6 +129,51 @@ void print_resources(const worldgen::WorldAtlas& atlas) {
         std::printf("%-16s %9zu %14.3g\n", name.c_str(), sum.first, sum.second);
 }
 
+const worldgen::Period& chosen_period(const Arguments& a) {
+    static const std::vector<worldgen::Period> periods =
+        a.options.count("periods") != 0 ? worldgen::periods_from_csv(contents(a.need("periods")))
+                                        : worldgen::default_periods();
+    return worldgen::period_named(periods, a.need("period"));
+}
+
+void print_people(const worldgen::WorldAtlas& atlas, const Arguments& a) {
+    const worldgen::Terrain terrain(atlas);
+    worldgen::Places places(terrain, worldgen::settle(atlas, chosen_period(a)));
+    const worldgen::Habitation& h = places.habitation();
+    double farmers = 0.0, cities = 0.0, large = 0.0, farmland = 0.0;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < h.farmers.size(); ++i) {
+        const auto city = static_cast<double>(h.city_people[i]);
+        farmers += static_cast<double>(h.farmers[i]);
+        farmland += static_cast<double>(h.farmland_share[i]) * atlas.physical.area_km2[i];
+        cities += city;
+        large += city >= 10000.0 ? city : 0.0;
+        count += city >= 10000.0 ? 1 : 0;
+    }
+    std::printf("period           %s\n", h.period.name.c_str());
+    std::printf("people           %.4g million\n", h.population / 1e6);
+    std::printf("good land        %.4g million km2\n", h.good_land_km2 / 1e6);
+    std::printf("farmland         %.4g million km2\n", farmland / 1e6);
+    std::printf("farm families    %.1f %%\n", 100.0 * farmers / h.population);
+    std::printf("lost in haulage  %.1f %%\n", 100.0 * (1.0 - h.population / h.fed));
+    std::printf("in large towns   %.1f %%\n", 100.0 * cities / h.population);
+    std::printf("over 10,000      %zu towns with %.1f %% of the people\n\n", count,
+                100.0 * large / h.population);
+    for (const worldgen::Place& c : places.cities(12))
+        std::printf("%-18s %11.0f  %7.2f %8.2f\n", c.name.c_str(), c.population, c.latitude_deg,
+                    c.longitude_deg);
+    if (a.options.count("out") == 0)
+        return;
+    std::ofstream out(a.need("out"), std::ios::trunc);
+    out << "id,name,latitude_deg,longitude_deg,population\n";
+    for (const worldgen::Place& c : places.cities(h.farmers.size()))
+        out << c.id << ',' << c.name << ',' << c.latitude_deg << ',' << c.longitude_deg << ','
+            << std::llround(c.population) << '\n';
+    out.close();
+    if (!out)
+        throw worldgen::WorldGenError("cannot write " + a.need("out"));
+}
+
 void print_info(const worldgen::WorldAtlas& atlas) {
     const worldgen::PlanetSummary& s = atlas.summary;
     std::printf("seed             %llu\n", static_cast<unsigned long long>(atlas.spec.seed));
@@ -177,6 +228,8 @@ int run(int argc, char** argv) {
     const worldgen::WorldAtlas atlas = worldgen::load_atlas(a.directory);
     if (a.command == "info") {
         print_info(atlas);
+    } else if (a.command == "people") {
+        print_people(atlas, a);
     } else if (a.command == "deposits") {
         worldgen::export_deposits_csv(atlas, a.need("out"));
     } else if (a.command == "csv") {
@@ -188,8 +241,13 @@ int run(int argc, char** argv) {
         const auto checked = static_cast<uint32_t>(width > 16384 ? 16385 : width);
         const worldgen::Terrain terrain(atlas);
         const worldgen::MapLayer drawn = worldgen::map_layer_from_name(layer);
+        std::optional<worldgen::Places> people;
+        if (a.options.count("period") != 0)
+            people.emplace(terrain, worldgen::settle(atlas, chosen_period(a)));
+        worldgen::Places* settled = people ? &*people : nullptr;
         if (a.command == "map") {
-            worldgen::write_png(worldgen::render_map(terrain, drawn, checked), a.need("out"));
+            worldgen::write_png(worldgen::render_map(terrain, drawn, checked, settled),
+                                a.need("out"));
             return 0;
         }
         worldgen::View view;
@@ -202,7 +260,7 @@ int run(int argc, char** argv) {
         text = across.c_str();
         view.half_width = 0.5 * number("across", text) / atlas.spec.planet.radius_km;
         view.width = view.height = checked;
-        worldgen::write_png(worldgen::render_view(terrain, drawn, view), a.need("out"));
+        worldgen::write_png(worldgen::render_view(terrain, drawn, view, settled), a.need("out"));
     }
     return 0;
 }

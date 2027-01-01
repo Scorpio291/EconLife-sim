@@ -4,27 +4,34 @@
 # include or link anything from simulation/ or ui/ (checked in CI). The
 # dependency goes the other way, from a game's adapter to this library.
 
-# The list of deposit types is built into the library, so it needs no files at run
-# time. viewer/build.sh does the same.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/deposit_types.csv)
-file(READ data/deposit_types.csv WORLDGEN_DEPOSIT_TYPES)
-configure_file(data/deposit_types.inc.in generated/deposit_types.inc @ONLY)
+# The tables in data/ are built into the library, so it needs no files at run time.
+# viewer/build.sh does the same.
+foreach(table deposit_types periods)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/${table}.csv)
+    file(READ data/${table}.csv WORLDGEN_TABLE)
+    configure_file(data/embedded.inc.in generated/${table}.inc @ONLY)
+endforeach()
 
 add_library(worldgen STATIC
     src/atlas_io.cpp
     src/climate.cpp
+    src/csv.cpp
     src/deposit_types.cpp
     src/generator.cpp
     src/geology.cpp
     src/grid.cpp
+    src/habitation.cpp
     src/insolation.cpp
     src/map_image.cpp
+    src/periods.cpp
+    src/places.cpp
     src/plates.cpp
     src/random.cpp
     src/relief.cpp
     src/rivers.cpp
     src/spec_io.cpp
     src/terrain.cpp
+    src/town_picture.cpp
 )
 target_include_directories(worldgen
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -47,6 +54,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/atlas_test.cpp
         tests/climate_test.cpp
         tests/geology_test.cpp
+        tests/habitation_test.cpp
         tests/planet_test.cpp
         tests/spec_test.cpp
         tests/terrain_test.cpp

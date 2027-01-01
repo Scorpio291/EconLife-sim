@@ -4,15 +4,17 @@
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <optional>
 
 #include "grid.h"
+#include "growth.h"
 #include "random.h"
+#include "town_picture.h"
 
 namespace worldgen {
 
 namespace {
 
-using Color = std::array<double, 3>;
 struct Stop {
     double at;
     Color color;
@@ -51,6 +53,9 @@ const std::vector<Stop> kWarmth = {
 const std::vector<Stop> kRain = {{0, {205, 170, 120}},   {250, {225, 210, 150}},
                                  {600, {170, 205, 140}}, {1200, {80, 170, 140}},
                                  {2500, {40, 110, 170}}, {5000, {50, 40, 120}}};
+const std::vector<Stop> kPeople = {
+    {-2.0, {38, 52, 62}},  {-0.5, {58, 84, 84}}, {0.5, {96, 126, 84}},  {1.3, {206, 186, 92}},
+    {2.0, {232, 128, 54}}, {3.0, {200, 40, 60}}, {4.0, {250, 235, 245}}};  // log10 of people a km2
 const std::vector<Stop> kSun = {
     {0.10, {30, 20, 80}}, {0.18, {140, 40, 110}}, {0.25, {230, 110, 60}}, {0.32, {252, 230, 130}}};
 
@@ -81,17 +86,6 @@ double step(double from, double to, double value) {
     return t * t * (3.0 - 2.0 * t);
 }
 
-// How far warmth and rain allow plants to grow, 0 to 1 each. Warmth as in
-// Lieth's Miami model (1975); rain counts for more where less of it evaporates.
-struct Growth {
-    double warmth = 0.0, rain = 0.0;
-    double both() const { return std::min(warmth, rain); }
-};
-Growth growth(double temperature_c, double precipitation_mm) {
-    return {1.0 / (1.0 + std::exp(1.315 - 0.119 * temperature_c)),
-            1.0 - std::exp(-precipitation_mm / (450.0 + 42.0 * std::max(0.0, temperature_c)))};
-}
-
 // One pixel: the ground and what only the picture needs.
 struct Pixel {
     GroundPoint ground;
@@ -104,7 +98,9 @@ struct Pixel {
     double crowns = 0.0;   // height of trees, 0..1
     double woods = 0.0;    // share of the pixel under trees
     uint32_t rock_cell = 0;
-    double life = 1.0;  // 0 on a planet without land plants
+    Cover cover;          // what people have made of the ground
+    double people = 0.0;  // on each km2
+    double life = 1.0;    // 0 on a planet without land plants
 };
 
 double wood_share(const GroundPoint& g) {
@@ -143,6 +139,7 @@ Color ground_color(const Pixel& px) {
     for (double& v : c)
         v *= 1.0 + 0.16 * px.grain;
     c = mixed(c, trees, px.woods);
+    c = mixed(c, px.cover.color, px.cover.share);
     // Soil slides off steep ground. Seen from afar a pixel is steeper inside than
     // it is as a whole.
     const double hidden = px.ground.slope * std::pow(std::max(1.0, px.km / 0.05), 0.25);
@@ -204,6 +201,12 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
             color = ramp(kRain, ground.precipitation_mm);
             light = sea ? 0.7 : 0.4 + 0.6 * px.relief;
             break;
+        case MapLayer::people:
+            color = ramp(kPeople, std::log10(std::max(0.001, px.people)));
+            if (sea)
+                color = {20, 32, 48};
+            light = sea ? 1.0 : 0.45 + 0.55 * px.relief;
+            break;
         case MapLayer::rocks: {
             static constexpr std::array<Color, 6> kRocks = {{{70, 84, 104},
                                                              {196, 128, 122},
@@ -247,7 +250,7 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
     for (double& c : color)
         c = std::clamp(c * light, 0.0, 255.0);
     if (layer == MapLayer::natural || layer == MapLayer::elevation ||
-        layer == MapLayer::precipitation || layer == MapLayer::rocks) {
+        layer == MapLayer::precipitation || layer == MapLayer::rocks || layer == MapLayer::people) {
         const Color ink = layer == MapLayer::natural ? Color{36, 78, 98} : Color{52, 112, 168};
         color = mixed(color, ink, river_ink(ground, px.km));
     }
@@ -343,13 +346,15 @@ MapLayer map_layer_from_name(const std::string& name) {
         return MapLayer::natural;
     if (name == "temperature")
         return MapLayer::temperature;
+    if (name == "people")
+        return MapLayer::people;
     if (name == "rocks")
         return MapLayer::rocks;
     if (name == "precipitation")
         return MapLayer::precipitation;
     throw WorldGenError("unknown map layer '" + name +
                         "'; use natural, elevation, temperature, precipitation, "
-                        "rocks, plates, boundaries, crust_age or insolation");
+                        "rocks, people, plates, boundaries, crust_age or insolation");
 }
 
 MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width) {
@@ -357,6 +362,25 @@ MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width) {
 }
 
 namespace {
+
+// People on each km2 of every cell.
+std::vector<float> density(const WorldAtlas& atlas, const Habitation& h) {
+    std::vector<float> out(atlas.cell_count());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = (h.farmers[i] + h.local_people[i] + h.city_people[i]) /
+                 static_cast<float>(atlas.physical.area_km2[i]);
+    return out;
+}
+
+std::vector<float> density_for(const Terrain& terrain, MapLayer layer, const Places* people) {
+    if (people != nullptr && &people->terrain() != &terrain)
+        throw WorldGenError("the people belong to another terrain");
+    if (layer != MapLayer::people)
+        return {};
+    if (people == nullptr)
+        throw WorldGenError("the people layer needs a period");
+    return density(terrain.atlas(), people->habitation());
+}
 
 constexpr double kTreeM = 14.0;
 
@@ -372,12 +396,18 @@ double lit_height(const Pixel& px, MapLayer layer) {
 
 }  // namespace
 
-MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width) {
+MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, Places* people) {
     if (width < 16 || width > 16384)
         throw WorldGenError("map width must be between 16 and 16384");
     const WorldAtlas& atlas = terrain.atlas();
     const uint32_t height = width / 2;
     const double km_per_row = kPi * atlas.spec.planet.radius_km / height;
+    const std::vector<float> crowd = density_for(terrain, layer, people);
+    std::optional<TownPicture> farms;  // whole towns are smaller than a pixel here
+    if (people != nullptr && layer == MapLayer::natural) {
+        farms.emplace(*people, std::vector<uint32_t>{}, 1.0e6);
+        farms->sort_over(1, 1, [](const Vec3&, double) { return TownPicture::Range{}; });
+    }
     std::vector<GroundPoint> ground(std::size_t{width} * height);
     uint32_t near = 0;
     for (uint32_t y = 0; y < height; ++y) {
@@ -416,13 +446,19 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width) {
                 add_plants(terrain, at, px);
             if (layer == MapLayer::rocks)
                 px.rock_cell = rock_cell(terrain, at, px);
+            if (layer == MapLayer::people)
+                px.people = terrain.blend(at.x, at.y, at.z, px.ground.cell, crowd);
+            if (farms) {
+                px.cover = farms->at(at, px.ground, px.km, 0, 0);
+                px.woods *= px.cover.woods;
+            }
             put(image, k, paint(atlas, layer, px));
         }
     }
     return image;
 }
 
-MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view) {
+MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, Places* people) {
     if (view.width < 16 || view.width > 4096 || view.height < 16 || view.height > 4096)
         throw WorldGenError("view width and height must be between 16 and 4096");
     if (!(view.half_width > 0.0 && view.half_width <= 2.0) ||
@@ -480,7 +516,43 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view) {
         return Vec3{du * dot(to_east, east) + dv * dot(to_east, north),
                     du * dot(to_north, east) + dv * dot(to_north, north), 0.0};
     };
-    if (layer == MapLayer::natural || layer == MapLayer::rocks) {
+    const std::vector<float> crowd = density_for(terrain, layer, people);
+    constexpr int kSquare = 24;  // pixels
+    std::optional<TownPicture> towns;
+    if (people != nullptr && layer == MapLayer::natural) {
+        std::vector<uint32_t> cells;
+        uint32_t last = kNowhere;
+        for (std::size_t k = 0; k < pixels.size(); ++k) {
+            if (depth[k] > 0.0 && pixels[k].ground.cell != last) {
+                last = pixels[k].ground.cell;
+                for (const uint32_t c : terrain.around(last)) {
+                    if (c != kNowhere)
+                        cells.push_back(c);
+                }
+            }
+        }
+        std::sort(cells.begin(), cells.end());
+        cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+        towns.emplace(*people, cells, km);
+        const int columns = static_cast<int>(wide) / kSquare + 1;
+        const int lines = static_cast<int>(high) / kSquare + 1;
+        towns->sort_over(columns, lines, [&](const Vec3& at, double reach_km) {
+            if (dot(at, up) <= 0.0)
+                return TownPicture::Range{};
+            const double x = dot(at, east) / pixel + 0.5 * view.width + 0.5;
+            const double y = 0.5 * view.height + 0.5 - view.top - dot(at, north) / pixel;
+            const double r = reach_km / km + 1.0;
+            const auto square_of = [](double v, int count) {
+                return static_cast<int>(
+                    std::floor(std::clamp(v / kSquare, -1.0, static_cast<double>(count))));
+            };
+            return TownPicture::Range{std::max(0, square_of(x - r, columns)),
+                                      std::min(columns - 1, square_of(x + r, columns)),
+                                      std::max(0, square_of(y - r, lines)),
+                                      std::min(lines - 1, square_of(y + r, lines))};
+        });
+    }
+    if (layer == MapLayer::natural || layer == MapLayer::rocks || layer == MapLayer::people) {
         for (std::size_t j = 0; j < high; ++j) {
             for (std::size_t i = 0; i < wide; ++i) {
                 Pixel& px = pixels[j * wide + i];
@@ -489,7 +561,14 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view) {
                 const Vec3 at = place(i, j, depth[j * wide + i]);
                 if (layer == MapLayer::natural)
                     add_plants(terrain, at, px);
-                else
+                if (towns) {
+                    px.cover = towns->at(at, px.ground, px.km, static_cast<int>(i) / kSquare,
+                                         static_cast<int>(j) / kSquare);
+                    px.woods *= px.cover.woods;
+                }
+                if (layer == MapLayer::people)
+                    px.people = terrain.blend(at.x, at.y, at.z, px.ground.cell, crowd);
+                if (layer == MapLayer::rocks)
                     px.rock_cell = rock_cell(terrain, at, px);
             }
         }

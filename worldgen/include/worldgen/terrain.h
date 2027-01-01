@@ -53,6 +53,13 @@ class Terrain {
     // The cell whose centre is nearest to a unit vector.
     uint32_t nearest_cell(double x, double y, double z, uint32_t near_cell = 0) const;
 
+    // A value kept per cell, such as a share or a density, without steps between
+    // cells. `cell` is the one that holds the point.
+    double blend(double x, double y, double z, uint32_t cell,
+                 const std::vector<float>& per_cell) const;
+    // A cell and its neighbours; kNowhere fills the gap at the twelve pentagons.
+    const std::array<uint32_t, 7>& around(uint32_t cell) const { return around_[cell]; }
+
     const WorldAtlas& atlas() const { return *atlas_; }
     double cell_spacing_km() const { return spacing_km_; }
 

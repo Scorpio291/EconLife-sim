@@ -1,12 +1,10 @@
 // Reads and writes the list of deposit types.
 
-#include <algorithm>
-#include <cmath>
-#include <cstdlib>
 #include <limits>
-#include <set>
 #include <sstream>
+#include <utility>
 
+#include "csv.h"
 #include "worldgen/geology.h"
 #include "worldgen/world_spec.h"
 
@@ -22,7 +20,6 @@ constexpr const char* kHeader =
     "key,name,commodity,by_products,settings,rocks,where,life,min_age_myr,max_age_myr,"
     "min_sediment_km,per_million_km2,median_mt,tonnes_spread,grade_pct,grade_spread,"
     "min_depth_m,max_depth_m";
-constexpr std::size_t kFields = 18;
 
 const std::vector<std::string>& where_names() {
     static const std::vector<std::string> names = {"land", "shelf", "any"};
@@ -33,72 +30,6 @@ const std::vector<std::string>& life_names() {
                                                    "land_plants"};
     return names;
 }
-
-std::vector<std::string> split(const std::string& text, char mark) {
-    std::vector<std::string> out(1);
-    for (const char c : text) {
-        if (c == mark)
-            out.emplace_back();
-        else
-            out.back() += c;
-    }
-    return out;
-}
-
-// Reads one line; each problem found is added to a list with the line's number.
-class Line {
-   public:
-    Line(std::vector<std::string> fields, std::size_t number, std::vector<std::string>& problems)
-        : fields_(std::move(fields)), number_(number), problems_(&problems) {}
-
-    void problem(const std::string& what) const {
-        problems_->push_back("line " + std::to_string(number_) + ": " + what);
-    }
-    std::string word(std::size_t i, const char* what) const {
-        const std::string& s = fields_[i];
-        if (s.empty() ||
-            s.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos)
-            problem(std::string(what) + " must be made of a-z, 0-9 and _");
-        return s;
-    }
-    double number(const std::string& text, const char* what, double low, double high) const {
-        char* end = nullptr;
-        const double value = std::strtod(text.c_str(), &end);
-        if (text.empty() || *end != '\0' || !(value >= low && value <= high)) {
-            std::ostringstream out;
-            out << what << " must be a number from " << low << " to " << high;
-            problem(out.str());
-            return low;
-        }
-        return value;
-    }
-    double number(std::size_t i, const char* what, double low, double high) const {
-        return number(fields_[i], what, low, high);
-    }
-    std::size_t choice(const std::string& text, const char* what,
-                       const std::vector<std::string>& names) const {
-        const auto it = std::find(names.begin(), names.end(), text);
-        if (it == names.end()) {
-            problem("unknown " + std::string(what) + " '" + text + "'");
-            return 0;
-        }
-        return static_cast<std::size_t>(it - names.begin());
-    }
-    unsigned bits(std::size_t i, const char* what, const std::vector<std::string>& names) const {
-        unsigned out = 0;
-        if (!fields_[i].empty()) {
-            for (const std::string& name : split(fields_[i], '|'))
-                out |= 1u << choice(name, what, names);
-        }
-        return out;
-    }
-    const std::string& text(std::size_t i) const { return fields_[i]; }
-
-   private:
-    std::vector<std::string> fields_;
-    std::size_t number_;
-    std::vector<std::string>* problems_;
-};
 
 std::string joined(unsigned bits, const std::vector<std::string>& names) {
     std::string out;
@@ -133,32 +64,9 @@ const std::vector<DepositType>& default_deposit_types() {
 std::vector<DepositType> deposit_types_from_csv(const std::string& text) {
     constexpr double kMost = 1.0e9;
     std::vector<DepositType> types;
-    std::vector<std::string> problems;
-    std::set<std::string> keys;
-    std::istringstream in(text);
-    std::string row;
-    bool header = false;
-    for (std::size_t number = 1; std::getline(in, row); ++number) {
-        if (!row.empty() && row.back() == '\r')
-            row.pop_back();
-        if (row.empty() || row[0] == '#')
-            continue;
-        if (!header) {
-            if (row != kHeader)
-                throw WorldGenError(std::string("deposit types must start with the columns ") +
-                                    kHeader);
-            header = true;
-            continue;
-        }
-        const Line line(split(row, ','), number, problems);
-        if (std::count(row.begin(), row.end(), ',') + 1 != static_cast<long>(kFields)) {
-            line.problem("needs " + std::to_string(kFields) + " fields");
-            continue;
-        }
+    read_table(text, "deposit types", kHeader, [&](const TableLine& line) {
         DepositType t;
         t.key = line.word(0, "key");
-        if (!keys.insert(t.key).second)
-            line.problem("'" + t.key + "' is listed twice");
         t.name = line.text(1);
         t.commodity = line.word(2, "commodity");
         if (!line.text(3).empty()) {
@@ -190,17 +98,9 @@ std::vector<DepositType> deposit_types_from_csv(const std::string& text) {
         t.min_depth_m = line.number(16, "min_depth_m", 0.0, 20000.0);
         t.max_depth_m = line.number(17, "max_depth_m", t.min_depth_m, 20000.0);
         types.push_back(std::move(t));
-    }
-    if (!header)
-        problems.emplace_back("the list of deposit types is empty");
+    });
     if (types.size() > std::numeric_limits<uint16_t>::max())
-        problems.emplace_back("too many deposit types");
-    if (!problems.empty()) {
-        std::string all = "deposit types cannot be used:";
-        for (const std::string& p : problems)
-            all += "\n  " + p;
-        throw WorldGenError(all);
-    }
+        throw WorldGenError("too many deposit types");
     return types;
 }
 

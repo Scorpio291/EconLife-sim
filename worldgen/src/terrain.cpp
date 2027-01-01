@@ -150,6 +150,23 @@ uint32_t Terrain::nearest_cell(double x, double y, double z, uint32_t near_cell)
     return cell;
 }
 
+double Terrain::blend(double x, double y, double z, uint32_t cell,
+                      const std::vector<float>& per_cell) const {
+    double weight = 0.0, sum = 0.0;
+    for (const uint32_t c : around_[cell]) {
+        if (c == kNoCell)
+            continue;
+        const Vec3 step = Vec3{x, y, z} - vec(center_[c]);
+        const double reach = static_cast<double>(reach_[c]);
+        const double t = 1.0 - dot(step, step) / (reach * reach);
+        if (t <= 0.0)
+            continue;
+        weight += t * t;
+        sum += t * t * static_cast<double>(per_cell[c]);
+    }
+    return weight > 0.0 ? sum / weight : static_cast<double>(per_cell[cell]);
+}
+
 GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_km,
                                   uint32_t near_cell) const {
     const Vec3 point{x, y, z};

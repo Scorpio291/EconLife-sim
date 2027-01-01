@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Generated planets</title>
-<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Zooms from the whole planet to 1 km, with forests, deserts, snow, rivers, height, temperature, rain, rock, plates and mineral deposits, in a dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
+<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Zooms from the whole planet to 1 km, with villages, towns and cities from 4000 BC to 2000, forests, deserts, snow, rivers, height, temperature, rain, rock, plates and mineral deposits, in a dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;min-width:0}
@@ -19,6 +19,9 @@ canvas:active{cursor:grabbing}
 #ores button{display:flex;align-items:center;gap:8px}
 #ores i{width:12px;height:12px;border-radius:50%;flex:none;border:1px solid #0a2540;box-shadow:0 0 0 1px #fff}
 #amounts button{width:100%;text-align:left;margin-top:6px}
+#towns button{width:100%;text-align:left;margin-top:6px;display:flex;justify-content:space-between;gap:8px}
+#towns span{font-variant-numeric:tabular-nums}
+#found button{margin-top:8px}
 canvas:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #ff5c8a;outline-offset:2px}
 #wait{position:absolute;left:0;right:0;bottom:14px;text-align:center;color:#8fd3ff;padding:0 16px;pointer-events:none}
 #bars{position:absolute;left:16px;top:14px;font-size:14px;line-height:1.3;pointer-events:none;text-shadow:0 0 4px #0a2540,0 0 2px #0a2540}
@@ -57,6 +60,7 @@ dd{margin:0;font-weight:600;text-align:right}
 <aside>
 <h1>Planet generator</h1>
 <form id="seedform"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off" maxlength="15" pattern="[0-9]{1,15}" title="A whole number, up to 15 digits"><button id="make">Make</button><button id="random" type="button">Random planet</button></form>
+<h2>People</h2><div class="two" id="periods"></div><p class="note" id="lived" role="status"></p><div id="towns"></div>
 <h2>Settings</h2><div id="dials"></div><button id="reset" type="button">Earth's settings</button>
 <button id="finest" type="button" aria-pressed="false">Finest map</button><p class="note" id="fine" role="status"></p>
 <h2>Show</h2><div class="two" id="layers"></div>
@@ -65,7 +69,7 @@ dd{margin:0;font-weight:600;text-align:right}
 <h2>This planet</h2><dl id="facts"></dl>
 <h2 id="recenth" hidden>Recent seeds</h2><div id="recent"></div>
 <p class="note">The generator itself runs here on your device. Zoom in and it works out smaller valleys, streams and woods for the part you look at, until the view is 1 km wide. The same seed and settings give the same planet; the finest map has seven times as many cells, which moves coasts and rivers and can open or close a strait.</p>
-<p class="note">Rock decides where resources lie, and nothing else: there are no people yet. Settlements, roads and rail come in later steps.</p>
+<p class="note">Rock decides where resources lie, and nothing else. People come afterwards: they farm the best land, and towns grow where the spare food can be carried. There are no roads or railways yet.</p>
 </aside></main>
 <script>
 {
@@ -76,6 +80,7 @@ const layers=[
  {id:'temperature',name:'Temperature',key:[['#466ec8','-20 °C, yearly mean'],['#96c8eb','-5 °C'],['#c8e1be','5 °C'],['#f5d778','15 °C'],['#eb823c','25 °C']]},
  {id:'precipitation',name:'Rain',key:[['#e1d296','250 mm a year'],['#aacd8c','600 mm'],['#50aa8c','1,200 mm'],['#286eaa','2,500 mm'],['#322878','5,000 mm or more']]},
  {id:'rocks',name:'Rock',key:[['#c4807a','Shield: ancient granite'],['#8c70a4','Folded: mountain belts, new and old'],['#ce5234','Volcanic'],['#d6ba74','Sandstone and shale'],['#80b2c4','Limestone'],['#465468','Sea floor']]},
+ {id:'people',name:'People',key:[['#3a5454','1 in 3 km²'],['#607e54','3 on each km²'],['#ceba5c','20'],['#e88036','100'],['#c8283c','1,000'],['#faebf5','10,000 or more']]},
  {id:'plates',name:'Plates',key:[['#8fd3ff','Each colour is one moving plate; land is brighter']]},
  {id:'boundaries',name:'Boundaries',key:[['#f05a3c','Plates part'],['#fad246','Plates slide past'],['#aa50dc','Continents collide'],['#3cc878','Upper plate, the other dives under'],['#2882e6','Lower plate, diving']]},
  {id:'crust_age',name:'Sea floor age',key:[['#be2828','New, at a ridge'],['#f0e678','90 million years'],['#28468c','200 million years'],['#aaaaa6','Continent']]}];
@@ -88,6 +93,8 @@ const dials=[
  {id:'tilt',name:'Tilt of the axis',min:0,max:60,step:1,earth:23,show:v=>v+'°'},
  {id:'plants',name:'Plants on land for',min:0,max:600,step:10,earth:400,show:v=>v?num(v)+' million years':'Never'}];
 let set=Object.fromEntries(dials.map(d=>[d.id,d.earth])),seed=0,recent=[];
+const periods=[['','Nobody'],['neolithic','4000 BC'],['bronze_age','1500 BC'],['iron_age','800 BC'],['classical','AD 100'],['medieval','1300'],['early_modern','1700'],['industrial','1900'],['modern','2000']];
+let period='medieval',cities=[],local=[];
 let layer=0,lon=.6,lat=.25,zoom=1,spin=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cv=$('globe'),gl=cv.getContext('webgl2',{antialias:true,alpha:true,premultipliedAlpha:true});
 let tex=null,near=null,patch=null,prog,u={};
@@ -153,6 +160,25 @@ function shelf(){
  $('ores').innerHTML=Object.keys(ores).sort().map(o=>`<button type="button" data-ore="${o}" aria-pressed="${chosen.includes(o)}"><i style="background:${ink[o]||'#8fd3ff'}"></i>${plain(o)}</button>`).join('');
  $('amounts').innerHTML=chosen.filter(o=>ores[o]).map(o=>{const l=ores[o];return l.length?`<button type="button" data-top="${o}">${plain(o)}: ${mass(l.reduce((s,d)=>s+d.holds,0))} in ${num(l.length)} deposits. Go to the largest</button>`:`<p class="note">${plain(o)}: none on this planet</p>`}).join('');
 }
+// Where a direction falls in the picture, or nothing if it is out of sight.
+const spot=(a,f,r,W,H)=>{if(a[0]*f[0][0]+a[1]*f[0][1]+a[2]*f[0][2]<.08)return;
+ const x=W/2+r*(a[0]*f[1][0]+a[1]*f[1][1]),y=H/2-r*(a[0]*f[2][0]+a[1]*f[2][1]+a[2]*f[2][2]);if(x>-9&&y>-9&&x<W+9&&y<H+9)return[x,y]};
+const place=([name,la,lo,people,kind,mine])=>({name,people,kind,mine,la:la*Math.PI/180,lo:lo*Math.PI/180,at:frame(la*Math.PI/180,lo*Math.PI/180)[0]});
+const heads=n=>n>=1e6?num(n/1e6,n<1e7?1:0)+' million':num(n>=1000?Math.round(n/100)*100:n);
+// Names of the largest places first; one that would cover another is left out.
+function label(f,r,W,H){
+ const taken=[[0,0,110,44],[W-64,0,W,120]],list=local.length&&zoom>40?local:cities,many=Math.round(W*H/26000)+4;let n=0;
+ for(const c of list){
+  if(n>=many)break;const q=spot(c.at,f,r,W,H);if(!q)continue;
+  const[x,y]=q,big=c.people>=list[0].people*.25,px=c.kind===3?big?15:13:12;pen.font=(c.kind===3?'600 ':'')+px+'px system-ui,sans-serif';
+  const w=pen.measureText(c.name).width,box=[x-5,y-px*.8,x+10+w,y+px*.7];
+  if(box[2]>W-4||taken.some(t=>box[0]<t[2]&&box[2]>t[0]&&box[1]<t[3]&&box[3]>t[1]))continue;
+  taken.push(box);n++;
+  pen.beginPath();pen.arc(x,y,c.kind===3?3.5:2.5,0,7);pen.fillStyle='#fff';pen.strokeStyle='#0a2540';pen.lineWidth=2;pen.stroke();pen.fill();
+  pen.lineWidth=3.5;pen.lineJoin='round';pen.strokeStyle='#0a2540cc';pen.strokeText(c.name,x+8,y+px*.35);pen.fillText(c.name,x+8,y+px*.35);
+  shown.push({x:x+8+w/2,y,wide:w/2,size:6,place:c});
+ }
+}
 const marks=$('marks'),pen=marks.getContext('2d');
 function mark(){
  const d=Math.min(devicePixelRatio||1,2),W=cv.clientWidth,H=cv.clientHeight,w=Math.round(W*d),h=Math.round(H*d);
@@ -162,9 +188,7 @@ function mark(){
  for(const o of chosen){
   let n=0;const l=ores[o]||[];pen.fillStyle=ink[o]||'#8fd3ff';pen.strokeStyle='#0a2540';
   for(let i=0;i<l.length&&n<most;i++){
-   const a=l[i].at,z=a[0]*f[0][0]+a[1]*f[0][1]+a[2]*f[0][2];if(z<.08)continue;
-   const x=W/2+r*(a[0]*f[1][0]+a[1]*f[1][1]),y=H/2-r*(a[0]*f[2][0]+a[1]*f[2][1]+a[2]*f[2][2]);
-   if(x<-9||y<-9||x>W+9||y>H+9)continue;
+   const q=spot(l[i].at,f,r,W,H);if(!q)continue;const[x,y]=q;
    n++;const size=Math.max(2.6,Math.min(8,(6+1.8*Math.log10(l[i].holds/l[0].holds))*Math.min(1.3,.75+.12*Math.log2(Math.max(1,zoom)))));
    shown.push({x,y,size,d:l[i],o});
   }
@@ -173,14 +197,20 @@ function mark(){
  shown.sort((a,b)=>b.size-a.size);
  for(const s of shown){pen.beginPath();pen.arc(s.x,s.y,s.size+1.2,0,7);pen.fillStyle=s.o==='coal'?'#fff':'#0a2540';pen.fill();pen.beginPath();pen.arc(s.x,s.y,s.size,0,7);pen.fillStyle=ink[s.o]||'#8fd3ff';pen.fill();
   if(s.d===picked){pen.beginPath();pen.arc(s.x,s.y,s.size+6,0,7);pen.lineWidth=3;pen.strokeStyle='#ff5c8a';pen.stroke()}}
+ if(period)label(f,r,W,H);
 }
+// Flies to a place, near enough to see all of it.
+function visit(c){spin=false;picked=c;[lat,lon]=[Math.max(-1.55,Math.min(1.55,c.la)),c.lo];setZoom(closest()/Math.max(3,Math.min(150,Math.sqrt(c.people/3000)*2.5)));tell();if(matchMedia('(max-width:640px)').matches)scrollTo({top:0})}
+const go=c=>{const b=document.createElement('button');b.type='button';b.textContent=c.kind===3?'Go to '+c.name:'Go there';b.addEventListener('click',()=>visit(c));return b};
 function tell(){
  const e=$('found'),d=picked;e.hidden=!d;if(!d)return;
- const b=document.createElement('b');b.textContent=d.k.name;
+ const b=document.createElement('b');
+ if(d.people){b.textContent=d.name;e.replaceChildren(b,['Village','Market town','Mining town','City'][d.kind]+' of '+heads(d.people)+' people. ',...(zoom*60<closest()?[go(d)]:[]));return}
+ b.textContent=d.k.name;
  const fuel=['oil','gas'].includes(d.k.of),pct=d.grade*100,rich=pct>=.1?num(pct,pct<10?1:0)+'%':num(pct*1e4,pct*1e4<10?1:0)+' g a tonne';
  e.replaceChildren(b,(fuel?mass(d.ore)+' that can be recovered':mass(d.ore)+' to dig, '+rich+' '+d.k.of.replaceAll('_',' ')+' ('+mass(d.holds)+')')+'. '+(d.deep<1?'At the surface.':num(d.deep)+' m down.')+(d.k.also.length?' Also holds '+d.k.also.join(', ')+'.':''));
 }
-$('ores').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const o=b.dataset.ore;chosen=chosen.includes(o)?chosen.filter(x=>x!==o):[...chosen,o];if(picked&&!chosen.includes(picked.k.of)){picked=null;tell()}shelf();$('ores').querySelector(`[data-ore=${o}]`).focus();mark()});
+$('ores').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const o=b.dataset.ore;chosen=chosen.includes(o)?chosen.filter(x=>x!==o):[...chosen,o];if(picked?.k&&!chosen.includes(picked.k.of)){picked=null;tell()}shelf();$('ores').querySelector(`[data-ore=${o}]`).focus();mark()});
 $('amounts').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=ores[b.dataset.top][0];spin=false;picked=d;lat=Math.max(-1.55,Math.min(1.55,d.la));lon=d.lo;tell();setZoom(Math.max(zoom,6));if(matchMedia('(max-width:640px)').matches)scrollTo({top:0})});
 // A bar as long as a round number of kilometres at the middle of the picture.
 function scale(){
@@ -195,9 +225,9 @@ function look(){clearTimeout(later);queue=[];if(!spin&&ready&&zoom>=CLOSE)later=
 function begin(){
  if(!ready||zoom<CLOSE)return;
  const r=globeRadius(),d=Math.min(devicePixelRatio||1,2),W=cv.clientWidth*1.12,H=cv.clientHeight*1.12,k=Math.min(1,1600/(Math.max(W,H)*d))*d;
- const place={lat:lat*180/Math.PI,lon:lon*180/Math.PI,half:Math.min(2,W/2/r)},size=k=>({w:Math.max(16,Math.round(W*k)),h:Math.max(16,Math.round(H*k))});
- shot++;picture={place,sharp:size(k),layer:layers[layer].id};
- const c=size(k/5);queue=[{...place,...c,top:0,rows:c.h,coarse:true}];$('wait').textContent='Adding detail';pump();
+ const here={lat:lat*180/Math.PI,lon:lon*180/Math.PI,half:Math.min(2,W/2/r)},size=k=>({w:Math.max(16,Math.round(W*k)),h:Math.max(16,Math.round(H*k))});
+ shot++;picture={place:here,sharp:size(k),layer:layers[layer].id};
+ const c=size(k/5);queue=[{...here,...c,top:0,rows:c.h,coarse:true,villages:here.half*planetKm()<60}];$('wait').textContent='Adding detail';pump();
 }
 function pump(){
  for(const w of [worker,...helpers])if(!w.busy&&queue.length){w.busy=true;w.postMessage({id:job,shot,layer:picture.layer,view:queue.shift()})}
@@ -208,6 +238,7 @@ function seen(m,w){
   const v=m.view,{w:W,h:H}=picture.sharp;
   gl.activeTexture(gl.TEXTURE1);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
   if(v.coarse){
+   local=(m.places||[]).map(place);
    // The rough picture fills the sharp one until its strips are done.
    const all=new Uint8Array(W*H*3);
    for(let y=0,o=0;y<H;y++){const fy=Math.max(0,Math.min(v.h-1.001,(y+.5)*v.h/H-.5)),y0=fy|0,ty=fy-y0;
@@ -234,7 +265,7 @@ function hire(){
   const w=new Worker('worker.js'),mine=job;
   w.onerror=()=>{helpers=helpers.filter(h=>h!==w)};
   w.onmessage=({data:m})=>{if(mine!==job||m.error)return w.terminate();if(m.helper){helpers.push(w);w.onmessage=e=>hear(e,w);pump()}};
-  hiring.push(w);w.postMessage({id:job,spec:spec(4),helper:true});
+  hiring.push(w);w.postMessage({id:job,spec:spec(4),period,helper:true});
  }
 }
 let hiring=[];const dismiss=()=>{for(const w of hiring)w.terminate();hiring=[];helpers=[];queue=[]};
@@ -259,27 +290,29 @@ function hear({data:m},w=worker){
  if(m.id!==job)return;
  if(m.error){return fail('No planet: '+m.error)}
  if(m.view)return seen(m,w);
+ if(m.people)return peopled(m.people);
  if(m.summary){facts(m.summary);stock(m.deposits,m.types);return mark()}
  const first=m.final&&!ready;
  if(m.final)ready=true;
  if(m.layer!==layers[layer].id)paint(); // another map was picked meanwhile
- else{show(m);$('wait').textContent=m.final?'':'Adding detail';if(m.final)look()}
+ else{show(m);$('wait').textContent=m.final&&(spin||zoom<CLOSE)?'':'Adding detail';if(m.final)look()}
  if(first){if(!worker.fine)hire();improve()}
 }
 function improve(){
  if(!finest||better||!ready||worker.fine)return;
  background('Making the finest map. This takes a minute or more; you can look around meanwhile.');
- const w=better=new Worker('worker.js'),mine=job;w.fine=true;let sum=null;
+ const w=better=new Worker('worker.js'),mine=job;w.fine=true;let sum=null,folk=null;
  const stop=t=>{w.terminate();if(better===w)better=null;background(t)};
  w.onerror=()=>stop('The finest map did not fit on this device.');
  w.onmessage=({data:m})=>{
   if(mine!==job)return stop('');
   if(m.error)return stop('The finest map could not be made: '+m.error);
   if(m.summary){sum=m;return}
+  if(m.people){folk=m.people;return}
   worker.terminate();dismiss();patch=null;worker=w;better=null;w.onmessage=e=>hear(e,w);w.onerror=()=>fail('The generator stopped.');
-  facts(sum.summary);stock(sum.deposits,sum.types);background('This is the finest map.');hear({data:m});
+  facts(sum.summary);stock(sum.deposits,sum.types);if(folk)peopled(folk);background('This is the finest map.');hear({data:m});
  };
- w.postMessage({id:job,spec:spec(5),layer:layers[layer].id,width:4096,final:true});
+ w.postMessage({id:job,spec:spec(5),period,layer:layers[layer].id,width:4096,final:true});
 }
 function make(){
  // A running job cannot be interrupted, so the worker is replaced.
@@ -287,8 +320,25 @@ function make(){
  if(worker&&(!ready||worker.fine)){worker.terminate();worker=null}
  if(!worker){worker=new Worker('worker.js');worker.onerror=()=>fail('The generator could not start in this browser.');const w=worker;w.onmessage=e=>hear(e,w)}
  dismiss();shot++;worker.busy=false;ready=false;patch=null;clearTimeout(later);job++;$('wait').textContent='Making planet '+seed;$('seed').value=seed;background('');
- for(const [r,w,f] of [[3,1024,false],[4,2048,true]])worker.postMessage({id:job,spec:spec(r),layer:layers[layer].id,width:w,final:f});
+ for(const [r,w,f] of [[3,1024,false],[4,2048,true]])worker.postMessage({id:job,spec:spec(r),period,layer:layers[layer].id,width:w,final:f});
 }
+function peopled(p){
+ cities=p.cities.map(place);local=[];picked=null;tell();
+ $('lived').textContent=period&&!p.people?'Nothing grows here to live on.':period?`${num(p.people/1e6,p.people<1e8?1:0)} million people. ${num(100*p.farmers/p.people)}% are in farming families, and ${num(100*p.towns/p.people)}% live in the ${num(p.count)} towns of over 10,000.`:'Nobody lives here.';
+ $('towns').replaceChildren(...cities.slice(0,4).map(c=>{const b=go(c),n=document.createElement('span');b.textContent=c.name;n.textContent=heads(c.people);b.append(n);return b}));
+ mark();
+}
+const ages=()=>{$('periods').innerHTML=periods.map(([k,n])=>`<button type="button" data-period="${k}" aria-pressed="${k===period}">${n}</button>`).join('')};
+$('periods').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.dataset.period===period)return;
+ if(!b.dataset.period&&layers[layer].id==='people'){layer=0;menu()}
+ live(b.dataset.period);$('periods').querySelector(`[data-period="${period}"]`).focus()});
+function live(p){
+ period=p;ages();
+ if(!ready||better)return make();
+ $('wait').textContent='Peopling the planet';local=[];
+ // Each worker answers in order, so what it draws next has the new people.
+ shot++;queue=[];for(const w of[worker,...hiring])w.postMessage({id:job,period,quiet:w!==worker});
+ patch=null;paint()}
 const paint=()=>worker&&($('wait').textContent='Drawing the map',1)&&worker.postMessage({id:job,layer:layers[layer].id,width:ready?worker.fine?4096:2048:1024,final:ready});
 function plant(s){if(s!==seed)zoom=1;seed=s;recent=[s,...recent.filter(x=>x!==s)].slice(0,8);
  $('recenth').hidden=false;$('recent').innerHTML=recent.map(x=>`<button type="button" data-seed="${x}">${x}</button>`).join('');make()}
@@ -307,9 +357,9 @@ function menu(){
  $('layers').innerHTML=layers.map((l,i)=>`<button type="button" id="layer-${i}" aria-pressed="${i===layer}">${l.name}</button>`).join('');
  $('key').innerHTML=layers[layer].key.map(k=>`<div><i style="background:${k[0]}"></i>${k[1]}</div>`).join('');
 }
-$('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];menu();$(b.id).focus();patch=null;if(ready)paint()});
-window.claude?.hot?.snapshot(()=>({seed,set,layer,recent,chosen}));
-const start=d=>{if(d&&d.seed){set={...set,...d.set};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[]}dial();menu();if(d&&d.seed)plant(d.seed);else roll()};
+$('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];if(layers[layer].id==='people'&&!period){menu();$(b.id).focus();return live('medieval')}menu();$(b.id).focus();patch=null;if(ready)paint()});
+window.claude?.hot?.snapshot(()=>({seed,set,layer,recent,chosen,period}));
+const start=d=>{if(d&&d.seed){set={...set,...d.set};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[];period=d.period??period}dial();ages();menu();if(d&&d.seed)plant(d.seed);else roll()};
 const turn=(x,y)=>{lon=(lon-x)%(2*Math.PI);lat=Math.max(-1.55,Math.min(1.55,lat+y));draw();look()};
 const touch=new Map();let gap=0,moved=0;
 // The closest view is 1 km wide.
@@ -320,8 +370,8 @@ cv.addEventListener('pointermove',e=>{const was=touch.get(e.pointerId);if(!was)r
  if(touch.size>1){const[a,b]=[...touch.values()],g=Math.hypot(a[0]-b[0],a[1]-b[1]);if(gap)setZoom(zoom*g/gap);gap=g;return}
  const r=globeRadius();turn((e.clientX-was[0])/r/Math.max(.2,Math.cos(lat)),(e.clientY-was[1])/r)});
 // A tap picks the nearest deposit, if one is close.
-cv.addEventListener('pointerup',e=>{if(moved>8)return;const b=cv.getBoundingClientRect(),far=s=>Math.hypot(s.x-e.clientX+b.left,s.y-e.clientY+b.top);
- let best=null;for(const s of shown)if(far(s)<24&&(!best||far(s)<far(best)))best=s;picked=best&&best.d;tell();mark()});
+cv.addEventListener('pointerup',e=>{if(moved>8)return;const b=cv.getBoundingClientRect(),far=s=>Math.hypot(Math.max(0,Math.abs(s.x-e.clientX+b.left)-(s.wide||0)),s.y-e.clientY+b.top);
+ let best=null;for(const s of shown)if(far(s)<24&&(!best||far(s)<far(best)))best=s;picked=best&&(best.d||best.place);tell();mark()});
 for(const t of['pointerup','pointercancel'])cv.addEventListener(t,e=>{touch.delete(e.pointerId);gap=0});
 cv.addEventListener('wheel',e=>{e.preventDefault();spin=false;setZoom(zoom*Math.exp(-e.deltaY*.0015))},{passive:false});
 cv.addEventListener('keydown',e=>{const s=.12/zoom,k={ArrowLeft:()=>turn(s,0),ArrowRight:()=>turn(-s,0),ArrowUp:()=>turn(0,s),ArrowDown:()=>turn(0,-s),'+':()=>setZoom(zoom*1.2),'=':()=>setZoom(zoom*1.2),'-':()=>setZoom(zoom/1.2)}[e.key];
