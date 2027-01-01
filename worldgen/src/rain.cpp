@@ -21,24 +21,25 @@ constexpr double kMoistureHeightKm = 2.3;  // most vapour lies below this
 
 // Share of a full column that rains out in a day, by how full the air is: in
 // steady air, as in the tropics, and in belts of storms. ERA5's own months follow these
-// powers.
-constexpr double kSteadyRain = 0.097;  // times fullness to the 5th
-constexpr double kStormRain = 0.88;    // times fullness to the 2.5th
+// powers. By day the sun warms land until showers rise from air that is not full yet:
+// at 0.7 of a full column, tropical land gets 1.5 times the rain of the sea.
+constexpr double kSteadyRain = 0.109;  // times fullness to the 5th over sea, the 4th over land
+constexpr double kStormRain = 0.776;   // times fullness to the 2.5th
 // Evaporation from the sea: mm a day for each mm of a full
 // column and m/s of wind.
-constexpr double kSeaGives = 0.014;
-constexpr double kSeaReach = 1.96;
-constexpr double kBreeze = 4.11, kStormWind = 7.99;  // m/s on top of the mean wind
+constexpr double kSeaGives = 0.0191;
+constexpr double kSeaReach = 1.62;
+constexpr double kBreeze = 5.67, kStormWind = 5.9;  // m/s on top of the mean wind
 
-constexpr double kMoistWind = 1.43;      // where the vapour is, against near the ground
-constexpr double kAloft = 0.21;          // of the air that winds gather leaves again higher up
-constexpr double kSteadyMixing = 3.0e6;  // m2/s
-constexpr double kStormMixing = 2.7e6;   // added by storms
-constexpr double kClimbs = 0.44;         // of the air that meets a slope; the rest goes round
+constexpr double kMoistWind = 1.57;      // where the vapour is, against near the ground
+constexpr double kAloft = 0.183;         // of the air that winds gather leaves again higher up
+constexpr double kSteadyMixing = 2.3e6;  // m2/s
+constexpr double kStormMixing = 2.0e6;   // added by storms
+constexpr double kClimbs = 0.551;        // of the air that meets a slope; the rest goes round
 
 // Soil and snow as in the HBV runoff model (Bergstrom 1976).
-constexpr double kSoilHoldsMm = 99.0;
-constexpr double kThirst = 0.83;
+constexpr double kSoilHoldsMm = 130.0;
+constexpr double kThirst = 1.0;       // as published
 constexpr double kPlantsReach = 0.7;  // of that: above it plants drink all they want
 constexpr double kMeltMmPerK = 3.0;   // a day
 constexpr double kWeatherK = 3.0;     // days differ from their month by about this
@@ -174,7 +175,8 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
         const auto falls = [&](std::size_t i, double fullness) {
             const double storm = static_cast<double>(storms[i]);
             const double square = fullness * fullness;
-            return (1.0 - storm) * kSteadyRain * square * square * fullness +
+            const double showers = ground.ocean[i] != 0 ? fullness : 1.0;
+            return (1.0 - storm) * kSteadyRain * square * square * showers +
                    storm * kStormRain * square * std::sqrt(fullness);
         };
         // Share of a full column that leaves cell i in a day, and how that grows with x.
@@ -271,7 +273,7 @@ Seasons settle_air(const WorldSpec& spec, const Grid& grid, const Ground& ground
         Seasons seasons = build_seasons(spec, grid, ground, insolation_wm2, solar_constant_wm2,
                                         mean_c, lapse_k_per_km, water.dry);
         const Monthly warmth = at_ground(seasons.sea_level_c, ground, lapse_k_per_km);
-        carry_water(grid, ground, seasons, warmth, round < kRoundsOfAir ? 2 : 3, kSweeps, water);
+        carry_water(grid, ground, seasons, warmth, 2, kSweeps, water);
         if (round == kRoundsOfAir)
             return seasons;
     }

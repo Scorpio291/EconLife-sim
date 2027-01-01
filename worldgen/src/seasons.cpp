@@ -21,52 +21,52 @@ constexpr double kTurnPerS = 7.292e-5;  // Earth's; not a setting yet
 
 // Energy balance with seasons and continents, after North, Mengel and Short (1983).
 constexpr double kAbsorbed = 0.70;
-constexpr double kLossWm2K = 5.12;    // heat lost to space and to the air above, for each degree
-constexpr double kSpreadWm2K = 0.75;  // heat carried down a temperature slope, on a unit sphere
-constexpr double kLandWyr = 0.12;     // heat kept, W years per m2 and K: soil and air
+constexpr double kLossWm2K = 5.59;     // heat lost to space and to the air above, for each degree
+constexpr double kSpreadWm2K = 0.751;  // heat carried down a temperature slope, on a unit sphere
+constexpr double kLandWyr = 0.129;     // heat kept, W years per m2 and K: soil and air
 // Dry ground cannot cool itself by drying, so more of the sunlight warms it and the air
 // over it.
-constexpr double kDryHeats = 0.065;    // of sunlight
-constexpr double kStirsMs = 4.37;      // wind that doubles the depth of sea that warms and cools
-constexpr double kSeaWyr = 2.27;       // the top 17 m of a calm sea; wind stirs in more
-constexpr double kIceWyr = 0.82;       // sea ice
-constexpr double kFrozenC = -4.0;      // colder than this over the year, ice and snow last
+constexpr double kDryHeats = 0.086;    // of sunlight
+constexpr double kStirsMs = 4.42;      // wind that doubles the depth of sea that warms and cools
+constexpr double kSeaWyr = 2.26;       // the top 17 m of a calm sea; wind stirs in more
+constexpr double kIceWyr = 0.815;      // sea ice
+constexpr double kFrozenC = -4.6;      // colder than this over the year, ice and snow last
 constexpr double kIceAbsorbs = 0.094;  // of sunlight, over ice
 constexpr double kIceCoolsK = 3.89;    // over the year, because it reflects
 constexpr double kIceMeltsC = 2.81;    // ice on land grows where no month is warmer than this
 constexpr double kMeltingC = 0.5;      // no warmer than this over melting ice
 // Air and sea carry heat from sunny to dark latitudes, so 1 W/m2 more of sunlight
 // over the year leaves a place this much warmer. Fitted to ERA5 over the sea.
-constexpr double kKelvinPerWm2 = 0.16;
-constexpr double kAirHeat = 1.0e7;   // J per m2 and K of the whole column of air
-constexpr double kWindShare = 0.17;  // of it that moves with the wind near the ground
+constexpr double kKelvinPerWm2 = 0.162;
+constexpr double kAirHeat = 1.0e7;    // J per m2 and K of the whole column of air
+constexpr double kWindShare = 0.185;  // of it that moves with the wind near the ground
 
 // Pressure at sea level over an even planet, hPa: low where air rises at the
 // warmest latitude and in the belt of storms, high where it sinks.
-constexpr double kCalmHpa = 1010.9;  // where it rises
-constexpr double kCalmTo = 5.89;     // degrees from there; the rising air wanders by day
-constexpr double kHighHpa = 1017.0, kHighAt = 37.5;
-constexpr double kStormHpa = 996.4, kStormAt = 64.5;
-constexpr double kPoleHpa = 1004.8;
+constexpr double kCalmHpa = 1012.9;  // where it rises
+constexpr double kCalmTo = 5.66;     // degrees from there; the rising air wanders by day
+constexpr double kHighHpa = 1018.2, kHighAt = 36.8;
+constexpr double kStormHpa = 996.6, kStormAt = 62.9;
+constexpr double kPoleHpa = 1004.7;
 // Air warmed more than the rest of its latitude by the ground below rises and draws in air from
 // around. The wind settles between that pull, the turning of the planet and drag (Gill 1980).
-constexpr double kDrawDrag = 8.1e-6;     // per second
-constexpr double kDrawReachM2 = 2.9e-9;  // loss of the pull, s/m2
-constexpr double kDrawnByHeat = 3.6e-7;  // for each K
+constexpr double kDrawDrag = 7.4e-6;     // per second
+constexpr double kDrawReachM2 = 3.1e-9;  // loss of the pull, s/m2
+constexpr double kDrawnByHeat = 4.0e-7;  // for each K
 // A month's wind is the mean of many days whose lows and highs lie elsewhere.
-constexpr double kGustKm = 430.0;
-constexpr double kHeatKm = 1600.0;  // over which the air above shares its warmth
+constexpr double kGustKm = 410.0;
+constexpr double kHeatKm = 2000.0;  // over which the air above shares its warmth
 constexpr double kAirDensity = 1.2;
-constexpr double kDrag = 1.6e-5;  // per second
+constexpr double kDrag = 2.1e-5;  // per second
 // Rising air follows the warmest latitude. Places this much cooler matter e times less.
-constexpr double kWarmestK = 11.7;
-constexpr double kLongitudeReach = 33.9;  // degrees to each side
+constexpr double kWarmestK = 11.5;
+constexpr double kLongitudeReach = 31.5;  // degrees to each side
 
 constexpr double kSeaDensity = 1025.0;
 constexpr double kSeaHeat = 4.1e6;       // J per m3 and K
 constexpr double kWindGrip = 1.3e-3;     // drag coefficient of wind on water
 constexpr double kGust = 7.0;            // m/s: real winds vary about their mean
-constexpr double kStormyK = 6.4;         // K in 1,000 km, times the sine of the latitude
+constexpr double kStormyK = 5.46;        // K in 1,000 km, times the sine of the latitude
 constexpr double kWestEdgeKm = 130.0;    // width of the swift currents along western shores
 constexpr double kWarmShare = 0.3;       // of a current lies above the cold deep water
 constexpr double kSeaToAirWm2K = 30.0;   // heat a warm sea gives the air
@@ -74,7 +74,8 @@ constexpr double kSeaStirring = 1000.0;  // m2/s by eddies, over the top
 constexpr double kSeaDepthM = 300.0;     // that moves
 constexpr double kDeepColderK = 2.0;     // water drawn up along a coast
 
-constexpr int kRounds = 15;  // of the solver
+constexpr int kRounds = 15;    // of the solver
+constexpr int kAirRounds = 4;  // enough for what the air evens out anyway
 
 using Complex = std::complex<double>;
 
@@ -227,6 +228,20 @@ std::vector<double> apart_from_latitude(const Grid& grid, const std::vector<floa
     return apart;
 }
 
+// Each value shared with the ground around it, over about `km`. As spread(), but solved in
+// one go, which pays off over long distances.
+std::vector<double> shared(const Frame& f, const std::vector<double>& values, double km) {
+    Balance<double> even(f.grid);
+    const double pull = (2.0 / 3.0) * 0.5 * km * km / (f.grid.spacing_km * f.grid.spacing_km);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        even.gain[i] = values[i];
+        even.loss[i] = 1.0;
+        for (uint32_t e = f.grid.first_neighbor[i]; e < f.grid.first_neighbor[i + 1]; ++e)
+            even.pull[e] = pull;
+    }
+    return solve(even, f.grid, kAirRounds);
+}
+
 // The wind that flows to where the air is heated most.
 Wind drawn_to_heat(const Frame& f, const std::vector<float>& warmth) {
     const Grid& grid = f.grid;
@@ -234,7 +249,7 @@ Wind drawn_to_heat(const Frame& f, const std::vector<float>& warmth) {
     std::vector<double> heat = apart_from_latitude(grid, warmth);
     for (double& h : heat)
         h *= kDrawnByHeat;
-    heat = spread(grid, std::move(heat), kHeatKm);
+    heat = shared(f, heat, kHeatKm);
     const auto turn = [&](std::size_t i) { return 2.0 * kTurnPerS * grid.center[i].z; };
     const auto gives_way = [&](std::size_t i) {
         return kDrawDrag / (kDrawDrag * kDrawDrag + turn(i) * turn(i));
@@ -254,7 +269,7 @@ Wind drawn_to_heat(const Frame& f, const std::vector<float>& warmth) {
                           (0.5 * (now + gives_way(grid.neighbor[e])) / f.step_m +
                            std::max(0.0, -drift * static_cast<double>(f.link_east[e])));
     }
-    const std::vector<double> pull = solve(low, grid, kRounds);
+    const std::vector<double> pull = solve(low, grid, kAirRounds);
     Wind wind{std::vector<double>(n), std::vector<double>(n)};
     for (std::size_t i = 0; i < n; ++i) {
         const auto [x, y] = f.slope(pull, i);

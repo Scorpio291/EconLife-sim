@@ -17,7 +17,7 @@ For every cell of the planet, and then for the ground beneath it:
 | Relief | Crust thickness and height, with mountains, rifts, trenches, island arcs, hot-spot chains, plateaus and sediment | `src/relief.cpp` |
 | Sea level | Solved to leave the requested share of land | `src/relief.cpp` |
 | Sunlight | Yearly mean from star, distance and tilt | `src/insolation.cpp` |
-| Seasons | Warmth by month: land follows the sun quickly, the sea slowly | `src/seasons.cpp` |
+| Seasons | Warmth by month: land follows the sun quickly, the sea slowly, a stormy sea slowest | `src/seasons.cpp` |
 | Winds | By month, from pressure belts that follow the sun and from warm and cold land | `src/seasons.cpp` |
 | Ocean currents | Warm ones along the western shores of oceans, cold water drawn up along the eastern | `src/seasons.cpp` |
 | Rain | By month: water leaves sea and soil, travels with the wind, and falls where air is full or rises | `src/rain.cpp` |
@@ -94,10 +94,10 @@ calibration and not a prediction. Means of seeds 1 to 6 at resolution 4:
 
 | Commodity | Planet, tonnes | Earth, tonnes |
 |---|---|---|
-| Iron | 198 billion | over 260 billion |
+| Iron | 189 billion | over 260 billion |
 | Copper | 3.2 billion | 1.5 billion found, 3.5 billion more expected |
-| Bauxite ore | 80 billion | 55 to 75 billion |
-| Phosphate rock | 398 billion | over 300 billion |
+| Bauxite ore | 90 billion | 55 to 75 billion |
+| Phosphate rock | 402 billion | over 300 billion |
 
 The amounts of all other commodities are unchecked.
 
@@ -127,13 +127,13 @@ collects, for the nearest year it lists:
 | Period | Planet, mean of seeds 1 to 6 | Earth | In towns over 10,000 | Largest town |
 |---|---|---|---|---|
 | 4000 BC | 7 | 7 | 0% | about 1,000 |
-| 1500 BC | 38 | 27 to 50 | 0.2% | 14,000 to 23,000 |
-| 800 BC | 64 | 50, two centuries earlier | 1% | 50,000 to 74,000 |
-| AD 100 | 236 | 170 to 400 | 5% | 220,000 to 350,000 |
-| 1300 | 387 | 360 to 432 | 7% | 340,000 to 570,000 |
-| 1700 | 622 | 600 to 679 | 16% | 0.8 to 1.1 million |
-| 1900 | 1,562 | 1,550 to 1,762 | 29% | 4.4 to 5.4 million |
-| 2000 | 7,297 | not in the table | 54% | 27 to 28 million |
+| 1500 BC | 41 | 27 to 50 | 0.4% | 18,000 to 30,000 |
+| 800 BC | 70 | 50, two centuries earlier | 2% | 63,000 to 97,000 |
+| AD 100 | 256 | 170 to 400 | 5% | 310,000 to 470,000 |
+| 1300 | 418 | 360 to 432 | 7% | 540,000 to 770,000 |
+| 1700 | 673 | 600 to 679 | 16% | 0.9 to 1.1 million |
+| 1900 | 1,689 | 1,550 to 1,762 | 30% | 5.3 to 5.4 million |
+| 2000 | 7,893 | not in the table | 54% | 26 to 28 million |
 
 How sure the numbers in `data/periods.csv` are:
 
@@ -282,21 +282,26 @@ Earth and checks the result.
 
 | | Model on Earth's map | Earth |
 |---|---|---|
-| Rain on land, without Antarctica | 780 mm a year | 880 |
-| How well places agree on yearly land rain (correlation of logarithms) | 0.73 | 1 |
-| Error of a month's warmth, root mean square | 4.9 K | |
-| Share of land that drains inland | 0.23 | 0.18 to 0.20 |
-| Amazon forest, Congo, Borneo | 1,900, 1,200, 2,800 mm | 2,700, 1,700, 3,100 |
-| Sahara, Australia's middle | 60, 300 mm | 13, 270 |
-| India, northern China | 640, 530 mm | 1,160, 550 |
+| Rain on land, without Antarctica | 790 mm a year | 880 |
+| How well places agree on yearly land rain (correlation of logarithms) | 0.75 | 1 |
+| Error of a month's warmth, root mean square | 4.0 K | |
+| Share of land that drains inland | 0.21 | 0.18 to 0.20 |
+| Amazon forest, Congo, Borneo | 1,900, 1,400, 2,900 mm | 2,700, 1,700, 3,100 |
+| Sahara, Australia's middle | 50, 290 mm | 13, 270 |
+| India, northern China | 690, 550 mm | 1,160, 550 |
+| The Amazon's flow | 112,000 m3/s | 209,000 |
 
-It is wrong in places: Arabia and Somalia come out far too wet, Bengal and the American
-Midwest too dry. Summers on land near 60 degrees are too cool, so tundra reaches too far
-towards the equator. Coasts beside cold currents are not as dry as the Atacama.
+It is wrong in places. Arabia, Somalia and Kenya come out far too wet, and Bengal, the
+Sahel and the American Midwest too dry. With ERA5's own winds and warmth the rain comes
+out nearly right everywhere, so the fault lies in the winds: where one place differs from
+another at the same latitude, the model catches little of it. Siberia's winters are not
+cold enough (-15 C for Yakutsk in January, where Earth has -37), and Norway's are too
+cold. Land at the poles without mountains can be free of ice, because ice sheets do not
+grow in height here.
 
-Six new planets with Earth's settings (seeds 1 to 6, resolution 4) get 810 to 980 mm of
-rain on land. Desert and steppe cover 17 to 35% of the land, 5 to 25% drains inland, and
-the largest river carries 43,000 to 131,000 m3/s. The Amazon carries about 209,000, the
+Six new planets with Earth's settings (seeds 1 to 6, resolution 4) get 860 to 990 mm of
+rain on land. Desert and steppe cover 16 to 35% of the land, 5 to 24% drains inland, and
+the largest river carries 47,000 to 121,000 m3/s. The Amazon carries about 209,000, the
 Congo 41,000.
 
 ## Known limits

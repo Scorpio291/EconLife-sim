@@ -16,8 +16,8 @@ namespace {
 
 constexpr double kStefanBoltzmann = 5.670374e-8;  // W/m2/K4
 constexpr double kAlbedo = 0.30;                  // Earth's
-constexpr double kGreenhouseK =
-    35.2;                         // Earth's air warms it this much, at sea level and without ice
+// Earth's air warms it this much, at sea level and without ice.
+constexpr double kGreenhouseK = 34.9;
 constexpr int kFinestSolved = 3;  // H3 resolution at which air is followed around the planet
 constexpr int kFineSweeps = 2;    // enough to bring in the shape of each mountain
 

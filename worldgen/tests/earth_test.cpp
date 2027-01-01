@@ -115,6 +115,21 @@ TEST_CASE("worldgen: on Earth's map winters are harsh inland and mild by the sea
     REQUIRE(std::abs(amazon) < 5.0);
 }
 
+TEST_CASE("worldgen: on Earth's map summers inland are warm", "[worldgen][earth]") {
+    const auto july = [](double latitude, double longitude) {
+        return near(earth().climate.temperature_c[kJuly], latitude, longitude, 300.0);
+    };
+    const double kansas = july(38, -98);   // (27 C)
+    const double spain = july(40, -4);     // (25)
+    const double moscow = july(56, 37);    // (19)
+    const double siberia = july(62, 130);  // (18)
+    CAPTURE(kansas, spain, moscow, siberia);
+    REQUIRE(kansas > 20.0);
+    REQUIRE(spain > 15.0);
+    REQUIRE(moscow > 14.0);
+    REQUIRE(siberia > 8.0);  // cold land is not ice where summers melt it
+}
+
 TEST_CASE("worldgen: Earth's map gets about as much rain as Earth", "[worldgen][earth]") {
     const Earth& e = earth();
     const PhysicalLayer& p = e.atlas.physical;
