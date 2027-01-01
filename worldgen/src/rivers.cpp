@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "stages.h"
+#include "store.h"
 
 namespace worldgen {
 
@@ -283,25 +284,6 @@ std::vector<uint8_t> ocean_of(const PhysicalLayer& layer) {
     return ocean;
 }
 
-// A store that empties at a rate of its contents, over a year that repeats.
-using Year = std::array<double, kMonths>;
-void delay(Year& flow, double months) {
-    if (months <= 0.0)
-        return;
-    const double kept = std::exp(-1.0 / months);
-    double out = 0.0;
-    for (const double in : flow)
-        out += in / kMonths;
-    const int turns = 1 + static_cast<int>(std::min(8.0, months / 3.0));
-    Year late = flow;
-    for (int k = 0; k < turns * kMonths; ++k) {
-        const auto m = static_cast<std::size_t>(k % kMonths);
-        out = kept * out + (1.0 - kept) * flow[m];
-        late[m] = out;
-    }
-    flow = late;
-}
-
 }  // namespace
 
 void cut_valleys(const Grid& grid, const Climate& climate, WorldAtlas& atlas) {
@@ -375,7 +357,7 @@ void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas) {
                                      to_m3s
                                : (1.0 - kThroughGround) * runoff;
         }
-        delay(slow, kGroundMonths);
+        pass_store(slow, kGroundMonths);
         double mean = 0.0;
         for (std::size_t m = 0; m < slow.size(); ++m) {
             flow[i][m] += slow[m];
@@ -384,13 +366,12 @@ void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas) {
         const uint32_t to = w.d.down[i];
         const bool ends = to == kNoCell || w.outlet[i] != 0;
         const bool rim = lake && !ends && w.level[to] < w.level[i];
-        if (rim && mean > 0.0)
-            delay(flow[i], lake_km2[i] * 1.0e6 * kLakeSwingM / (mean * 86400.0 * kDaysPerMonth));
-        // In the middle of a lake a month may take more than it gives; the lake
-        // makes up for it. A river cannot.
-        if (!lake || rim || ends)
-            for (double& q : flow[i])
-                q = std::max(0.0, q);
+        // In the middle of a lake a month may take more than it gives. Where the lake
+        // spills, its level makes up for that.
+        if (lake && (rim || ends))
+            pass_store(flow[i], rim && mean > 0.0 ? lake_km2[i] * 1.0e6 * kLakeSwingM /
+                                                        (mean * 86400.0 * kDaysPerMonth)
+                                                  : 0.0);
         if (ends)
             continue;
         const double km = grid.distance_km(i, to);
@@ -427,9 +408,10 @@ void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas) {
             year = {};
         double mean = 0.0;
         for (double& q : year) {
-            q = std::max(0.0, q);
             mean += q / kMonths;
+            q = std::max(0.0, q);
         }
+        mean = std::max(0.0, mean);
         const auto [low, high] = std::minmax_element(year.begin(), year.end());
         layer.discharge_m3s[i] = static_cast<float>(mean);
         layer.low_flow_m3s[i] = static_cast<float>(*low);

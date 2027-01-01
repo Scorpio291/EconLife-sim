@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 
+#include "store.h"
 #include "worldgen/generator.h"
 
 using namespace worldgen;
@@ -155,4 +156,50 @@ TEST_CASE("worldgen: most planets have deserts, rainforest and land that drains 
     REQUIRE(jungle / land > 0.02);
     REQUIRE(inland / land > 0.03);
     REQUIRE(inland / land < 0.5);
+}
+
+TEST_CASE("worldgen: a lake or groundwater gives back the year's water, no more", "[worldgen]") {
+    // Run the same store for as long as it takes to settle, and compare.
+    const auto by_force = [](const worldgen::Year& in, double months) {
+        const double kept = months > 0.0 ? std::exp(-1.0 / months) : 0.0;
+        double held = 0.0;
+        worldgen::Year out{};
+        for (int year = 0; year < 4000; ++year) {
+            for (std::size_t m = 0; m < in.size(); ++m) {
+                held += in[m];
+                out[m] = held > 0.0 ? (1.0 - kept) * held : 0.0;
+                held -= out[m];
+            }
+        }
+        return out;
+    };
+    const auto halves = [](double wet, double dry) {
+        worldgen::Year y{};
+        for (std::size_t m = 0; m < y.size(); ++m)
+            y[m] = m < 6 ? wet : dry;
+        return y;
+    };
+    worldgen::Year storms{};
+    for (std::size_t m = 0; m < storms.size(); ++m)
+        storms[m] = m % 4 == 1 ? 90.0 : -25.0;  // brings a little more than it takes
+    for (const worldgen::Year& in :
+         {halves(30.0, 0.0), halves(100.0, -10.0), halves(-99.0, 100.0), storms}) {
+        for (const double months : {0.0, 0.1, 0.73009, 2.19028, 12.0, 300.0}) {
+            CAPTURE(in[0], in[6], months);
+            worldgen::Year out = in;
+            worldgen::pass_store(out, months);
+            const worldgen::Year settled = by_force(in, months);
+            double brought = 0.0, given = 0.0;
+            for (std::size_t m = 0; m < in.size(); ++m) {
+                CHECK(out[m] >= 0.0);
+                CHECK(std::abs(out[m] - settled[m]) < 1e-6);
+                brought += in[m];
+                given += out[m];
+            }
+            CHECK(std::abs(given - brought) < 1e-9 * 1200.0);
+        }
+    }
+    worldgen::Year dry = halves(10.0, -11.0);
+    worldgen::pass_store(dry, 3.0);
+    CHECK(dry == worldgen::Year{});
 }
