@@ -1,0 +1,74 @@
+# Reusable world generator.
+#
+# A library of its own: it knows no game and has no economy. It must not
+# include or link anything from simulation/ or ui/ (checked in CI). The
+# dependency goes the other way, from a game's adapter to this library.
+
+# The tables in data/ are built into the library, so it needs no files at run time.
+# viewer/build.sh does the same.
+foreach(table deposit_types periods magic_fields magic_zones)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/${table}.csv)
+    file(READ data/${table}.csv WORLDGEN_TABLE)
+    configure_file(data/embedded.inc.in generated/${table}.inc @ONLY)
+endforeach()
+
+add_library(worldgen STATIC
+    src/atlas_io.cpp
+    src/climate.cpp
+    src/csv.cpp
+    src/deposit_types.cpp
+    src/generator.cpp
+    src/geology.cpp
+    src/grid.cpp
+    src/habitation.cpp
+    src/insolation.cpp
+    src/magic.cpp
+    src/magic_rules.cpp
+    src/map_image.cpp
+    src/network.cpp
+    src/periods.cpp
+    src/places.cpp
+    src/plates.cpp
+    src/random.cpp
+    src/relief.cpp
+    src/rivers.cpp
+    src/spec_io.cpp
+    src/terrain.cpp
+    src/town_picture.cpp
+    src/way_picture.cpp
+    src/ways.cpp
+)
+target_include_directories(worldgen
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR}/generated
+)
+target_compile_features(worldgen PUBLIC cxx_std_20)
+target_link_libraries(worldgen PRIVATE h3 nlohmann_json::nlohmann_json)
+econlife_set_warnings(worldgen)
+econlife_maybe_werror(worldgen)
+
+add_executable(worldgen_cli cli/main.cpp)
+set_target_properties(worldgen_cli PROPERTIES OUTPUT_NAME worldgen)
+target_link_libraries(worldgen_cli PRIVATE worldgen)
+econlife_set_warnings(worldgen_cli)
+econlife_maybe_werror(worldgen_cli)
+
+if(ECONLIFE_BUILD_TESTS)
+    # Links the generator alone, which is itself the proof that it stands alone.
+    add_executable(worldgen_tests
+        tests/atlas_test.cpp
+        tests/climate_test.cpp
+        tests/geology_test.cpp
+        tests/habitation_test.cpp
+        tests/magic_test.cpp
+        tests/network_test.cpp
+        tests/planet_test.cpp
+        tests/spec_test.cpp
+        tests/terrain_test.cpp
+    )
+    target_link_libraries(worldgen_tests PRIVATE Catch2::Catch2WithMain worldgen)
+    econlife_set_warnings(worldgen_tests)
+    econlife_maybe_werror(worldgen_tests)
+    econlife_relax_test_warnings(worldgen_tests)
+    catch_discover_tests(worldgen_tests PROPERTIES LABELS "module")
+endif()

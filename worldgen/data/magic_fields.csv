@@ -1,0 +1,17 @@
+# Magic that fills the world more in some places than in others. These are examples:
+# a game brings its own list. Nothing here is used unless a game asks for magic.
+#
+#   sources        what it comes from, each with a strength of 0 to 1, separated by |:
+#                  a setting as in deposit_types.csv, boundary (between two plates),
+#                  deposit.NAME (a deposit of that commodity), everywhere,
+#                  or field.KEY (a field listed above this one)
+#   falloff_km     how far from a source it has faded to about a third
+#   patch_km       size of the patches where it is stronger or weaker by chance
+#   patchiness     0: none; 1: from nothing to twice as strong
+#   food_yield     what a full-strength field multiplies harvests by
+#   travel_effort  and the effort of travel
+#   color          on maps, as red, green and blue in hexadecimal
+key,name,sources,falloff_km,patch_km,patchiness,food_yield,travel_effort,color
+aether,Aether,boundary:0.8|hot_spot:1,220,900,0.7,1,1,7c6cff
+verdance,Verdance,weathered:0.7|hot_spot:0.5|river_gravel:0.5,160,1400,1,1.4,1,58e08a
+gloom,Gloom,old_belt:0.7|bog:0.9|deposit.coal:0.5,200,1600,1,0.75,1.2,c04f8f

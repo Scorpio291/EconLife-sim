@@ -1,0 +1,15 @@
+# Bounded places with rules of their own. Examples, like magic_fields.csv.
+#
+#   field, min_strength  only where this field is at least so strong; empty: anywhere
+#   settings       only on this kind of ground, as in deposit_types.csv; empty: any
+#   where          land, sea or any
+#   per_million_km2  tried in every million km2; those on the wrong ground are dropped
+#   *_km           across
+#   food_yield, travel_effort  multiplied by this inside
+#   tags           words for the game, which alone decides what they mean
+key,name,field,min_strength,settings,where,per_million_km2,min_km,max_km,food_yield,travel_effort,tags,color
+dead_zone,Dead zone,gloom,0.45,,land,6,15,110,0,4,lifeless,5b5560
+ever_spring,Ever-spring,verdance,0.45,,land,5,10,70,1.8,0.9,healing|no_winter,7dff9b
+floating_isles,Floating isles,aether,0.6,mountain_belt|rift|volcanic_arc|hot_spot,land,8,10,60,1,2,low_gravity|floating_rock,9fd8ff
+time_rift,Time rift,aether,0.5,,any,1.5,3,20,1,3,time_loop,ffe27a
+endless_storm,Endless storm,,0,,any,0.25,120,500,0.6,2,storm|lightning,8fa3c4

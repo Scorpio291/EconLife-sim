@@ -1,0 +1,272 @@
+# World generator
+
+Generates whole planets for any game. It is a C++20 library with a command-line
+tool. It knows no game and has no economy: no prices, wages, firms or taxes.
+People are a separate layer, put on a finished planet for the time period you choose.
+
+## What it makes today
+
+For every cell of the planet, and then for the ground beneath it:
+
+| Step | Result | File |
+|---|---|---|
+| Plates | Shape, rotation axis and speed of each plate | `src/plates.cpp` |
+| Crust | Continental or oceanic | `src/plates.cpp` |
+| Boundaries | Parting, sliding, colliding or diving, from the plates' relative motion | `src/plates.cpp` |
+| Sea floor age | Distance to the plate's own ridge, over its opening rate | `src/plates.cpp` |
+| Relief | Crust thickness and height, with mountains, rifts, trenches, island arcs, hot-spot chains, plateaus and sediment | `src/relief.cpp` |
+| Sea level | Solved to leave the requested share of land | `src/relief.cpp` |
+| Sunlight | Yearly mean from star, distance and tilt | `src/insolation.cpp` |
+| Temperature | Yearly mean from sunlight, latitude and height | `src/climate.cpp` |
+| Rain | Moist air followed around the planet by wind belts, wrung out by mountains | `src/climate.cpp` |
+| Rivers | Where water runs, how much, and the valleys it cuts | `src/rivers.cpp` |
+| Lakes | Hollows filled to the brim, or salt lakes where the air takes more than flows in | `src/rivers.cpp` |
+| Rock | Kind and age of the rock, depth of layered rock, and what shaped the ground | `src/geology.cpp` |
+| Deposits | Ore, coal, oil, gas, salt and more, each with place, tonnage, grade and depth | `src/geology.cpp` |
+
+Then, as often as you like, on the same planet:
+
+| Step | Result | File |
+|---|---|---|
+| Farmland | The best land first, as much as the period tills | `src/habitation.cpp` |
+| Towns | Where spare food can be carried to, by land, river and sea | `src/habitation.cpp` |
+| Places | The spot, name and size of every village, market town, mine and city | `src/places.cpp` |
+| Roads and railways | Which towns are joined, and by what | `src/network.cpp` |
+| Routes | The way over the real ground, with bridges, and lanes to every village | `src/ways.cpp` |
+| Close up | Fields, streets, blocks, houses and parks, only as a picture | `src/town_picture.cpp` |
+
+Not here yet: seasons, ice sheets that move, and soils.
+
+## Use
+
+```
+worldgen spec > my_planet.json            # the settings, with their defaults
+worldgen generate --spec my_planet.json --seed 42 --out world
+worldgen map world --layer natural --out map.png
+worldgen info world
+worldgen view world --at 27.3,-79.6 --across 400 --out region.png
+worldgen csv world --out cells.csv
+worldgen deposits world --out deposits.csv
+worldgen people world --period medieval --out cities.csv
+worldgen map world --layer people --period modern --out people.png
+worldgen map world --layer roads --period modern --out roads.png
+```
+
+From C++, link `worldgen` and call `worldgen::generate(spec)`
+(`include/worldgen/generator.h`).
+
+## Zooming in
+
+`Terrain` (`include/worldgen/terrain.h`) gives the ground at any point and any
+level of detail: height, water, temperature, rain and the nearest river. It draws
+a smooth surface through the atlas cells and adds what is smaller than a cell:
+
+- valleys along the atlas's own rivers, with width and depth from their flow;
+- fractal hills;
+- gullies that run down each slope, with smaller ones branching off their sides.
+
+All of it follows from the seed, the place and the atlas, so a region can be made
+alone and always comes out the same. It is not stored in the atlas. Gullies are a
+pattern that looks like erosion, not water followed downhill: below the size of a
+cell only the rivers are certain to reach the sea.
+
+The `natural` map colours the ground by climate and slope. Its woods and trees are
+part of the picture and are not stored either.
+
+## Resources
+
+Where a deposit lies follows from the ground alone: what the plates did there, the
+rock and its age, water, climate, and when life appeared. No setting about people
+or money exists that could move one.
+
+The kinds of deposit are data, in `data/deposit_types.csv`. A game adds its own kind
+with one more line, and passes the list with `--deposit-types` or as the second
+argument of `generate`. Adding a kind leaves every other deposit where it was. The
+same list decides the amounts, so it is also where to make a world scarcer.
+
+Sizes, grades and numbers of deposits are round typical values, not each traced to a
+source. The totals of four commodities were checked against the USGS Mineral Commodity
+Summaries 2026. The numbers of deposits were chosen to come near them, so this is a
+calibration and not a prediction. Means of seeds 1 to 6 at resolution 4:
+
+| Commodity | Planet, tonnes | Earth, tonnes |
+|---|---|---|
+| Iron | 198 billion | over 260 billion |
+| Copper | 3.2 billion | 1.5 billion found, 3.5 billion more expected |
+| Bauxite ore | 80 billion | 55 to 75 billion |
+| Phosphate rock | 398 billion | over 300 billion |
+
+The amounts of all other commodities are unchecked.
+
+## People and time periods
+
+`settle(atlas, period)` (`include/worldgen/habitation.h`) reads a planet and changes
+nothing in it, so one planet can be seen in any period. A game that wants no people
+never calls it.
+
+1. Farmland goes to the land with the best warmth, rain, level ground and rock. A
+   large river waters a dry valley.
+2. Farm families live on it. What they can spare feeds everyone else.
+3. Carriers eat part of each load, so food goes farther by river than by cart, and
+   farthest by sea.
+4. Towns form at the points that the most food can reach. Each size of market is
+   twice as far apart as the last, and each size gets an equal part.
+5. No town is wider than people can cross in about an hour on each side.
+
+A place has the same spot, name and id in every period. The periods are data, in
+`data/periods.csv`. A game adds its own, such as one with elves, with one more line,
+and passes the list with `--periods`.
+
+Population, in millions, with Earth's settings at resolution 4. Earth's figures are
+the ranges that the [US Census Bureau](https://www.census.gov/data/tables/time-series/demo/international-programs/historical-est-worldpop.html)
+collects, for the nearest year it lists:
+
+| Period | Planet, mean of seeds 1 to 6 | Earth | In towns over 10,000 | Largest town |
+|---|---|---|---|---|
+| 4000 BC | 7 | 7 | 0% | about 1,000 |
+| 1500 BC | 38 | 27 to 50 | 0.2% | 14,000 to 23,000 |
+| 800 BC | 64 | 50, two centuries earlier | 1% | 50,000 to 74,000 |
+| AD 100 | 236 | 170 to 400 | 5% | 220,000 to 350,000 |
+| 1300 | 387 | 360 to 432 | 7% | 340,000 to 570,000 |
+| 1700 | 622 | 600 to 679 | 16% | 0.8 to 1.1 million |
+| 1900 | 1,562 | 1,550 to 1,762 | 29% | 4.4 to 5.4 million |
+| 2000 | 7,297 | not in the table | 54% | 27 to 28 million |
+
+How sure the numbers in `data/periods.csv` are:
+
+- **From a source.** Farmland for 1700 and 1900 to 2000 follows the HYDE 3.2 history of
+  [cropland](https://essd.copernicus.org/articles/9/927/2017/essd-9-927-2017.html). The
+  medieval and 1700 grain yields follow
+  [English accounts](https://warwick.ac.uk/fac/soc/economics/seminars/seminars/conferences/venice3/programme/english_economic_growth_1270-1700.pdf),
+  after seed and fodder.
+- **Chosen to fit.** Farmland before 1700 was set so that the population comes near the
+  estimates above. Total population is therefore a calibration, not a prediction.
+- **Round typical values without a source.** Haulage distances, town densities, mine
+  depths, ore per miner, walking distances and street patterns.
+
+Sizes of towns were not fitted to anything. They follow from the steps above.
+
+## Roads and railways
+
+`connect(atlas, people)` (`include/worldgen/network.h`) joins the towns of a period, and
+`Ways` finds where each road and railway runs when it is asked for.
+
+1. Travel between two towns grows with the size of both and falls with the square of the
+   effort between them. Slopes cost effort; oceans, lakes and ice are not crossed.
+2. The largest towns are joined first, then smaller ones. A new road joins an old one
+   where it can, and none is built that saves less than about a quarter of the way.
+3. The busiest links become main roads, motorways and railways, until the period has
+   built its length for every million people. All others are lanes.
+4. Each link is laid over the ground at the lowest cost, with slopes, curves, rivers and
+   bad ground counted. Railways take the gentlest slopes and widest curves. Rivers wider
+   than `bridge_m` have a gap, where a ferry would go.
+
+How sure the numbers are: AD 100 has 1,000 km of main road for every million people.
+That is set below the Roman empire's, about 103,000 km for 55 million people in the
+[Itiner-e survey](https://www.eurekalert.org/news-releases/1104412), because the rest of
+the world built less. The lengths of other periods, and all of the building costs in
+`src/ways.cpp`, are round typical values without a source that was looked up.
+
+## Magic fields and anomalous zones
+
+Optional, and off unless a game asks for it. `enchant(atlas, rules)`
+(`include/worldgen/magic.h`) reads a finished planet and changes nothing in it.
+
+- A **field** fills the world more in some places than in others. It comes from plate
+  boundaries, a kind of ground, deposits of a commodity, or another field.
+- A **zone** is a bounded place with a rough edge. It can need a field of some strength,
+  a kind of ground, and land or sea.
+
+Both are data: `data/magic_fields.csv` and `data/magic_zones.csv` explain their columns
+and hold examples, which are made up. A game brings its own with
+`magic_rules_from_csv`, which refuses unknown sources and a field that uses a later one.
+
+Magic can change two things: what land yields, and the effort of travel. Give it to
+`settle(atlas, period, magic)` and the rest follows. Where nothing grows there are no farms
+or towns, and roads go round when that is less effort. Ore stays where it is, so a mine can
+still lie in a dead zone. Everything else about a zone is a `tag`, a word such as `time_loop`
+that only the game gives a meaning.
+
+```
+worldgen magic seed1 --out zones.csv
+worldgen people seed1 --period medieval --magic on
+worldgen map seed1 --layer magic --magic on --out magic.png
+worldgen map seed1 --layer magic --magic-fields my_fields.csv --magic-zones my_zones.csv \
+    --out mine.png
+```
+
+Zones don't move or change with time, and the same ones are there in every period.
+
+## Viewer
+
+`viewer/` runs the generator in a web page, with a globe, a seed box and a few
+settings. `viewer/build.sh` builds it with Emscripten; see the top of that file.
+It is a tool for looking at planets, not part of any game.
+
+## Settings
+
+| Setting | Default | Effect |
+|---|---|---|
+| `seed` | 1 | Which planet |
+| `base_resolution` | 3 | H3 resolution, 2 to 5. 3 has 41,162 cells and 4 has 288,122 |
+| `planet.radius_km` | 6371 | Size, and so the number of mountain ranges that fit |
+| `planet.surface_gravity_ms2` | 9.81 | Lower gravity carries higher mountains |
+| `planet.axial_tilt_degrees` | 23.44 | How sunlight is shared between equator and poles |
+| `planet.solar_distance_au` | 1 | Sunlight, by the inverse square |
+| `planet.star_luminosity_solar` | 1 | Sunlight |
+| `surface.plate_count` | 0 | 0 draws 10 to 20 from the seed |
+| `surface.land_fraction` | 0.29 | Share of the surface that is not ocean |
+| `life.photosynthesis_myr_ago` | 3000 | Needed for iron and manganese beds. 0 = never, here and below |
+| `life.sea_life_myr_ago` | 600 | Needed for oil, gas and phosphate |
+| `life.land_plants_myr_ago` | 400 | Needed for coal, peat, bauxite and everything green |
+| `resources.richness` | 1 | Scales every tonnage. Never adds or moves a deposit |
+
+A setting that no step reads is an error, never ignored.
+
+## World files
+
+`manifest.json` lists every column with its type, and the meaning of the codes.
+Each column is one little-endian array in `physical/<name>.bin` or
+`deposits/<name>.bin`. `deposit_types.csv` holds the list the world was made with. In `physical/`, entry *i* of every column describes entry *i* of `cell`, which holds H3 indexes in ascending
+order. The content hash is checked on loading.
+
+## Rules for contributors
+
+- Nothing from `simulation/` or `ui/`. CI checks this.
+- Random values are addressed by seed, stage and cell (`src/random.h`), never
+  drawn from a shared sequence. Stage numbers are part of the world format.
+- Constants are physical, with units and a source or a reason.
+- A new column goes in `for_each_column` in `src/atlas_io.cpp`. Saving, loading,
+  hashing and CSV follow from it.
+
+## Known limits
+
+- Each period stands alone. Nobody migrates, and a town does not remember that it was
+  large before. War, plague, religion and borders don't exist.
+- Every region of a planet is in the same period.
+- Only one town in a cell serves other cells. At resolution 4 that is one in about
+  1,800 km2.
+- Roads don't change where towns grow, and there are no sea routes, canals or tunnels.
+- Roads join the largest town of each cell. Villages near the border of a cell are only
+  tied to their own side.
+- Industry doesn't draw people yet, except to mines. Modern cities live on food alone.
+
+- The same spec gives the same bytes on the same platform. Across platforms the
+  bytes differ: a Linux build and the browser build agree on the figures shown
+  for seed 1 but not on the content hash, because `sin` and `cos` round
+  differently. Don't compare hashes between platforms.
+- Oceans hold about 1.6 billion km3 with Earth's settings; Earth has 1.33.
+- Peaks are averages over a cell. At resolution 3 a cell is about 12,400 km2, so
+  the highest value is a plateau, not a summit.
+- Three wind belts on each side of the equator are assumed, as on Earth. How fast
+  a planet turns is not a setting yet.
+- Different resolutions of one seed are not the same planet in every detail: a
+  finer grid can open or close a strait.
+- Rain on land averages about 650 to 900 mm a year with Earth's settings, close to
+  Earth. The wind speed and drying distance in `climate.cpp` were chosen for that.
+- The continents have not drifted: rock laid down long ago is placed by today's
+  coasts and mountains. Coal and limestone don't show where the tropics once were.
+- A finer grid of one seed moves some deposits, because it moves some coasts and
+  rock borders.
+- A rift inside a continent can lie up to about 3 km below sea level and is marked
+  `basin`. In a wet climate it holds a very deep lake.

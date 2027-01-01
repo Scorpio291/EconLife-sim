@@ -156,6 +156,7 @@ endif()
 # convention in CMake target_link_libraries declarations.
 
 # ── Subdirectories ───────────────────────────────────────────────────────────
+add_subdirectory(worldgen)
 add_subdirectory(simulation)
 
 if(ECONLIFE_BUILD_TOOLS)

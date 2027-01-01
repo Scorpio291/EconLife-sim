@@ -1,0 +1,28 @@
+# Time periods, one a line. A period says what people can do, never how large their
+# towns are: that follows from the land. Add a line to add a period.
+#
+#   year              for display only; nothing is computed from it
+#   cropped_share     farmland as a share of all land good enough for it
+#   net_yield         grain or its like, tonnes a km2 of farmland a year, after seed,
+#                     fodder and losses
+#   km2_per_worker    farmland that one worker keeps
+#   *_haul_km         how far a load goes before the carriers have eaten two thirds of it
+#   walk_km           from a village to its farthest fields
+#   commute_km        from the edge of the largest town to its middle in an hour
+#   town_density      people on each km2 of a built-up town
+#   street_order      0: streets grew on their own; 1: laid out in straight lines
+#   mine_depth_m      how deep people dig or drill
+#   ore_per_miner     tonnes of rock a year
+#   main_road_km, motorway_km, railway_km: built for every million people
+#   bridge_m          widest river that people bridge; wider ones have a ferry
+#   sought            what people have a use for
+# README.md says where the numbers come from and how sure they are.
+key,name,year,cropped_share,net_yield,km2_per_worker,land_haul_km,river_haul_km,sea_haul_km,walk_km,commute_km,town_density,street_order,mine_depth_m,ore_per_miner,main_road_km,motorway_km,railway_km,bridge_m,sought
+neolithic,Neolithic,-4000,0.0013,35,0.0170,250,1500,2000,1.0,4,15000,0,5,10,0,0,0,0,salt
+bronze_age,Bronze Age,-1500,0.006,42,0.0152,350,3000,6000,1.1,4,18000,0.1,40,20,0,0,0,20,salt|copper|tin|gold
+iron_age,Iron Age,-800,0.0096,45,0.0145,400,3000,8000,1.1,4,16000,0.2,60,25,200,0,0,30,salt|copper|tin|gold|iron
+classical,Classical,100,0.033,48,0.0142,500,4000,15000,1.2,4,20000,0.7,120,30,1000,0,0,300,salt|copper|tin|gold|iron|zinc
+medieval,Medieval,1300,0.05,52,0.0135,450,4000,12000,1.2,4,16000,0.1,100,30,300,0,0,300,salt|copper|tin|gold|iron|zinc|coal
+early_modern,Early Modern,1700,0.07,60,0.0140,600,5000,30000,1.4,4.5,18000,0.4,250,50,500,0,0,400,salt|copper|tin|gold|iron|zinc|coal|sulfur|peat|diamond
+industrial,Industrial,1900,0.19,55,0.0180,5000,10000,60000,1.8,12,12000,0.8,1000,300,900,0,480,1500,salt|copper|tin|gold|iron|zinc|coal|sulfur|phosphate_rock|potash|oil|diamond|nickel|manganese
+modern,Modern,2000,0.36,135,0.0125,15000,30000,100000,3.0,42,5000,0.9,3500,5000,500,35,170,8000,salt|copper|tin|gold|iron|zinc|coal|sulfur|phosphate_rock|potash|oil|gas|diamond|nickel|manganese|aluminium|uranium|lithium|rare_earths|chromium|tungsten
