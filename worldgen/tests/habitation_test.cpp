@@ -61,6 +61,14 @@ TEST_CASE("worldgen: people live within what the land can feed", "[worldgen][peo
             CAPTURE(seed, period.key);
             REQUIRE_THAT(farmland_km2(atlas, h),
                          WithinRel(period.cropped_share * h.good_land_km2, 1e-4));
+            bool within = true;
+            for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
+                const float farms = h.farmland_share[i], forest = h.forest_share[i];
+                within = within && forest >= 0.0f && farms + forest <= 1.0f + 1e-6f &&
+                         h.land_quality[i] >= 0.0f && h.land_quality[i] <= 1.0f &&
+                         (farms <= 0.0f || h.land_quality[i] > 0.0f);
+            }
+            CHECK(within);  // fields only on land fit for them, and no forest under them
             REQUIRE_THAT(
                 h.population,
                 WithinRel(sum(h.farmers) + sum(h.local_people) + sum(h.city_people), 1e-5));

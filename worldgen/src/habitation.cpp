@@ -70,6 +70,19 @@ double land_quality(const WorldAtlas& atlas, const Grid& grid, uint32_t i) {
     return std::min(1.0, rain * warmth * level * soil);
 }
 
+// 0..1: how much of the land trees cover where no one has felled them. They need more
+// rain than grass does, and a summer.
+double natural_forest(const WorldAtlas& atlas, uint32_t i) {
+    const PhysicalLayer& p = atlas.physical;
+    if (atlas.spec.life.land_plants_myr_ago <= 0.0 || is_ocean(p, i) ||
+        p.water_level_m[i] > p.elevation_m[i])
+        return 0.0;
+    const Growth lush =
+        growth(static_cast<double>(p.temperature_c[i]), static_cast<double>(p.precipitation_mm[i]));
+    return std::clamp((lush.rain - 0.35) / 0.25, 0.0, 1.0) *
+           std::clamp((lush.warmth - 0.10) / 0.08, 0.0, 1.0);
+}
+
 // Effort of moving a load between neighbouring cells, as km by cart on level ground.
 class Haulage {
    public:
@@ -127,7 +140,9 @@ Habitation settle(const WorldAtlas& atlas, const Period& period,
     Habitation out;
     out.period = period;
     out.magic = std::move(magic);
+    out.land_quality.assign(n, 0.0f);
     out.farmland_share.assign(n, 0.0f);
+    out.forest_share.assign(n, 0.0f);
     out.farmers.assign(n, 0.0f);
     out.local_people.assign(n, 0.0f);
     out.city_people.assign(n, 0.0f);
@@ -139,6 +154,7 @@ Habitation settle(const WorldAtlas& atlas, const Period& period,
         // Cursed ground is worse land; blessed land bears more, below.
         if (out.magic)
             quality[i] *= std::min(1.0, out.magic->over(i).food_yield);
+        out.land_quality[i] = static_cast<float>(quality[i]);
         out.good_land_km2 += quality[i] * grid.area_km2[i];
         if (quality[i] <= 0.0)
             continue;
@@ -178,6 +194,7 @@ Habitation settle(const WorldAtlas& atlas, const Period& period,
         // Where a family cannot live off what it can till, fewer try.
         const double farmers = std::min(fed, km2 / period.km2_per_worker * kPeoplePerWorker);
         out.farmland_share[i] = static_cast<float>(share);
+        out.forest_share[i] = static_cast<float>(natural_forest(atlas, i) * (1.0 - share));
         out.farmers[i] = static_cast<float>(farmers);
         out.fed += fed;
         spare[i] = fed - farmers;

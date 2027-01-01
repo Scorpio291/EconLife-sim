@@ -56,7 +56,9 @@ inline constexpr double kPeoplePerWorker = 2.3;
 struct Habitation {
     Period period;
     std::shared_ptr<const Magic> magic;  // none in a world without it
+    std::vector<float> land_quality;     // 0 to 1: how good for farming, in any period
     std::vector<float> farmland_share;   // of the cell's area
+    std::vector<float> forest_share;     // of the cell's area, where no one has cleared it
     std::vector<float> farmers;          // farm workers and their families
     std::vector<float> local_people;     // in market towns, villages and mines, not farming
     std::vector<float> city_people;      // in the cell's largest town, if it serves others
