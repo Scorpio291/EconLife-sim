@@ -149,7 +149,7 @@ function globe(canvas, store, tell) {
         const own = find(t);
         const fresh = own ? Math.min(1, (time - (own.born ||= time)) / 180) : 0;
         if (own && fresh >= 1) { sheets.push({t, tile: own, part: [0, 0, 1], shown: 1}); return }
-        if (fresh) again = true;
+        if (own) again = true; // it fades in over the next frames
         const small = !own && below(t).map(t => find(t));
         if (small && small.every(Boolean)) { below(t).forEach((t, i) => sheets.push({t, tile: small[i], part: [0, 0, 1], shown: 1})); return }
         const over = above(t);
@@ -350,7 +350,7 @@ function globe(canvas, store, tell) {
         if (p) {
           mine.stop(); maker = null; tell.found();
           const now = job;
-          try { return await open(p, l, many) } catch (e) { console.error(e); if (maker || job < now) return; await store.drop(key); return this.show({key, spec, quick}, l, many) }
+          try { return await open(p, looks, many) } catch (e) { console.error(e); if (maker || job < now) return; await store.drop(key); return this.show({key, spec, quick}, looks, many) }
         }
         const s = await mine.ask('sketch', {spec: quick, layer: l.layer === 'people' || l.layer === 'roads' || l.layer === 'magic' ? 'natural' : l.layer, width: 1024});
         if (maker !== mine) return;
@@ -362,7 +362,7 @@ function globe(canvas, store, tell) {
         const kept = await store.addPlanet(key, {files: made.files});
         if (maker !== mine) return;
         mine.stop(); maker = null;
-        await open(kept, l, many);
+        await open(kept, looks, many); // as it was last asked for
       } catch (e) { console.error(e); if (maker === mine || !maker) tell.fail(e.message) }
     },
     // Makes another planet out of sight and shows it when it is done.

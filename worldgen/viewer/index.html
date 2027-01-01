@@ -275,7 +275,7 @@ $('periods').addEventListener('click',e=>{const b=e.target.closest('button');if(
 // These maps show nothing where nobody lives.
 const needy=()=>['people','roads'].includes(layers[layer].id);
 function live(p){period=p;ages();localAt=null;local=[];paint()}
-function paint(){share=0;down=-1;wait('Drawing the map');planet?.look(looks())}
+function paint(){share=0;down=-1;if(planet?.opened)wait('Drawing the map');planet?.look(looks())}
 function plant(s){if(s!==seed)zoom=1;seed=s;recent=[s,...recent.filter(x=>x!==s)].slice(0,8);
  $('recenth').hidden=false;$('recent').innerHTML=recent.map(x=>`<button type="button" data-seed="${x}">${x}</button>`).join('');make()}
 const roll=()=>plant(1+crypto.getRandomValues(new Uint32Array(1))[0]%999999);
