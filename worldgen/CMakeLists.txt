@@ -4,6 +4,16 @@
 # include or link anything from simulation/ or ui/ (checked in CI). The
 # dependency goes the other way, from a game's adapter to this library.
 
+# Making a planet takes some 1e10 steps, and unoptimised code makes the tests run for over
+# an hour. So debug builds of this folder are optimised too. They keep their assertions,
+# symbols and checked iterators. MSVC refuses its run-time checks (/RTC) together with /O2.
+if(MSVC)
+    string(REGEX REPLACE "/(Od|Ob0|RTC[1csu]+)" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    string(APPEND CMAKE_CXX_FLAGS_DEBUG " /O2")
+else()
+    string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O2")
+endif()
+
 # The tables in data/ are built into the library, so it needs no files at run time.
 # viewer/build.sh does the same.
 foreach(table deposit_types periods magic_fields magic_zones)
