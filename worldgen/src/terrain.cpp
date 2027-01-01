@@ -31,7 +31,7 @@ constexpr double kStreamBends = 0.14;
 // one above as `hill_height` says.
 const double kPart = std::sqrt(1.0 - std::pow(2.0, -2.0 * kWideHills));
 // Valleys begin to show when they are this many pixels wide.
-constexpr double kFade = 0.8;
+constexpr double kFade = 1.25;
 
 // Rivers too small to follow from cell to cell are left to the small valleys.
 constexpr double kSmallestRiverM3s = 2.0;
