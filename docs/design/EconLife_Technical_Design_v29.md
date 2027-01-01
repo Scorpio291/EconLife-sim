@@ -2740,7 +2740,7 @@ enum class ResourceType : uint8_t {
 struct ResourceDeposit {
     uint32_t id;
     ResourceType type;
-    float quantity;
+    double quantity;
     float quality;                // 0.0–1.0; affects processing conversion efficiency
     float depth;                  // 0.0–1.0; affects extraction cost
     float accessibility;          // 0.0–1.0; infrastructure requirement before extraction is viable.
