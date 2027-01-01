@@ -8,6 +8,7 @@
 #include "grid.h"
 #include "growth.h"
 #include "random.h"
+#include "streams.h"
 
 namespace worldgen {
 
@@ -22,20 +23,15 @@ constexpr double kNoiseSwing = 0.38;
 constexpr double kPlainsRoughnessM = 35.0;
 constexpr int kMostOctaves = 16;
 
-// Running water starts to shape slopes at a few kilometres. The depth of a gully
-// is a share of the drop across it.
+// Running water starts to shape slopes at a few kilometres.
 constexpr double kWidestGullyKm = 14.0;
-constexpr double kNarrowestGullyKm = 0.12;
 // Shapes smaller than this are stones and hummocks, which soften every slope
 // but do not make it steeper.
 constexpr double kSlopeOverKm = 0.1;
-constexpr double kGullyDepth = 0.21;
-// Soil creep and vegetation blunt small ones more than large ones.
-constexpr double kGullyBlunting = 0.33;
-// Steeper ground than this slides, so gullies stop growing with the slope.
-constexpr double kSteepest = 0.7;
+// Small streams wind by this share of the distance between them.
+constexpr double kStreamBends = 0.14;
 
-// Rivers too small to follow from cell to cell are left to the gullies.
+// Rivers too small to follow from cell to cell are left to the small valleys.
 constexpr double kSmallestRiverM3s = 2.0;
 constexpr int kRiverPieces = 5;
 
@@ -52,6 +48,11 @@ double smooth(double t) {
 
 }  // namespace
 
+struct Terrain::Shaped {
+    GroundPoint ground;
+    StreamGround streams;
+};
+
 // Leopold and Maddock's relations (1953) with common coefficients.
 double river_width_km(double discharge_m3s) {
     return 0.005 * std::sqrt(discharge_m3s);
@@ -64,6 +65,8 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
     const PhysicalLayer& p = atlas.physical;
     const std::size_t n = atlas.cell_count();
     const double radius = atlas.spec.planet.radius_km;
+    streams_ =
+        std::make_shared<const Streams>(atlas.spec.seed, radius, getResolution(p.cell.front()));
     lapse_c_per_m_ = kLapseKPerKm / 1000.0 * atlas.spec.planet.surface_gravity_ms2 / 9.81;
     center_.assign(n, {0.0, 0.0, 0.0});
     around_.assign(n, {});
@@ -170,9 +173,14 @@ double Terrain::blend(double x, double y, double z, uint32_t cell,
 
 GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_km,
                                   uint32_t near_cell) const {
-    const Vec3 point{x, y, z};
-    GroundPoint out;
-    const uint32_t cell = nearest_cell(x, y, z, near_cell);
+    return shape({x, y, z}, spacing_km, near_cell, streams_->levels().size()).ground;
+}
+
+Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t near_cell,
+                               std::size_t stream_levels) const {
+    Shaped shaped;
+    GroundPoint& out = shaped.ground;
+    const uint32_t cell = nearest_cell(point.x, point.y, point.z, near_cell);
     out.cell = cell;
 
     // Each cell carries its own height and slope; close to a centre that cell
@@ -368,33 +376,56 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
         height += (river_level + 1.0 - height) * valley;
     slope = slope * (1.0 - valley);
 
-    // Gullies run straight down the slope. Each size changes the slope for the
-    // next, so small ones branch off the sides of large ones.
-    // They follow the slope a size or two up: turning with every bump would curl
-    // them into loops.
-    Vec3 guide = slope;
-    uint64_t size_index = 0;
-    for (double width = kWidestGullyKm; width >= kNarrowestGullyKm; width *= 0.5, ++size_index) {
-        const double shown = std::clamp(width / (2.5 * spacing_km) - 1.0, 0.0, 1.0);
+    // Small valleys, the widest first: each cuts the ground that the next ones see.
+    const Streams::Ground ground = [this](const Vec3& at, std::size_t level, uint32_t near) {
+        return shape(at, streams_->levels()[level].apart_km, near, level).streams;
+    };
+    for (std::size_t l = 0; l < stream_levels; ++l) {
+        const StreamLevel& level = streams_->levels()[l];
+        // The points of the next level need every level above them whole.
+        const bool for_points = stream_levels < streams_->levels().size();
+        const double shown =
+            for_points ? 1.0 : std::clamp(level.apart_km / (2.5 * spacing_km) - 1.0, 0.0, 1.0);
         if (shown <= 0.0)
             break;
-        const Vec3 downhill = guide - point * dot(guide, point);
-        const double fall = length(downhill) / (radius * 1000.0);
-        if (fall < 1.0e-6)
-            break;
-        const Vec3 across = normalized(cross(point, downhill));
-        const double felt = fall / std::sqrt(1.0 + (fall / kSteepest) * (fall / kSteepest));
-        const double depth = shown * kGullyDepth *
-                             std::pow(width / kWidestGullyKm, kGullyBlunting) * felt * width *
-                             1000.0;
-        if (depth < 0.05)
+        const Vec3 q = point * (radius / (0.8 * level.apart_km));
+        const Vec3 bend = Vec3{octave_noise(seed, Stage::stream_bends, 3 * l, q),
+                               octave_noise(seed, Stage::stream_bends, 3 * l + 1, q),
+                               octave_noise(seed, Stage::stream_bends, 3 * l + 2, q)} *
+                          (kStreamBends * level.apart_km / radius);
+        const Vec3 here = point + bend;
+        double inside = 0.0, sum = 0.0, bed = 0.0, nearest = 1.0e9;
+        Vec3 beside;
+        for (const Stretch& s : streams_->near(point, l, cell, ground)) {
+            const Vec3 line = s.to - s.from;
+            const double part =
+                std::clamp(dot(here - s.from, line) / std::max(1e-18, dot(line, line)), 0.0, 1.0);
+            const Vec3 straight = here - (s.from + line * part);
+            const Vec3 gap = straight - point * dot(straight, point);
+            const double distance = radius * length(gap);
+            if (distance < nearest) {
+                nearest = distance;
+                beside = gap;
+            }
+            const double in = 1.0 - distance / level.reach_km;
+            if (in <= 0.0)
+                continue;
+            inside = std::max(inside, in);
+            sum += in * in;
+            bed += in * in * (s.from_m + (s.to_m - s.from_m) * part);
+        }
+        shaped.streams.stream_km = nearest;
+        shaped.streams.by_stream = nearest < 1.0e9;
+        shaped.streams.stream = point - beside;
+        if (inside <= 0.0)
             continue;
-        const NoiseSlope gully =
-            stripes(seed, Stage::gullies, size_index, point * (radius / width), across);
-        height += depth * gully.value;
-        const Vec3 added = gully.slope * (depth * radius / width);
-        guide = guide + added * 0.4;
-        slope = slope + added;
+        const double lower = bed / sum - height;
+        if (lower >= 0.0)
+            continue;
+        const double cut = shown * inside * std::sqrt(inside);
+        height += cut * lower;
+        const double steeper = -1.5 * shown * std::sqrt(inside) * lower * radius / level.reach_km;
+        slope = slope * (1.0 - cut) + normalized(beside) * steeper;
     }
 
     out.elevation_m = height;
@@ -425,7 +456,9 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
     }
     out.temperature_c = warmth / weight - lapse_c_per_m_ * std::max(0.0, out.elevation_m);
     out.warmest_month_c = out.temperature_c + summer / weight;
-    return out;
+    shaped.streams.height_m = out.elevation_m;
+    shaped.streams.cell = cell;
+    return shaped;
 }
 
 }  // namespace worldgen

@@ -1,0 +1,66 @@
+#pragma once
+
+// Small valleys, branching and joined up, at any place and scale.
+//
+// Points stand on ever finer H3 grids, each a little off its cell's centre. From every
+// point water runs to the lowest of its neighbours, over ground that the coarser
+// streams have already cut. So small streams run into larger ones and those into the
+// atlas's rivers. The idea is Dendry's (Gaillard and others, 2019): a point needs only
+// its own surroundings, so any place can be worked out alone.
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+#include "vec3.h"
+
+namespace worldgen {
+
+// A piece of a stream between two points, with the height of its bed at both ends.
+struct Stretch {
+    Vec3 from, to;
+    double from_m = 0.0, to_m = 0.0;
+};
+
+// What the streams need to know of the ground that the coarser ones have cut.
+struct StreamGround {
+    double height_m = 0.0;
+    uint32_t cell = 0;  // of the atlas
+    bool by_stream = false;
+    Vec3 stream;               // the nearest point of the next coarser streams
+    double stream_km = 1.0e9;  // how far that is
+};
+
+struct StreamLevel {
+    int resolution = 0;     // of H3
+    double apart_km = 0.0;  // from one point to the next
+    double reach_km = 0.0;  // to the edge of a stream's valley
+};
+
+class Streams {
+   public:
+    using Ground = std::function<StreamGround(const Vec3& at, std::size_t level, uint32_t near)>;
+
+    // Levels finer than cells of `cell_resolution`.
+    Streams(uint64_t seed, double radius_km, int cell_resolution);
+
+    const std::vector<StreamLevel>& levels() const { return levels_; }
+
+    // All stretches of a level whose valleys may reach `at`. `ground` must give the height
+    // with the streams of coarser levels only. Good until the next call for the same level
+    // on the same thread.
+    const std::vector<Stretch>& near(const Vec3& at, std::size_t level, uint32_t cell,
+                                     const Ground& ground) const;
+
+   private:
+    struct Kept;
+    Kept& kept() const;
+
+    uint64_t seed_ = 0;
+    double radius_km_ = 0.0;
+    uint64_t id_ = 0;  // tells planets apart in what each thread keeps
+    std::vector<StreamLevel> levels_;
+};
+
+}  // namespace worldgen

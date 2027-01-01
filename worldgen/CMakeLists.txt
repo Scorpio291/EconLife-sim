@@ -45,6 +45,7 @@ add_library(worldgen STATIC
     src/rivers.cpp
     src/seasons.cpp
     src/spec_io.cpp
+    src/streams.cpp
     src/terrain.cpp
     src/town_picture.cpp
     src/way_picture.cpp
