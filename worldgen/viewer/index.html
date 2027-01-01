@@ -205,7 +205,7 @@ const go=c=>{const b=document.createElement('button');b.type='button';b.textCont
 function tell(){
  const e=$('found'),d=picked;e.hidden=!d;if(!d)return;
  const b=document.createElement('b');
- if(d.people){b.textContent=d.name;e.replaceChildren(b,['Village','Market town','Mining town','City'][d.kind]+' of '+heads(d.people)+' people. ',...(zoom*60<closest()?[go(d)]:[]));return}
+ if(d.people){b.textContent=d.name;e.replaceChildren(b,['Village','Market town','Mining town','City'][d.kind]+' of '+heads(d.people)+' people. ',...(zoom*200<closest()?[go(d)]:[]));return}
  b.textContent=d.k.name;
  const fuel=['oil','gas'].includes(d.k.of),pct=d.grade*100,rich=pct>=.1?num(pct,pct<10?1:0)+'%':num(pct*1e4,pct*1e4<10?1:0)+' g a tonne';
  e.replaceChildren(b,(fuel?mass(d.ore)+' that can be recovered':mass(d.ore)+' to dig, '+rich+' '+d.k.of.replaceAll('_',' ')+' ('+mass(d.holds)+')')+'. '+(d.deep<1?'At the surface.':num(d.deep)+' m down.')+(d.k.also.length?' Also holds '+d.k.also.join(', ')+'.':''));
