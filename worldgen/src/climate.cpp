@@ -16,9 +16,10 @@ namespace {
 
 constexpr double kStefanBoltzmann = 5.670374e-8;  // W/m2/K4
 constexpr double kAlbedo = 0.30;                  // Earth's
-constexpr double kGreenhouseK = 33.3;             // Earth's air keeps the ground this much warmer
+constexpr double kGreenhouseK =
+    35.2;                         // Earth's air warms it this much, at sea level and without ice
 constexpr int kFinestSolved = 3;  // H3 resolution at which air is followed around the planet
-constexpr int kFineSweeps = 2;  // enough to bring in the shape of each mountain
+constexpr int kFineSweeps = 2;    // enough to bring in the shape of each mountain
 
 // Cells of a coarser grid that a cell takes its values from, and how much from each.
 struct Blend {
@@ -150,8 +151,8 @@ Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
     Moisture water;
     Climate climate;
     if (spec.base_resolution <= kFinestSolved) {
-        const Seasons seasons = settle_air(spec, grid, ground, layer.insolation_wm2,
-                                           solar_constant, mean, lapse, water);
+        const Seasons seasons = settle_air(spec, grid, ground, layer.insolation_wm2, solar_constant,
+                                           mean, lapse, water);
         climate.temperature_c = at_ground(seasons.sea_level_c, ground, lapse);
     } else {
         // Air crosses oceans, which takes many sweeps on a fine grid. So it is followed
@@ -180,8 +181,7 @@ Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
             wide.ocean[k] = 2 * wet[k] > count[k] ? 1 : 0;
             wide.height_km[k] = wide.ocean[k] != 0 ? 0.0 : wide.height_km[k] / (count[k] - wet[k]);
         }
-        Seasons seasons =
-            settle_air(spec, coarse, wide, sun, solar_constant, mean, lapse, water);
+        Seasons seasons = settle_air(spec, coarse, wide, sun, solar_constant, mean, lapse, water);
         const Blend finer = blend(coarse, grid, parent);
         finer(seasons.sunlight_wm2);
         finer(seasons.sea_level_c);

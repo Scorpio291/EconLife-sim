@@ -22,34 +22,30 @@ constexpr double kMoistureHeightKm = 2.3;  // most vapour lies below this
 // Share of a full column that rains out in a day, by how full the air is: in
 // steady air, as in the tropics, and in belts of storms. ERA5's own months follow these
 // powers.
-constexpr double kSteadyRain = 0.25;  // times fullness to the 5th
-constexpr double kStormRain = 0.89;   // times fullness to the 2.5th
+constexpr double kSteadyRain = 0.097;  // times fullness to the 5th
+constexpr double kStormRain = 0.88;    // times fullness to the 2.5th
 // Evaporation from the sea: mm a day for each mm of a full
 // column and m/s of wind.
-constexpr double kSeaGives = 0.013;
-constexpr double kSeaReach = 2.3;
-constexpr double kBreeze = 3.0, kStormWind = 7.0;  // m/s on top of the mean wind
+constexpr double kSeaGives = 0.014;
+constexpr double kSeaReach = 1.96;
+constexpr double kBreeze = 4.11, kStormWind = 7.99;  // m/s on top of the mean wind
 
-constexpr double kMoistWind = 1.4;       // where the vapour is, against near the ground
-constexpr double kAloft = 0.19;          // of the air that winds gather leaves again higher up
-constexpr double kSteadyMixing = 2.9e6;  // m2/s
-constexpr double kStormMixing = 1.8e6;   // added by storms
-constexpr double kClimbs = 0.49;         // of the air that meets a slope; the rest goes round
+constexpr double kMoistWind = 1.43;      // where the vapour is, against near the ground
+constexpr double kAloft = 0.21;          // of the air that winds gather leaves again higher up
+constexpr double kSteadyMixing = 3.0e6;  // m2/s
+constexpr double kStormMixing = 2.7e6;   // added by storms
+constexpr double kClimbs = 0.44;         // of the air that meets a slope; the rest goes round
 
-// Air that rises rains more easily, and air that sinks less.
-constexpr double kLiftKmDay = 0.5;  // that doubles the rain
-constexpr double kSinkKmDay = 0.5;  // that halves it
-
-// Soil and snow as in the HBV runoff model (Bergstrom 1976), middling values.
-constexpr double kSoilHoldsMm = 200.0;
-constexpr double kThirst = 1.25;
+// Soil and snow as in the HBV runoff model (Bergstrom 1976).
+constexpr double kSoilHoldsMm = 99.0;
+constexpr double kThirst = 0.83;
 constexpr double kPlantsReach = 0.7;  // of that: above it plants drink all they want
 constexpr double kMeltMmPerK = 3.0;   // a day
 constexpr double kWeatherK = 3.0;     // days differ from their month by about this
 constexpr double kIceMm = 2000.0;     // snow deeper than this flows away as ice
-constexpr int kRoundsOfAir = 4;
+constexpr int kRoundsOfAir = 2;
 constexpr int kSweeps = 4;
-constexpr int kSteps = 6;             // in a month
+constexpr int kSteps = 6;  // in a month
 
 double column_mm(double temperature_c) {
     return kColumnAtFreezingMm *
@@ -109,7 +105,7 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
     }
     Balance<double> missing(grid);
     std::vector<Pull> pull(grid.neighbor.size());
-    std::vector<float> full(n), leaves(n), gives(n), eases(n);
+    std::vector<float> full(n), leaves(n), gives(n);
     for (int turn = 0; turn < years * kMonths; ++turn) {
         const auto m = static_cast<std::size_t>(turn % kMonths);
         const auto before = (m + kMonths - 1) % kMonths;
@@ -157,16 +153,11 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
             }
         }
         for (uint32_t i = 0; i < n; ++i) {
-            double out = 0.0, gathers = 0.0, climbs = 0.0;
+            double out = 0.0, gathers = 0.0;
             for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e) {
                 out += static_cast<double>(pull[e].out);
                 gathers += 0.5 * side * (across(grid.neighbor[e], back[e]) - across(i, e));
-                climbs += across(i, e) * (ground.height_km[grid.neighbor[e]] - ground.height_km[i]);
             }
-            climbs *= 0.5 * side;  // km a day
-            const double lifts = kClimbs * climbs + kMoistureHeightKm * gathers;
-            eases[i] = static_cast<float>(lifts > 0.0 ? 1.0 + lifts / kLiftKmDay
-                                                      : 1.0 / (1.0 - lifts / kSinkKmDay));
             leaves[i] = static_cast<float>(std::max(0.0, out + kAloft * gathers));
             const double thirst = thirst_mm_day(static_cast<double>(seasons.sunlight_wm2[m][i]),
                                                 static_cast<double>(t[i]));
@@ -183,9 +174,8 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
         const auto falls = [&](std::size_t i, double fullness) {
             const double storm = static_cast<double>(storms[i]);
             const double square = fullness * fullness;
-            return static_cast<double>(eases[i]) *
-                   ((1.0 - storm) * kSteadyRain * square * square * fullness +
-                    storm * kStormRain * square * std::sqrt(fullness));
+            return (1.0 - storm) * kSteadyRain * square * square * fullness +
+                   storm * kStormRain * square * std::sqrt(fullness);
         };
         // Share of a full column that leaves cell i in a day, and how that grows with x.
         const auto losses = [&](std::size_t i, double x) {
@@ -279,7 +269,7 @@ Seasons settle_air(const WorldSpec& spec, const Grid& grid, const Ground& ground
                    double mean_c, double lapse_k_per_km, Moisture& water) {
     for (int round = 1;; ++round) {
         Seasons seasons = build_seasons(spec, grid, ground, insolation_wm2, solar_constant_wm2,
-                                        mean_c, lapse_k_per_km, water.dry, water.rain);
+                                        mean_c, lapse_k_per_km, water.dry);
         const Monthly warmth = at_ground(seasons.sea_level_c, ground, lapse_k_per_km);
         carry_water(grid, ground, seasons, warmth, round < kRoundsOfAir ? 2 : 3, kSweeps, water);
         if (round == kRoundsOfAir)

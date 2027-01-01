@@ -7,7 +7,7 @@ namespace worldgen {
 
 // It gets this much colder with each km of height, at Earth's gravity. Ground cools
 // less than free air (6.5), because the sun warms high ground too. Fitted to ERA5.
-inline constexpr double kLapseKPerKm = 4.5;
+inline constexpr double kLapseKPerKm = 4.8;
 
 // The warmth that plants feel: they sleep through the winter, so summer counts for
 // more than the yearly mean. Equal to it where all months are alike; 4 C is the
