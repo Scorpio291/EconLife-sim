@@ -2740,7 +2740,7 @@ enum class ResourceType : uint8_t {
 struct ResourceDeposit {
     uint32_t id;
     ResourceType type;
-    float quantity;
+    double quantity;
     float quality;                // 0.0–1.0; affects processing conversion efficiency
     float depth;                  // 0.0–1.0; affects extraction cost
     float accessibility;          // 0.0–1.0; infrastructure requirement before extraction is viable.
@@ -2758,7 +2758,9 @@ struct ResourceDeposit {
                                   //     permafrost_thaw_threshold = 0.40  // climate_stress_current 0.0–1.0 scale
                                   //     arctic_latitude_threshold  = 66.5  // degrees; Arctic Circle
     float depletion_rate;         // fraction depleted per tick at full production
-    float quantity_remaining;
+    double quantity_remaining;
+    StockUnit unit;               // Legacy: the built-in generator's units, kept to float precision.
+                                  // Tonnes: tonnes for every reader, kept to double precision.
 };
 ```
 

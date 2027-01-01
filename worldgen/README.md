@@ -230,6 +230,20 @@ Each column is one little-endian array in `physical/<name>.bin` or
 `deposits/<name>.bin`. `deposit_types.csv` holds the list the world was made with. In `physical/`, entry *i* of every column describes entry *i* of `cell`, which holds H3 indexes in ascending
 order. The content hash is checked on loading.
 
+## In a game
+
+EconLife is the first game to use this library, through
+`simulation/core/world_gen/planet_region.h`. That file is also an example of an
+adapter: it picks a region, reads land, climate, rivers, rock, deposits and people
+from the atlas, and turns them into the game's own terms. Nothing here knows of it.
+
+```
+econlife_cli --seed 5 --new-planet                 makes a planet and starts on it
+econlife_cli --planet DIR --start 48.5,-3          a saved planet, at a chosen place
+```
+
+Without either option EconLife still uses its own, older generator.
+
 ## Rules for contributors
 
 - Nothing from `simulation/` or `ui/`. CI checks this.

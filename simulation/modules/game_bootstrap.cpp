@@ -326,6 +326,8 @@ std::unique_ptr<GameSession> create_game_session(const GameSetup& setup) {
     gen.province_count = setup.province_count;
     gen.npc_count = setup.npc_count;
     gen.max_good_tier = setup.max_good_tier;
+    gen.planet = setup.planet;
+    gen.planet_start = setup.planet_start;
     gen.goods_directory = paths.goods_dir;
     gen.recipes_directory = paths.recipes_dir;
     gen.facility_types_filepath = paths.facility_types_csv;

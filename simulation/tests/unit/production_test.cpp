@@ -4,6 +4,7 @@
 // Tests verify recipe execution, tech tier bonuses, bankrupt business
 // handling, criminal sector pricing, and derived demand output.
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -11,6 +12,7 @@
 #include "core/world_state/apply_deltas.h"  // rebuild_npc_indices
 #include "core/world_state/delta_buffer.h"
 #include "core/world_state/world_state.h"
+#include "modules/energy_base/energy_base_module.h"
 #include "modules/production/production_module.h"
 #include "modules/production/production_types.h"
 
@@ -1526,7 +1528,7 @@ TEST_CASE("test_shared_deposit_cannot_be_over_extracted",
     for (const auto& dd : delta.deposit_deltas) {
         REQUIRE(dd.province_id == province_id);
         REQUIRE(dd.deposit_id == 700u);
-        extracted += dd.quantity_extracted;
+        extracted += static_cast<float>(dd.quantity_extracted);
     }
     REQUIRE(extracted <= remaining + 0.001f);
     REQUIRE_THAT(extracted, Catch::Matchers::WithinAbs(ore.total_supply_delta, 0.001f));
@@ -1629,4 +1631,151 @@ TEST_CASE("test_unstaffed_facility_consumes_no_inputs", "[production][tier1][con
     auto coal = summarize_deltas(delta, "coking_coal", province_id);
     REQUIRE(coal.supply_count == 0);
     REQUIRE(coal.total_supply_delta == 0.0f);
+}
+
+// ===========================================================================
+// Deposits counted in tonnes (StockUnit::Tonnes), kept to double precision
+// ===========================================================================
+
+namespace {
+
+ResourceDeposit tonnes(uint32_t id, ResourceType type, double amount) {
+    ResourceDeposit d = make_deposit(id, type, 0.0f);
+    d.unit = StockUnit::Tonnes;
+    d.quantity = d.quantity_remaining = amount;
+    return d;
+}
+
+// Mines over one deposit, run day after day.
+struct Mines {
+    WorldState state = make_test_world_state();
+    ProductionModule module;
+
+    Mines(uint32_t count, const ResourceDeposit& deposit) {
+        add_market(state, "iron_ore", 0, 0.0f, 20.0f);
+        Province prov{};
+        prov.cohort_stats = std::make_unique<RegionCohortStats>();
+        prov.deposits = {deposit};
+        state.provinces.push_back(std::move(prov));
+        Recipe recipe = make_iron_extraction_recipe();
+        recipe.extracted_resource = deposit.type;  // whatever it is, it is sold as iron ore
+        module.recipe_registry().register_recipe(recipe);
+        for (uint32_t id = 1; id <= count; ++id) {
+            auto biz = make_test_business(id, 0);
+            biz.sector = BusinessSector::energy;
+            biz.cash = 1.0e9f;
+            state.npc_businesses.push_back(biz);
+            module.facility_registry().register_facility(
+                make_test_facility(id, id, 0, "iron_mining"));
+        }
+    }
+
+    double left() const { return state.provinces[0].deposits[0].quantity_remaining; }
+
+    // Returns what was raised. The stock is debited as the game does it; the ore is
+    // counted, not sold.
+    double day() {
+        DeltaBuffer delta{};
+        module.execute_province(0, state, delta);
+        double raised = 0.0;
+        for (const MarketDelta& m : delta.market_deltas) {
+            if (m.good_id == ProductionModule::good_id_from_string("iron_ore"))
+                raised += static_cast<double>(m.supply_delta.value_or(0.0f));
+        }
+        DeltaBuffer ground{};
+        ground.deposit_deltas = delta.deposit_deltas;
+        apply_deltas(state, ground);
+        return raised;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a small daily draw counts against a large deposit",
+          "[production][tier1][extraction][stock_unit]") {
+    // A float this large counts in steps of 32 tonnes, so 10 a day would never show.
+    Mines mine(1, tonnes(1, ResourceType::IronOre, 4.0e8));
+    double raised = 0.0;
+    for (int day = 0; day < 1000; ++day)
+        raised += mine.day();
+    CHECK(raised == 10000.0);
+    CHECK(mine.left() == 4.0e8 - 10000.0);
+}
+
+TEST_CASE("several mines share the last tonnes of a deposit",
+          "[production][tier1][extraction][stock_unit]") {
+    // 37.3 is no float, and the fourth mine finds only 7.3 of it left.
+    const double amount = 37.3;
+    Mines mines(5, tonnes(1, ResourceType::IronOre, amount));
+    double raised = 0.0;
+    for (int day = 0; day < 10; ++day) {
+        const double before = mines.left();
+        const double today = mines.day();
+        CHECK(today <= before);
+        raised += today;
+    }
+    CHECK(mines.left() == 0.0);
+    CHECK_THAT(raised, WithinRel(amount, 1e-12));
+}
+
+TEST_CASE("legacy deposits are drawn down in float steps, as they were",
+          "[production][tier1][extraction][stock_unit]") {
+    for (const float amount : {1234.567f, 37.3f, 4.0e8f}) {
+        CAPTURE(amount);
+        Mines mines(3, make_deposit(1, ResourceType::IronOre, amount));
+        float expected = amount;  // the arithmetic of the float field
+        for (int day = 0; day < 60; ++day) {
+            // Each mine's draw is its own delta, applied in turn.
+            float ledger = 0.0f;
+            float after = expected;
+            for (int i = 0; i < 3; ++i) {
+                const float here = std::max(0.0f, expected - ledger);
+                float ore = 10.0f;
+                if (ore > here)
+                    ore = std::min(10.0f * (here / 10.0f), here);
+                ledger += ore;
+                after = std::max(0.0f, after - ore);
+            }
+            expected = after;
+            mines.day();
+            REQUIRE(mines.left() == static_cast<double>(expected));
+        }
+    }
+}
+
+TEST_CASE("a coal seam keeps its tonnes from the commons to the market",
+          "[production][tier1][extraction][stock_unit]") {
+    // energy_base burns coal before there is a market, and mines dig it afterwards.
+    const double seam = 2.0e10;
+    Mines mines(2, tonnes(1, ResourceType::Coal, seam));
+    WorldState& w = mines.state;
+    w.era_catalog.load_builtin_default();
+    w.technology.current_era = 6;
+    w.technology.knowledge_level = 5.0e6f;
+    Province& p = w.provinces[0];
+    p.geography.area_km2 = 1800.0f;
+    p.cohort_stats->total_population = 500000;
+    p.cohort_stats->knowledge_level = 5.0e6f;
+    p.cohort_stats->subsistence_surplus_ratio = 1.6f;
+    p.cohort_stats->productive_capital = 1.0e6f;
+
+    EnergyBaseModule commons;
+    double out = 0.0;
+    for (uint32_t year = 1; year <= 3; ++year) {
+        w.current_tick = year * 365;
+        DeltaBuffer delta{};
+        commons.execute_province(0, w, delta);
+        apply_deltas(w, delta);
+        out += static_cast<double>(p.cohort_stats->coal_burned_per_year);
+    }
+    REQUIRE(out > 0.0);
+    CHECK_THAT(seam - mines.left(), WithinRel(out, 1e-9));
+
+    w.technology.current_era = 8;
+    const double before = mines.left();
+    double raised = 0.0;
+    for (int day = 0; day < 100; ++day)
+        raised += mines.day();
+    CHECK(raised == 2000.0);
+    CHECK(before - mines.left() == 2000.0);
 }

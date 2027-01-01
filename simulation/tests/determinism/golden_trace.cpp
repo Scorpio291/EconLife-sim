@@ -2,6 +2,7 @@
 
 #include "golden_trace.h"
 
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -225,13 +226,21 @@ void province_fields(const Province& p, std::vector<Field>& out) {
         const auto ix = static_cast<int64_t>(k);
         put_i(out, "deposit.id", d.id, ix);
         put_i(out, "deposit.type", d.type, ix);
-        put_f(out, "deposit.quantity", d.quantity, ix);
+        put_f(out, "deposit.quantity", static_cast<float>(d.quantity), ix);
         put_f(out, "deposit.quality", d.quality, ix);
         put_f(out, "deposit.depth", d.depth, ix);
         put_f(out, "deposit.accessibility", d.accessibility, ix);
         put_f(out, "deposit.depletion_rate", d.depletion_rate, ix);
-        put_f(out, "deposit.quantity_remaining", d.quantity_remaining, ix);
+        put_f(out, "deposit.quantity_remaining", static_cast<float>(d.quantity_remaining), ix);
         put_i(out, "deposit.era_unlock", d.era_unlock, ix);
+        // Legacy amounts are floats exactly, so their traces stay comparable with older
+        // ones. Other units add their full bits.
+        if (d.unit != StockUnit::Legacy) {
+            put_i(out, "deposit.unit", d.unit, ix);
+            put_i(out, "deposit.quantity_bits", std::bit_cast<uint64_t>(d.quantity), ix);
+            put_i(out, "deposit.quantity_remaining_bits",
+                  std::bit_cast<uint64_t>(d.quantity_remaining), ix);
+        }
     }
 
     const auto& dm = p.demographics;

@@ -22,6 +22,7 @@
 #include "core/world_gen/facility_generator.h"
 #include "core/world_gen/h3_utils.h"
 #include "core/world_gen/nation_generator.h"
+#include "core/world_gen/planet_region.h"
 #include "core/world_gen/premarket_genesis.h"
 #include "core/world_gen/settlement_generator.h"
 #include "core/world_gen/worldgen_streams.h"
@@ -342,6 +343,13 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
         !world.occupation_catalog.load_from_directory(config.occupations_directory)) {
         world.occupation_catalog.load_builtin_default();
     }
+    // With a planet, the region to play on comes from there, peopled as in the starting era.
+    std::optional<PlanetRegion> region;
+    const EraDefinition* const first_era = world.era_catalog.by_index(config.starting_era);
+    if (config.planet)
+        region.emplace(*config.planet, config.province_count, config.planet_start,
+                       first_era ? first_era->key : std::string());
+
     // Founding population scale: a dawn (pre-market commons) world starts as a SMALL
     // dispersed band, not a modern-scale provincial population, so it sits within the
     // land's subsistence carrying capacity rather than instantly famine-crashing.
@@ -349,46 +357,54 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
         const EraDefinition* se = world.era_catalog.by_index(config.starting_era);
         const std::string regime = se ? se->economic_regime : std::string();
         const bool commons = (regime == "subsistence" || regime == "barter");
-        // Auto-shrink only if the caller hasn't already dialed it down.
-        if (commons && config.founding_population_scale >= 1.0f)
+        // Auto-shrink only if the caller hasn't already dialed it down. The planet already
+        // has no more people than its period can feed.
+        if (commons && !region && config.founding_population_scale >= 1.0f)
             config.founding_population_scale = kCommonsFoundingPopulationScale;
     }
 
     // Step 2: Provinces with varied geography
     DeterministicRNG provinces_rng = stream(WorldGenStage::provinces);
-    create_provinces(world, provinces_rng, config);
+    create_provinces(world, provinces_rng, config, region ? &*region : nullptr);
 
     // Step 3: Province links (adjacency graph)
     create_province_links(world);
 
-    // Step 3b: Stage 1 — Tectonic context (WorldGen v0.18).
-    // Runs after province geography is set so lat/lng/elevation are available.
-    // Assigns tectonic_context, rock_type, geology_type, tectonic_stress, plate_age,
-    // and seeds tectonic-context-specific resource deposits.
-    DeterministicRNG plates_rng = stream(WorldGenStage::plates);
-    generate_plates(world, plates_rng, config);
+    if (region) {
+        // The planet has been through all of these stages, in more detail.
+        DeterministicRNG atmosphere_rng = stream(WorldGenStage::atmosphere);
+        DeterministicRNG hydrology_rng = stream(WorldGenStage::hydrology);
+        finish_planet_provinces(world, *region, atmosphere_rng, hydrology_rng, config);
+    } else {
+        // Step 3b: Stage 1 — Tectonic context (WorldGen v0.18).
+        // Runs after province geography is set so lat/lng/elevation are available.
+        // Assigns tectonic_context, rock_type, geology_type, tectonic_stress, plate_age,
+        // and seeds tectonic-context-specific resource deposits.
+        DeterministicRNG plates_rng = stream(WorldGenStage::plates);
+        generate_plates(world, plates_rng, config);
 
-    // Step 3b2: Stage 4 — Atmosphere (WorldGen v0.18).
-    // Derives temperature/precipitation from latitude + altitude + Hadley cells,
-    // computes rain shadow, monsoon, ocean currents, ENSO susceptibility,
-    // continentality, geographic vulnerability, and re-derives Köppen zones.
-    // Runs after generate_plates() and create_province_links().
-    DeterministicRNG atmosphere_rng = stream(WorldGenStage::atmosphere);
-    simulate_atmosphere(world, atmosphere_rng, config);
+        // Step 3b2: Stage 4 — Atmosphere (WorldGen v0.18).
+        // Derives temperature/precipitation from latitude + altitude + Hadley cells,
+        // computes rain shadow, monsoon, ocean currents, ENSO susceptibility,
+        // continentality, geographic vulnerability, and re-derives Köppen zones.
+        // Runs after generate_plates() and create_province_links().
+        DeterministicRNG atmosphere_rng = stream(WorldGenStage::atmosphere);
+        simulate_atmosphere(world, atmosphere_rng, config);
 
-    // Step 3b3: Stage 3 — Hydrology (WorldGen v0.18).
-    // Computes drainage basins, river networks, snowpack, snowmelt propagation,
-    // groundwater, springs, alluvial fans, deltas, endorheic basins, port capacity.
-    // Runs after simulate_atmosphere() (reads precipitation for snowpack/groundwater)
-    // and generate_plates() (reads geology_type for groundwater).
-    DeterministicRNG hydrology_rng = stream(WorldGenStage::hydrology);
-    calculate_hydrology(world, hydrology_rng, config);
+        // Step 3b3: Stage 3 — Hydrology (WorldGen v0.18).
+        // Computes drainage basins, river networks, snowpack, snowmelt propagation,
+        // groundwater, springs, alluvial fans, deltas, endorheic basins, port capacity.
+        // Runs after simulate_atmosphere() (reads precipitation for snowpack/groundwater)
+        // and generate_plates() (reads geology_type for groundwater).
+        DeterministicRNG hydrology_rng = stream(WorldGenStage::hydrology);
+        calculate_hydrology(world, hydrology_rng, config);
 
-    // Step 3b4: Stage 4a — Province geography refinement (WorldGen v0.18).
-    // Scales elevation from terrain_roughness. Temperature lapse rate is now
-    // handled in simulate_atmosphere(), but elevation scaling must run before
-    // detect_terrain_flags() so mountain pass detection uses corrected elevation.
-    refine_province_geography(world, config);
+        // Step 3b4: Stage 4a — Province geography refinement (WorldGen v0.18).
+        // Scales elevation from terrain_roughness. Temperature lapse rate is now
+        // handled in simulate_atmosphere(), but elevation scaling must run before
+        // detect_terrain_flags() so mountain pass detection uses corrected elevation.
+        refine_province_geography(world, config);
+    }
 
     // Step 3c: Stage 2 derived — Terrain flag detection (WorldGen v0.18).
     // Detects mountain passes (chokepoints) and island isolation.
@@ -409,6 +425,14 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     // Runs after derive_soils_and_biomes() (permafrost reduces ag_productivity further).
     DeterministicRNG features_rng = stream(WorldGenStage::special_features);
     detect_special_features(world, features_rng, config);
+    if (region) {
+        // Craters are drawn at random, and there are none on the planet.
+        for (auto& p : world.provinces) {
+            p.has_impact_crater = false;
+            p.impact_crater_diameter_km = 0.0f;
+            p.impact_mineral_signal = 0.0f;
+        }
+    }
 
     // The world's physical hazards — read by modules for per-setting effects.
     world.hazard_settings = config.hazard_settings;
@@ -510,8 +534,11 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     // Applies radiogenic decay to Uranium, Geothermal; helium accumulation on
     // NaturalGas; cobalt fraction on Copper; peat on Histosol provinces.
     // Runs after soils/biomes (needs soil_type) and after all deposit seeding.
-    DeterministicRNG age_rng = stream(WorldGenStage::age_modifiers);
-    apply_age_modifiers(world, age_rng, config);
+    // A planet's deposits are as age has left them, and none may be added.
+    if (!region) {
+        DeterministicRNG age_rng = stream(WorldGenStage::age_modifiers);
+        apply_age_modifiers(world, age_rng, config);
+    }
 
     // Step 3f2: Stage 8 — Deterministic resource seeding (WorldGen v0.18).
     // Sand, aggregate, solar potential, wind potential — derived from geology,
@@ -784,6 +811,67 @@ WorldGenerator::ProvinceArchetype WorldGenerator::assign_archetype(Deterministic
 // Province creation with archetype-driven variation
 // ===========================================================================
 
+// Background-population cohorts (population_aging). Distribute the province
+// population across the 12 DemographicGroups with fixed deterministic
+// weights, seeding per-group income/education/employment from the province
+// demographics. regional_wage_anchor (education-linked) anchors the monthly
+// income convergence. Weights sum to 1.0.
+static void seed_cohorts(Province& province) {
+    const auto total = static_cast<double>(province.demographics.total_population);
+    const float edu = province.demographics.education_level;
+    const float emp = province.cohort_stats->formal_employment_rate;
+    const float base_wage = 50.0f + 150.0f * edu;
+    province.cohort_stats->regional_wage_anchor = base_wage;
+
+    struct GroupSeed {
+        DemographicGroup group;
+        float weight;       // share of total population
+        float income_mult;  // x base_wage
+        float emp_rate;     // employment_rate
+        float edu_off;      // education offset vs province edu
+    };
+    const GroupSeed seeds[] = {
+        {DemographicGroup::youth_urban, 0.08f, 0.30f, 0.30f, -0.05f},
+        {DemographicGroup::youth_rural, 0.05f, 0.25f, 0.30f, -0.10f},
+        {DemographicGroup::working_urban_low, 0.12f, 0.60f, emp, -0.05f},
+        {DemographicGroup::working_urban_mid, 0.12f, 1.00f, emp, 0.00f},
+        {DemographicGroup::working_urban_high, 0.06f, 1.80f, emp, 0.15f},
+        {DemographicGroup::working_rural_low, 0.10f, 0.55f, emp, -0.10f},
+        {DemographicGroup::working_rural_mid, 0.08f, 0.90f, emp, -0.05f},
+        {DemographicGroup::working_rural_high, 0.04f, 1.60f, emp, 0.10f},
+        {DemographicGroup::retiree_urban, 0.08f, 0.70f, 0.05f, 0.00f},
+        {DemographicGroup::retiree_rural, 0.05f, 0.65f, 0.05f, -0.05f},
+        {DemographicGroup::student, 0.06f, 0.30f, 0.00f, 0.20f},
+        {DemographicGroup::unemployed, 0.16f, 0.10f, 0.00f, -0.05f},
+    };
+    for (const auto& s : seeds) {
+        PopulationCohort c;
+        c.group = s.group;
+        c.size = static_cast<uint32_t>(total * static_cast<double>(s.weight));
+        c.median_income = base_wage * s.income_mult;
+        c.education_level = std::clamp(edu + s.edu_off, 0.0f, 1.0f);
+        c.employment_rate = std::clamp(s.emp_rate, 0.0f, 1.0f);
+        c.addiction_prevalence = province.cohort_stats->addiction_rate;
+        province.cohort_stats->cohorts[s.group] = c;
+    }
+    uint32_t pop = 0;
+    uint32_t urban = 0;
+    for (const auto& [g, c] : province.cohort_stats->cohorts) {
+        pop += c.size;
+        if (g == DemographicGroup::youth_urban || g == DemographicGroup::working_urban_low ||
+            g == DemographicGroup::working_urban_mid || g == DemographicGroup::working_urban_high ||
+            g == DemographicGroup::retiree_urban)
+            urban += c.size;
+    }
+    province.cohort_stats->total_population = pop;
+    // The town's size is the people in it, from the first tick — the same headcount
+    // apply_deltas keeps in step thereafter. A pre-market world starts with these
+    // modern weights and then drains: the countryside is where the food is, and
+    // migration answers to what the catchment can actually feed.
+    province.cohort_stats->urban_population = static_cast<float>(urban);
+    province.cohort_stats->mean_income = base_wage;
+}
+
 void WorldGenerator::apply_archetype(Province& province, ProvinceArchetype archetype,
                                      DeterministicRNG& rng, const WorldGeneratorConfig& config) {
     // Base values — varied by archetype.
@@ -967,66 +1055,7 @@ void WorldGenerator::apply_archetype(Province& province, ProvinceArchetype arche
         config.criminal_baseline + rng.next_float() * 0.05f;
     province.cohort_stats->formal_employment_rate = 0.6f + rng.next_float() * 0.25f;
 
-    // Background-population cohorts (population_aging). Distribute the province
-    // population across the 12 DemographicGroups with fixed deterministic
-    // weights, seeding per-group income/education/employment from the province
-    // demographics. regional_wage_anchor (education-linked) anchors the monthly
-    // income convergence. Weights sum to 1.0.
-    {
-        const auto total = static_cast<double>(province.demographics.total_population);
-        const float edu = province.demographics.education_level;
-        const float emp = province.cohort_stats->formal_employment_rate;
-        const float base_wage = 50.0f + 150.0f * edu;
-        province.cohort_stats->regional_wage_anchor = base_wage;
-
-        struct GroupSeed {
-            DemographicGroup group;
-            float weight;       // share of total population
-            float income_mult;  // x base_wage
-            float emp_rate;     // employment_rate
-            float edu_off;      // education offset vs province edu
-        };
-        const GroupSeed seeds[] = {
-            {DemographicGroup::youth_urban, 0.08f, 0.30f, 0.30f, -0.05f},
-            {DemographicGroup::youth_rural, 0.05f, 0.25f, 0.30f, -0.10f},
-            {DemographicGroup::working_urban_low, 0.12f, 0.60f, emp, -0.05f},
-            {DemographicGroup::working_urban_mid, 0.12f, 1.00f, emp, 0.00f},
-            {DemographicGroup::working_urban_high, 0.06f, 1.80f, emp, 0.15f},
-            {DemographicGroup::working_rural_low, 0.10f, 0.55f, emp, -0.10f},
-            {DemographicGroup::working_rural_mid, 0.08f, 0.90f, emp, -0.05f},
-            {DemographicGroup::working_rural_high, 0.04f, 1.60f, emp, 0.10f},
-            {DemographicGroup::retiree_urban, 0.08f, 0.70f, 0.05f, 0.00f},
-            {DemographicGroup::retiree_rural, 0.05f, 0.65f, 0.05f, -0.05f},
-            {DemographicGroup::student, 0.06f, 0.30f, 0.00f, 0.20f},
-            {DemographicGroup::unemployed, 0.16f, 0.10f, 0.00f, -0.05f},
-        };
-        for (const auto& s : seeds) {
-            PopulationCohort c;
-            c.group = s.group;
-            c.size = static_cast<uint32_t>(total * static_cast<double>(s.weight));
-            c.median_income = base_wage * s.income_mult;
-            c.education_level = std::clamp(edu + s.edu_off, 0.0f, 1.0f);
-            c.employment_rate = std::clamp(s.emp_rate, 0.0f, 1.0f);
-            c.addiction_prevalence = province.cohort_stats->addiction_rate;
-            province.cohort_stats->cohorts[s.group] = c;
-        }
-        uint32_t pop = 0;
-        uint32_t urban = 0;
-        for (const auto& [g, c] : province.cohort_stats->cohorts) {
-            pop += c.size;
-            if (g == DemographicGroup::youth_urban || g == DemographicGroup::working_urban_low ||
-                g == DemographicGroup::working_urban_mid ||
-                g == DemographicGroup::working_urban_high || g == DemographicGroup::retiree_urban)
-                urban += c.size;
-        }
-        province.cohort_stats->total_population = pop;
-        // The town's size is the people in it, from the first tick — the same headcount
-        // apply_deltas keeps in step thereafter. A pre-market world starts with these
-        // modern weights and then drains: the countryside is where the food is, and
-        // migration answers to what the catchment can actually feed.
-        province.cohort_stats->urban_population = static_cast<float>(urban);
-        province.cohort_stats->mean_income = base_wage;
-    }
+    seed_cohorts(province);
 
     province.conditions.regulatory_compliance_index = 0.7f + rng.next_float() * 0.2f;
     province.conditions.drought_modifier = 1.0f;
@@ -1048,7 +1077,8 @@ void WorldGenerator::apply_archetype(Province& province, ProvinceArchetype arche
 }
 
 void WorldGenerator::create_provinces(WorldState& world, DeterministicRNG& rng,
-                                      const WorldGeneratorConfig& config) {
+                                      const WorldGeneratorConfig& config,
+                                      const PlanetRegion* region) {
     // Derive a deterministic center lat/lng from the world seed.
     // Range: [-60, 60] lat, [-180, 180] lng — avoids polar edge cases.
     double center_lat = (static_cast<double>(rng.next_uint(12000)) / 100.0) - 60.0;
@@ -1056,7 +1086,13 @@ void WorldGenerator::create_provinces(WorldState& world, DeterministicRNG& rng,
     H3Index center_cell = h3_utils::lat_lng_to_cell(center_lat, center_lng, 4);
 
     // Get a contiguous group of province_count cells via BFS (sorted for determinism).
-    auto h3_cells = h3_utils::grid_compact_group(center_cell, config.province_count);
+    std::vector<H3Index> h3_cells;
+    if (region) {
+        for (const PlanetProvince& facts : region->provinces())
+            h3_cells.push_back(facts.cell);
+    } else {
+        h3_cells = h3_utils::grid_compact_group(center_cell, config.province_count);
+    }
 
     for (uint32_t p = 0; p < config.province_count; ++p) {
         Province province{};
@@ -1074,7 +1110,8 @@ void WorldGenerator::create_provinces(WorldState& world, DeterministicRNG& rng,
         // demographic numbers when the module runs.
         province.cohort_stats = std::make_unique<RegionCohortStats>();
 
-        ProvinceArchetype archetype = assign_archetype(rng, p, config.province_count);
+        ProvinceArchetype archetype = region ? planet_archetype(region->provinces(), p)
+                                             : assign_archetype(rng, p, config.province_count);
         province.province_archetype_index = static_cast<uint8_t>(archetype);
 
         // Generate fictional name.
@@ -1086,6 +1123,8 @@ void WorldGenerator::create_provinces(WorldState& world, DeterministicRNG& rng,
         province.real_world_reference = "generated";
 
         apply_archetype(province, archetype, rng, config);
+        if (region)
+            apply_planet(province, region->provinces()[p], config);
 
         world.provinces.push_back(std::move(province));
     }
@@ -1699,11 +1738,15 @@ void WorldGenerator::apply_age_modifiers(WorldState& world, DeterministicRNG& rn
         for (auto& deposit : prov.deposits) {
             switch (deposit.type) {
                 case ResourceType::Uranium:
-                    deposit.quantity *= uranium_age_modifier(age);
+                    deposit.quantity =
+                        as_stock(deposit.unit,
+                                 deposit.quantity * static_cast<double>(uranium_age_modifier(age)));
                     deposit.quantity_remaining = deposit.quantity;
                     break;
                 case ResourceType::Geothermal:
-                    deposit.quantity *= geothermal_age_modifier(age);
+                    deposit.quantity = as_stock(
+                        deposit.unit,
+                        deposit.quantity * static_cast<double>(geothermal_age_modifier(age)));
                     deposit.quantity_remaining = deposit.quantity;
                     break;
                 case ResourceType::NaturalGas: {
@@ -2040,6 +2083,206 @@ void WorldGenerator::seed_deterministic_resources(WorldState& world, Determinist
 //           ocean currents, ENSO, continentality, Köppen re-derivation
 // ===========================================================================
 
+static void set_warmest_and_coldest(Province& prov) {
+    // Derive min/max from average with seasonal amplitude.
+    float lat_amplitude = std::abs(prov.geography.latitude) * 0.25f;  // higher lat = more seasons
+    float continent_amp = prov.climate.continentality * 8.0f;         // interior = bigger swings
+    float amplitude = std::max(5.0f, lat_amplitude + continent_amp);
+
+    prov.climate.temperature_min_c = prov.climate.temperature_avg_c - amplitude * 0.6f;
+    prov.climate.temperature_max_c = prov.climate.temperature_avg_c + amplitude * 0.4f;
+
+    // Clamp to physically plausible extremes.
+    prov.climate.temperature_avg_c =
+        std::max(-50.0f, std::min(50.0f, prov.climate.temperature_avg_c));
+    prov.climate.temperature_min_c =
+        std::max(-65.0f, std::min(prov.climate.temperature_avg_c, prov.climate.temperature_min_c));
+    prov.climate.temperature_max_c =
+        std::max(prov.climate.temperature_avg_c, std::min(60.0f, prov.climate.temperature_max_c));
+}
+
+static KoppenZone classify_koppen_zone(float temp_avg, float precip_mm, float seasonality) {
+    // Polar
+    if (temp_avg < -10.0f)
+        return KoppenZone::EF;
+    if (temp_avg < 0.0f)
+        return KoppenZone::ET;
+
+    // Hot desert / steppe
+    if (precip_mm < 250.0f) {
+        return temp_avg > 18.0f ? KoppenZone::BWh : KoppenZone::BWk;
+    }
+    if (precip_mm < 500.0f) {
+        return temp_avg > 18.0f ? KoppenZone::BSh : KoppenZone::BSk;
+    }
+
+    // Tropical (warm year-round + wet)
+    if (temp_avg > 22.0f && precip_mm > 1500.0f) {
+        if (seasonality < 0.30f)
+            return KoppenZone::Af;
+        if (seasonality < 0.60f)
+            return KoppenZone::Am;
+        return KoppenZone::Aw;
+    }
+    if (temp_avg > 20.0f && precip_mm > 1000.0f) {
+        return seasonality > 0.50f ? KoppenZone::Aw : KoppenZone::Am;
+    }
+
+    // Continental (cold winters)
+    if (temp_avg < 5.0f) {
+        if (precip_mm < 400.0f)
+            return KoppenZone::Dfd;
+        return temp_avg < -5.0f ? KoppenZone::Dfc : KoppenZone::Dfb;
+    }
+
+    // Temperate
+    if (seasonality > 0.55f) {
+        // Dry summer = Mediterranean.
+        return temp_avg > 16.0f ? KoppenZone::Csa : KoppenZone::Csb;
+    }
+    if (seasonality > 0.40f && temp_avg > 18.0f) {
+        return KoppenZone::Cwa;  // subtropical monsoon
+    }
+    if (temp_avg > 14.0f) {
+        return precip_mm > 1000.0f ? KoppenZone::Cfa : KoppenZone::Cfb;
+    }
+    if (temp_avg > 8.0f)
+        return KoppenZone::Cfb;
+    if (temp_avg > 3.0f)
+        return KoppenZone::Cfc;
+
+    // Continental fallback.
+    return temp_avg > 10.0f ? KoppenZone::Dfa : KoppenZone::Dfb;
+}
+
+void WorldGenerator::derive_rain_rhythm(WorldState& world, DeterministicRNG& rng) {
+    // -----------------------------------------------------------------------
+    // Pass 7: ENSO susceptibility per province.
+    // -----------------------------------------------------------------------
+    for (auto& prov : world.provinces) {
+        float abs_lat = std::abs(prov.geography.latitude);
+        float base;
+
+        if (abs_lat < 10.0f) {
+            base = 0.90f;
+        } else if (abs_lat < 25.0f) {
+            base = 0.80f;
+        } else if (abs_lat < 40.0f) {
+            base = 0.50f;
+        } else if (abs_lat < 60.0f) {
+            base = 0.25f;
+        } else {
+            base = 0.05f;
+        }
+
+        // Continentality dampens ENSO signal.
+        prov.climate.enso_susceptibility = base * (1.0f - prov.climate.continentality * 0.40f);
+    }
+
+    // -----------------------------------------------------------------------
+    // Pass 8: Precipitation seasonality for non-monsoon provinces.
+    // -----------------------------------------------------------------------
+    for (auto& prov : world.provinces) {
+        if (prov.climate.is_monsoon)
+            continue;  // already set in monsoon pass
+
+        float abs_lat = std::abs(prov.geography.latitude);
+        if (abs_lat < 10.0f) {
+            // Equatorial: relatively even year-round.
+            prov.climate.precipitation_seasonality = 0.10f + rng.next_float() * 0.10f;
+        } else if (abs_lat < 30.0f) {
+            // Subtropical: dry season + wet season.
+            prov.climate.precipitation_seasonality = 0.30f + rng.next_float() * 0.25f;
+        } else if (abs_lat < 60.0f) {
+            // Temperate/oceanic: moderate seasonality.
+            float cont_effect = prov.climate.continentality * 0.15f;
+            prov.climate.precipitation_seasonality = 0.15f + cont_effect + rng.next_float() * 0.10f;
+        } else {
+            // Polar: low precipitation, concentrated in warmer months.
+            prov.climate.precipitation_seasonality = 0.25f + rng.next_float() * 0.15f;
+        }
+    }
+}
+
+void WorldGenerator::derive_climate_hazards(WorldState& world, DeterministicRNG& rng) {
+    // -----------------------------------------------------------------------
+    // Pass 10: Geographic vulnerability derivation.
+    // -----------------------------------------------------------------------
+    for (auto& prov : world.provinces) {
+        KoppenZone kz = prov.climate.koppen_zone;
+        float base_vuln;
+
+        // Polar/alpine
+        if (kz == KoppenZone::EF || kz == KoppenZone::ET ||
+            prov.geography.elevation_avg_m > 3000.0f) {
+            base_vuln = 0.85f + rng.next_float() * 0.15f;
+        }
+        // Tropical coastal
+        else if ((kz == KoppenZone::Af || kz == KoppenZone::Am) &&
+                 prov.geography.coastal_length_km > 50.0f) {
+            base_vuln = 0.80f + rng.next_float() * 0.15f;
+        }
+        // Hot arid
+        else if (kz == KoppenZone::BWh || kz == KoppenZone::BSh) {
+            base_vuln = 0.65f + rng.next_float() * 0.15f;
+        }
+        // Subtropical / tropical savanna
+        else if (kz == KoppenZone::Cfa || kz == KoppenZone::Cwa || kz == KoppenZone::Aw) {
+            base_vuln = 0.45f + rng.next_float() * 0.20f;
+        }
+        // Continental warm
+        else if (kz == KoppenZone::Dfa || kz == KoppenZone::Dfb) {
+            base_vuln = 0.30f + rng.next_float() * 0.15f;
+        }
+        // Subarctic non-coastal
+        else if ((kz == KoppenZone::Dfc || kz == KoppenZone::Dfd) && prov.geography.is_landlocked) {
+            base_vuln = 0.25f + rng.next_float() * 0.15f;
+        }
+        // Temperate oceanic
+        else if (kz == KoppenZone::Cfb || kz == KoppenZone::Cfc) {
+            base_vuln = 0.20f + rng.next_float() * 0.15f;
+        }
+        // Default
+        else {
+            base_vuln = 0.35f + rng.next_float() * 0.20f;
+        }
+
+        // Tectonic stress adds vulnerability (earthquake/eruption risk).
+        base_vuln += prov.tectonic_stress * 0.10f;
+
+        prov.climate.geographic_vulnerability = std::min(1.0f, std::max(0.0f, base_vuln));
+    }
+
+    // -----------------------------------------------------------------------
+    // Pass 11: Drought vulnerability refinement from atmosphere physics.
+    // Blend the archetype-set value with a physics-derived estimate.
+    // -----------------------------------------------------------------------
+    for (auto& prov : world.provinces) {
+        float phys_drought = 0.0f;
+        KoppenZone kz = prov.climate.koppen_zone;
+
+        if (kz == KoppenZone::BWh || kz == KoppenZone::BWk) {
+            phys_drought = 0.70f + rng.next_float() * 0.20f;
+        } else if (kz == KoppenZone::BSh || kz == KoppenZone::BSk) {
+            phys_drought = 0.50f + rng.next_float() * 0.20f;
+        } else if (kz == KoppenZone::Csa || kz == KoppenZone::Csb) {
+            phys_drought = 0.35f + rng.next_float() * 0.15f;  // dry summers
+        } else if (kz == KoppenZone::Aw) {
+            phys_drought = 0.30f + rng.next_float() * 0.15f;  // dry season
+        } else if (kz == KoppenZone::Af || kz == KoppenZone::Am) {
+            phys_drought = 0.05f + rng.next_float() * 0.10f;  // wet tropics
+        } else if (kz == KoppenZone::Cfb || kz == KoppenZone::Cfc) {
+            phys_drought = 0.10f + rng.next_float() * 0.10f;
+        } else {
+            phys_drought = 0.20f + rng.next_float() * 0.15f;
+        }
+
+        // Blend 50% physics, 50% archetype.
+        prov.climate.drought_vulnerability =
+            prov.climate.drought_vulnerability * 0.50f + phys_drought * 0.50f;
+    }
+}
+
 void WorldGenerator::simulate_atmosphere(WorldState& world, DeterministicRNG& rng,
                                          const WorldGeneratorConfig& config) {
     if (world.provinces.empty())
@@ -2112,22 +2355,7 @@ void WorldGenerator::simulate_atmosphere(WorldState& world, DeterministicRNG& rn
         float arch_temp = prov.climate.temperature_avg_c;
         prov.climate.temperature_avg_c = arch_temp * 0.40f + phys_temp * 0.60f;
 
-        // Derive min/max from average with seasonal amplitude.
-        float lat_amplitude =
-            std::abs(prov.geography.latitude) * 0.25f;             // higher lat = more seasons
-        float continent_amp = prov.climate.continentality * 8.0f;  // interior = bigger swings
-        float amplitude = std::max(5.0f, lat_amplitude + continent_amp);
-
-        prov.climate.temperature_min_c = prov.climate.temperature_avg_c - amplitude * 0.6f;
-        prov.climate.temperature_max_c = prov.climate.temperature_avg_c + amplitude * 0.4f;
-
-        // Clamp to physically plausible extremes.
-        prov.climate.temperature_avg_c =
-            std::max(-50.0f, std::min(50.0f, prov.climate.temperature_avg_c));
-        prov.climate.temperature_min_c = std::max(
-            -65.0f, std::min(prov.climate.temperature_avg_c, prov.climate.temperature_min_c));
-        prov.climate.temperature_max_c = std::max(prov.climate.temperature_avg_c,
-                                                  std::min(60.0f, prov.climate.temperature_max_c));
+        set_warmest_and_coldest(prov);
     }
 
     // -----------------------------------------------------------------------
@@ -2284,52 +2512,7 @@ void WorldGenerator::simulate_atmosphere(WorldState& world, DeterministicRNG& rn
             std::min(1.0f, prov.climate.flood_vulnerability + a.monsoon_flood_bonus);
     }
 
-    // -----------------------------------------------------------------------
-    // Pass 7: ENSO susceptibility per province.
-    // -----------------------------------------------------------------------
-    for (auto& prov : world.provinces) {
-        float abs_lat = std::abs(prov.geography.latitude);
-        float base;
-
-        if (abs_lat < 10.0f) {
-            base = 0.90f;
-        } else if (abs_lat < 25.0f) {
-            base = 0.80f;
-        } else if (abs_lat < 40.0f) {
-            base = 0.50f;
-        } else if (abs_lat < 60.0f) {
-            base = 0.25f;
-        } else {
-            base = 0.05f;
-        }
-
-        // Continentality dampens ENSO signal.
-        prov.climate.enso_susceptibility = base * (1.0f - prov.climate.continentality * 0.40f);
-    }
-
-    // -----------------------------------------------------------------------
-    // Pass 8: Precipitation seasonality for non-monsoon provinces.
-    // -----------------------------------------------------------------------
-    for (auto& prov : world.provinces) {
-        if (prov.climate.is_monsoon)
-            continue;  // already set in monsoon pass
-
-        float abs_lat = std::abs(prov.geography.latitude);
-        if (abs_lat < 10.0f) {
-            // Equatorial: relatively even year-round.
-            prov.climate.precipitation_seasonality = 0.10f + rng.next_float() * 0.10f;
-        } else if (abs_lat < 30.0f) {
-            // Subtropical: dry season + wet season.
-            prov.climate.precipitation_seasonality = 0.30f + rng.next_float() * 0.25f;
-        } else if (abs_lat < 60.0f) {
-            // Temperate/oceanic: moderate seasonality.
-            float cont_effect = prov.climate.continentality * 0.15f;
-            prov.climate.precipitation_seasonality = 0.15f + cont_effect + rng.next_float() * 0.10f;
-        } else {
-            // Polar: low precipitation, concentrated in warmer months.
-            prov.climate.precipitation_seasonality = 0.25f + rng.next_float() * 0.15f;
-        }
-    }
+    derive_rain_rhythm(world, rng);
 
     // -----------------------------------------------------------------------
     // Pass 9: Re-derive Köppen zone from physics.
@@ -2337,60 +2520,6 @@ void WorldGenerator::simulate_atmosphere(WorldState& world, DeterministicRNG& rn
     // to classify. Blends with archetype: 70% physics / 30% archetype (keep
     // archetype if physics is ambiguous within the same major group).
     // -----------------------------------------------------------------------
-    auto classify_koppen = [](float temp_avg, float precip_mm, float seasonality) -> KoppenZone {
-        // Polar
-        if (temp_avg < -10.0f)
-            return KoppenZone::EF;
-        if (temp_avg < 0.0f)
-            return KoppenZone::ET;
-
-        // Hot desert / steppe
-        if (precip_mm < 250.0f) {
-            return temp_avg > 18.0f ? KoppenZone::BWh : KoppenZone::BWk;
-        }
-        if (precip_mm < 500.0f) {
-            return temp_avg > 18.0f ? KoppenZone::BSh : KoppenZone::BSk;
-        }
-
-        // Tropical (warm year-round + wet)
-        if (temp_avg > 22.0f && precip_mm > 1500.0f) {
-            if (seasonality < 0.30f)
-                return KoppenZone::Af;
-            if (seasonality < 0.60f)
-                return KoppenZone::Am;
-            return KoppenZone::Aw;
-        }
-        if (temp_avg > 20.0f && precip_mm > 1000.0f) {
-            return seasonality > 0.50f ? KoppenZone::Aw : KoppenZone::Am;
-        }
-
-        // Continental (cold winters)
-        if (temp_avg < 5.0f) {
-            if (precip_mm < 400.0f)
-                return KoppenZone::Dfd;
-            return temp_avg < -5.0f ? KoppenZone::Dfc : KoppenZone::Dfb;
-        }
-
-        // Temperate
-        if (seasonality > 0.55f) {
-            // Dry summer = Mediterranean.
-            return temp_avg > 16.0f ? KoppenZone::Csa : KoppenZone::Csb;
-        }
-        if (seasonality > 0.40f && temp_avg > 18.0f) {
-            return KoppenZone::Cwa;  // subtropical monsoon
-        }
-        if (temp_avg > 14.0f) {
-            return precip_mm > 1000.0f ? KoppenZone::Cfa : KoppenZone::Cfb;
-        }
-        if (temp_avg > 8.0f)
-            return KoppenZone::Cfb;
-        if (temp_avg > 3.0f)
-            return KoppenZone::Cfc;
-
-        // Continental fallback.
-        return temp_avg > 10.0f ? KoppenZone::Dfa : KoppenZone::Dfb;
-    };
-
     // Helper: same major group?
     auto major_group = [](KoppenZone kz) -> uint8_t {
         uint8_t v = static_cast<uint8_t>(kz);
@@ -2407,8 +2536,8 @@ void WorldGenerator::simulate_atmosphere(WorldState& world, DeterministicRNG& rn
 
     for (auto& prov : world.provinces) {
         KoppenZone physics_kz =
-            classify_koppen(prov.climate.temperature_avg_c, prov.climate.precipitation_mm,
-                            prov.climate.precipitation_seasonality);
+            classify_koppen_zone(prov.climate.temperature_avg_c, prov.climate.precipitation_mm,
+                                 prov.climate.precipitation_seasonality);
 
         KoppenZone archetype_kz = prov.climate.koppen_zone;
 
@@ -2421,87 +2550,176 @@ void WorldGenerator::simulate_atmosphere(WorldState& world, DeterministicRNG& rn
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Pass 10: Geographic vulnerability derivation.
-    // -----------------------------------------------------------------------
-    for (auto& prov : world.provinces) {
-        KoppenZone kz = prov.climate.koppen_zone;
-        float base_vuln;
-
-        // Polar/alpine
-        if (kz == KoppenZone::EF || kz == KoppenZone::ET ||
-            prov.geography.elevation_avg_m > 3000.0f) {
-            base_vuln = 0.85f + rng.next_float() * 0.15f;
-        }
-        // Tropical coastal
-        else if ((kz == KoppenZone::Af || kz == KoppenZone::Am) &&
-                 prov.geography.coastal_length_km > 50.0f) {
-            base_vuln = 0.80f + rng.next_float() * 0.15f;
-        }
-        // Hot arid
-        else if (kz == KoppenZone::BWh || kz == KoppenZone::BSh) {
-            base_vuln = 0.65f + rng.next_float() * 0.15f;
-        }
-        // Subtropical / tropical savanna
-        else if (kz == KoppenZone::Cfa || kz == KoppenZone::Cwa || kz == KoppenZone::Aw) {
-            base_vuln = 0.45f + rng.next_float() * 0.20f;
-        }
-        // Continental warm
-        else if (kz == KoppenZone::Dfa || kz == KoppenZone::Dfb) {
-            base_vuln = 0.30f + rng.next_float() * 0.15f;
-        }
-        // Subarctic non-coastal
-        else if ((kz == KoppenZone::Dfc || kz == KoppenZone::Dfd) && prov.geography.is_landlocked) {
-            base_vuln = 0.25f + rng.next_float() * 0.15f;
-        }
-        // Temperate oceanic
-        else if (kz == KoppenZone::Cfb || kz == KoppenZone::Cfc) {
-            base_vuln = 0.20f + rng.next_float() * 0.15f;
-        }
-        // Default
-        else {
-            base_vuln = 0.35f + rng.next_float() * 0.20f;
-        }
-
-        // Tectonic stress adds vulnerability (earthquake/eruption risk).
-        base_vuln += prov.tectonic_stress * 0.10f;
-
-        prov.climate.geographic_vulnerability = std::min(1.0f, std::max(0.0f, base_vuln));
-    }
-
-    // -----------------------------------------------------------------------
-    // Pass 11: Drought vulnerability refinement from atmosphere physics.
-    // Blend the archetype-set value with a physics-derived estimate.
-    // -----------------------------------------------------------------------
-    for (auto& prov : world.provinces) {
-        float phys_drought = 0.0f;
-        KoppenZone kz = prov.climate.koppen_zone;
-
-        if (kz == KoppenZone::BWh || kz == KoppenZone::BWk) {
-            phys_drought = 0.70f + rng.next_float() * 0.20f;
-        } else if (kz == KoppenZone::BSh || kz == KoppenZone::BSk) {
-            phys_drought = 0.50f + rng.next_float() * 0.20f;
-        } else if (kz == KoppenZone::Csa || kz == KoppenZone::Csb) {
-            phys_drought = 0.35f + rng.next_float() * 0.15f;  // dry summers
-        } else if (kz == KoppenZone::Aw) {
-            phys_drought = 0.30f + rng.next_float() * 0.15f;  // dry season
-        } else if (kz == KoppenZone::Af || kz == KoppenZone::Am) {
-            phys_drought = 0.05f + rng.next_float() * 0.10f;  // wet tropics
-        } else if (kz == KoppenZone::Cfb || kz == KoppenZone::Cfc) {
-            phys_drought = 0.10f + rng.next_float() * 0.10f;
-        } else {
-            phys_drought = 0.20f + rng.next_float() * 0.15f;
-        }
-
-        // Blend 50% physics, 50% archetype.
-        prov.climate.drought_vulnerability =
-            prov.climate.drought_vulnerability * 0.50f + phys_drought * 0.50f;
-    }
+    derive_climate_hazards(world, rng);
 }
 
 // ===========================================================================
 // Stage 3 — Hydrology: drainage basins, rivers, snowpack, springs, ports
 // ===========================================================================
+
+static float natural_port_capacity(const Province& prov,
+                                   const WorldGeneratorConfig::HydrologyParams& h) {
+    float coast_factor = std::min(1.0f, prov.geography.coastal_length_km / h.port_coast_norm_km);
+    float terrain_factor = 1.0f - prov.geography.terrain_roughness * h.port_roughness_penalty;
+    float elev_factor = 1.0f - std::min(h.port_elev_max_penalty,
+                                        prov.geography.elevation_avg_m / h.port_elev_cap_m);
+    float river_mouth_bonus = prov.geography.river_access * h.port_river_mouth_bonus;
+
+    return std::min(
+        1.0f, std::max(0.0f, coast_factor * terrain_factor * elev_factor + river_mouth_bonus));
+}
+
+void WorldGenerator::classify_river_flow(WorldState& world) {
+    const uint32_t n = static_cast<uint32_t>(world.provinces.size());
+
+    // -----------------------------------------------------------------------
+    // Pass 7: River flow regime classification.
+    // -----------------------------------------------------------------------
+    for (uint32_t i = 0; i < n; ++i) {
+        auto& prov = world.provinces[i];
+
+        if (prov.geography.river_access < 0.05f) {
+            prov.geography.river_flow_regime = RiverFlowRegime::None;
+        } else if (prov.geography.snowpack_contribution > 100.0f &&
+                   prov.geography.elevation_avg_m > 3000.0f) {
+            prov.geography.river_flow_regime = RiverFlowRegime::Glacierfed;
+        } else if (prov.geography.snowmelt_fed || prov.geography.snowpack_contribution > 50.0f) {
+            // Perennial if precipitation supports year-round base flow.
+            if (prov.climate.precipitation_mm > 400.0f) {
+                prov.geography.river_flow_regime = RiverFlowRegime::SnowmeltPerennial;
+            } else {
+                prov.geography.river_flow_regime = RiverFlowRegime::SnowmeltEphemeral;
+            }
+        } else if (prov.climate.precipitation_mm > 600.0f) {
+            prov.geography.river_flow_regime = RiverFlowRegime::RainfedPerennial;
+        } else if (prov.climate.precipitation_mm > 200.0f) {
+            prov.geography.river_flow_regime = RiverFlowRegime::RainfedEphemeral;
+        } else {
+            prov.geography.river_flow_regime = RiverFlowRegime::None;
+        }
+    }
+}
+
+void WorldGenerator::derive_groundwater(WorldState& world, DeterministicRNG& rng,
+                                        const WorldGeneratorConfig& config) {
+    const auto& h = config.hydrology;
+    const uint32_t n = static_cast<uint32_t>(world.provinces.size());
+
+    // -----------------------------------------------------------------------
+    // Pass 8: Groundwater reserve derivation.
+    // Driven by geology (alluvial fill, sedimentary → porous) + precipitation.
+    // -----------------------------------------------------------------------
+    for (uint32_t i = 0; i < n; ++i) {
+        auto& prov = world.provinces[i];
+        float gw = 0.10f;  // baseline
+
+        // Geology contribution.
+        if (prov.geology_type == GeologyType::AlluvialFill) {
+            gw += h.alluvial_gw_bonus;
+        } else if (prov.geology_type == GeologyType::SedimentarySequence ||
+                   prov.geology_type == GeologyType::CarbonateSequence) {
+            gw += h.sedimentary_gw_bonus;
+        }
+
+        // Precipitation recharge.
+        gw += prov.climate.precipitation_mm * h.gw_precip_scale;
+
+        // Floodplain bonus: high river access + flat terrain = saturated alluvium.
+        if (prov.geography.river_access > 0.4f && prov.geography.terrain_roughness < 0.25f) {
+            gw += h.floodplain_gw_bonus;
+        }
+
+        // RNG variation (±10%).
+        gw *= (0.90f + rng.next_float() * 0.20f);
+
+        prov.geography.groundwater_reserve = std::min(1.0f, std::max(0.0f, gw));
+    }
+
+    // -----------------------------------------------------------------------
+    // Pass 9: Alluvial fan detection.
+    // Province at foot of steep neighbor where elevation drops significantly.
+    // -----------------------------------------------------------------------
+    for (uint32_t i = 0; i < n; ++i) {
+        auto& prov = world.provinces[i];
+        if (prov.geography.terrain_roughness > 0.40f)
+            continue;  // fans form on flat terrain
+
+        for (const auto& link : prov.links) {
+            auto it = world.h3_province_map.find(link.neighbor_h3);
+            if (it == world.h3_province_map.end())
+                continue;
+            const auto& nb = world.provinces[it->second];
+
+            if (nb.geography.terrain_roughness > h.fan_roughness_min &&
+                (nb.geography.elevation_avg_m - prov.geography.elevation_avg_m) >
+                    h.fan_elev_drop_m) {
+                prov.geography.has_alluvial_fan = true;
+                prov.agricultural_productivity =
+                    std::min(1.0f, prov.agricultural_productivity + h.fan_ag_bonus);
+                prov.geography.groundwater_reserve =
+                    std::min(1.0f, prov.geography.groundwater_reserve + h.fan_gw_bonus);
+                break;  // one fan is enough
+            }
+        }
+    }
+}
+
+void WorldGenerator::derive_springs(WorldState& world, const WorldGeneratorConfig& config) {
+    const auto& h = config.hydrology;
+    const uint32_t n = static_cast<uint32_t>(world.provinces.size());
+
+    // -----------------------------------------------------------------------
+    // Pass 11: Artesian spring and oasis detection.
+    // -----------------------------------------------------------------------
+    for (uint32_t i = 0; i < n; ++i) {
+        auto& prov = world.provinces[i];
+        if (prov.geography.groundwater_reserve < h.spring_gw_min)
+            continue;
+
+        // Check for high-elevation, wet recharge neighbors with permeable rock.
+        bool has_recharge_neighbor = false;
+        float recharge_precip_sum = 0.0f;
+        uint32_t recharge_count = 0;
+
+        for (const auto& link : prov.links) {
+            auto it = world.h3_province_map.find(link.neighbor_h3);
+            if (it == world.h3_province_map.end())
+                continue;
+            const auto& nb = world.provinces[it->second];
+
+            if (nb.geography.elevation_avg_m >
+                    prov.geography.elevation_avg_m + h.spring_elev_diff_m &&
+                nb.climate.precipitation_mm > h.spring_precip_min_mm &&
+                (nb.rock_type == RockType::Sedimentary || nb.rock_type == RockType::Mixed)) {
+                has_recharge_neighbor = true;
+                recharge_precip_sum += nb.climate.precipitation_mm;
+                recharge_count++;
+            }
+        }
+
+        if (!has_recharge_neighbor)
+            continue;
+
+        // Granite shield has no confining layer — water disperses.
+        if (prov.rock_type == RockType::Igneous &&
+            prov.geology_type == GeologyType::GraniteShield) {
+            continue;
+        }
+
+        prov.geography.has_artesian_spring = true;
+        float mean_recharge_precip = recharge_precip_sum / static_cast<float>(recharge_count);
+        prov.geography.spring_flow_index =
+            std::min(1.0f, prov.geography.groundwater_reserve * (mean_recharge_precip / 1000.0f) *
+                               h.artesian_flow_scale);
+
+        // Oasis: desert province with spring.
+        KoppenZone kz = prov.climate.koppen_zone;
+        if (kz == KoppenZone::BWh || kz == KoppenZone::BWk || kz == KoppenZone::BSh ||
+            kz == KoppenZone::BSk) {
+            prov.geography.is_oasis = true;
+        }
+    }
+}
 
 void WorldGenerator::calculate_hydrology(WorldState& world, DeterministicRNG& rng,
                                          const WorldGeneratorConfig& config) {
@@ -2696,90 +2914,9 @@ void WorldGenerator::calculate_hydrology(WorldState& world, DeterministicRNG& rn
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Pass 7: River flow regime classification.
-    // -----------------------------------------------------------------------
-    for (uint32_t i = 0; i < n; ++i) {
-        auto& prov = world.provinces[i];
+    classify_river_flow(world);
 
-        if (prov.geography.river_access < 0.05f) {
-            prov.geography.river_flow_regime = RiverFlowRegime::None;
-        } else if (prov.geography.snowpack_contribution > 100.0f &&
-                   prov.geography.elevation_avg_m > 3000.0f) {
-            prov.geography.river_flow_regime = RiverFlowRegime::Glacierfed;
-        } else if (prov.geography.snowmelt_fed || prov.geography.snowpack_contribution > 50.0f) {
-            // Perennial if precipitation supports year-round base flow.
-            if (prov.climate.precipitation_mm > 400.0f) {
-                prov.geography.river_flow_regime = RiverFlowRegime::SnowmeltPerennial;
-            } else {
-                prov.geography.river_flow_regime = RiverFlowRegime::SnowmeltEphemeral;
-            }
-        } else if (prov.climate.precipitation_mm > 600.0f) {
-            prov.geography.river_flow_regime = RiverFlowRegime::RainfedPerennial;
-        } else if (prov.climate.precipitation_mm > 200.0f) {
-            prov.geography.river_flow_regime = RiverFlowRegime::RainfedEphemeral;
-        } else {
-            prov.geography.river_flow_regime = RiverFlowRegime::None;
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Pass 8: Groundwater reserve derivation.
-    // Driven by geology (alluvial fill, sedimentary → porous) + precipitation.
-    // -----------------------------------------------------------------------
-    for (uint32_t i = 0; i < n; ++i) {
-        auto& prov = world.provinces[i];
-        float gw = 0.10f;  // baseline
-
-        // Geology contribution.
-        if (prov.geology_type == GeologyType::AlluvialFill) {
-            gw += h.alluvial_gw_bonus;
-        } else if (prov.geology_type == GeologyType::SedimentarySequence ||
-                   prov.geology_type == GeologyType::CarbonateSequence) {
-            gw += h.sedimentary_gw_bonus;
-        }
-
-        // Precipitation recharge.
-        gw += prov.climate.precipitation_mm * h.gw_precip_scale;
-
-        // Floodplain bonus: high river access + flat terrain = saturated alluvium.
-        if (prov.geography.river_access > 0.4f && prov.geography.terrain_roughness < 0.25f) {
-            gw += h.floodplain_gw_bonus;
-        }
-
-        // RNG variation (±10%).
-        gw *= (0.90f + rng.next_float() * 0.20f);
-
-        prov.geography.groundwater_reserve = std::min(1.0f, std::max(0.0f, gw));
-    }
-
-    // -----------------------------------------------------------------------
-    // Pass 9: Alluvial fan detection.
-    // Province at foot of steep neighbor where elevation drops significantly.
-    // -----------------------------------------------------------------------
-    for (uint32_t i = 0; i < n; ++i) {
-        auto& prov = world.provinces[i];
-        if (prov.geography.terrain_roughness > 0.40f)
-            continue;  // fans form on flat terrain
-
-        for (const auto& link : prov.links) {
-            auto it = world.h3_province_map.find(link.neighbor_h3);
-            if (it == world.h3_province_map.end())
-                continue;
-            const auto& nb = world.provinces[it->second];
-
-            if (nb.geography.terrain_roughness > h.fan_roughness_min &&
-                (nb.geography.elevation_avg_m - prov.geography.elevation_avg_m) >
-                    h.fan_elev_drop_m) {
-                prov.geography.has_alluvial_fan = true;
-                prov.agricultural_productivity =
-                    std::min(1.0f, prov.agricultural_productivity + h.fan_ag_bonus);
-                prov.geography.groundwater_reserve =
-                    std::min(1.0f, prov.geography.groundwater_reserve + h.fan_gw_bonus);
-                break;  // one fan is enough
-            }
-        }
-    }
+    derive_groundwater(world, rng, config);
 
     // -----------------------------------------------------------------------
     // Pass 10: River delta detection.
@@ -2809,57 +2946,7 @@ void WorldGenerator::calculate_hydrology(WorldState& world, DeterministicRNG& rn
         prov.geography.port_capacity = std::min(prov.geography.port_capacity, delta_port);
     }
 
-    // -----------------------------------------------------------------------
-    // Pass 11: Artesian spring and oasis detection.
-    // -----------------------------------------------------------------------
-    for (uint32_t i = 0; i < n; ++i) {
-        auto& prov = world.provinces[i];
-        if (prov.geography.groundwater_reserve < h.spring_gw_min)
-            continue;
-
-        // Check for high-elevation, wet recharge neighbors with permeable rock.
-        bool has_recharge_neighbor = false;
-        float recharge_precip_sum = 0.0f;
-        uint32_t recharge_count = 0;
-
-        for (const auto& link : prov.links) {
-            auto it = world.h3_province_map.find(link.neighbor_h3);
-            if (it == world.h3_province_map.end())
-                continue;
-            const auto& nb = world.provinces[it->second];
-
-            if (nb.geography.elevation_avg_m >
-                    prov.geography.elevation_avg_m + h.spring_elev_diff_m &&
-                nb.climate.precipitation_mm > h.spring_precip_min_mm &&
-                (nb.rock_type == RockType::Sedimentary || nb.rock_type == RockType::Mixed)) {
-                has_recharge_neighbor = true;
-                recharge_precip_sum += nb.climate.precipitation_mm;
-                recharge_count++;
-            }
-        }
-
-        if (!has_recharge_neighbor)
-            continue;
-
-        // Granite shield has no confining layer — water disperses.
-        if (prov.rock_type == RockType::Igneous &&
-            prov.geology_type == GeologyType::GraniteShield) {
-            continue;
-        }
-
-        prov.geography.has_artesian_spring = true;
-        float mean_recharge_precip = recharge_precip_sum / static_cast<float>(recharge_count);
-        prov.geography.spring_flow_index =
-            std::min(1.0f, prov.geography.groundwater_reserve * (mean_recharge_precip / 1000.0f) *
-                               h.artesian_flow_scale);
-
-        // Oasis: desert province with spring.
-        KoppenZone kz = prov.climate.koppen_zone;
-        if (kz == KoppenZone::BWh || kz == KoppenZone::BWk || kz == KoppenZone::BSh ||
-            kz == KoppenZone::BSk) {
-            prov.geography.is_oasis = true;
-        }
-    }
+    derive_springs(world, config);
 
     // -----------------------------------------------------------------------
     // Pass 12: Port capacity baseline (pre-Stage 7 override).
@@ -2874,15 +2961,7 @@ void WorldGenerator::calculate_hydrology(WorldState& world, DeterministicRNG& rn
             continue;
         }
 
-        float coast_factor =
-            std::min(1.0f, prov.geography.coastal_length_km / h.port_coast_norm_km);
-        float terrain_factor = 1.0f - prov.geography.terrain_roughness * h.port_roughness_penalty;
-        float elev_factor = 1.0f - std::min(h.port_elev_max_penalty,
-                                            prov.geography.elevation_avg_m / h.port_elev_cap_m);
-        float river_mouth_bonus = prov.geography.river_access * h.port_river_mouth_bonus;
-
-        float geo_port = std::min(
-            1.0f, std::max(0.0f, coast_factor * terrain_factor * elev_factor + river_mouth_bonus));
+        const float geo_port = natural_port_capacity(prov, h);
 
         // Blend with archetype value.
         float archetype_port = prov.geography.port_capacity;
@@ -2934,6 +3013,131 @@ void WorldGenerator::calculate_hydrology(WorldState& world, DeterministicRNG& rn
             deposit.quantity_remaining = deposit.quantity;
             deposit.era_unlock = 1;
             prov.deposits.push_back(std::move(deposit));
+        }
+    }
+}
+
+// ===========================================================================
+// Provinces on a planet from worldgen/
+// ===========================================================================
+
+// What a province lives off, from what is there. The archetype still decides what the
+// planet cannot know: schooling, incomes and politics.
+WorldGenerator::ProvinceArchetype WorldGenerator::planet_archetype(
+    const std::vector<PlanetProvince>& all, std::size_t index) {
+    const PlanetProvince& here = all[index];
+    float largest_city = 0.0f;
+    for (const PlanetProvince& p : all)
+        largest_city = std::max(largest_city, p.city_people);
+
+    const auto mines =
+        std::count_if(here.deposits.begin(), here.deposits.end(), [](const ResourceDeposit& d) {
+            return d.type != ResourceType::LimestoneSilica && d.type != ResourceType::Timber;
+        });
+    if (here.city_people > 0.5f * here.people) {
+        if (here.city_people >= largest_city)
+            return ProvinceArchetype::financial_center;
+        return here.coast_km > 0.0f ? ProvinceArchetype::coastal_trade
+                                    : ProvinceArchetype::industrial_hub;
+    }
+    if (mines >= 2)
+        return ProvinceArchetype::resource_rich;
+    if (here.land_quality >= 0.5f)
+        return ProvinceArchetype::agricultural;
+    return ProvinceArchetype::mixed_economy;
+}
+
+// Puts what the planet knows in place of what the archetype drew.
+void WorldGenerator::apply_planet(Province& province, const PlanetProvince& facts,
+                                  const WorldGeneratorConfig& config) {
+    GeographyProfile& g = province.geography;
+    g.latitude = facts.latitude_deg;
+    g.longitude = facts.longitude_deg;
+    g.area_km2 = facts.area_km2;
+    g.elevation_avg_m = facts.elevation_m;
+    g.terrain_roughness = facts.roughness;
+    g.coastal_length_km = facts.coast_km;
+    g.is_landlocked = facts.coast_km <= 0.0f;
+    g.river_access = facts.river_access;
+    g.arable_land_fraction = facts.land_quality;
+    g.forest_coverage = facts.forest_share;
+    g.is_endorheic = facts.closed_basin;
+    province.agricultural_productivity = facts.land_quality;
+
+    province.climate.temperature_avg_c = facts.temperature_c;
+    province.climate.precipitation_mm = facts.precipitation_mm;
+    province.climate.continentality =
+        1.0f - 1.0f / (1.0f + facts.sea_distance_km * config.atmosphere.cont_decay);
+    set_warmest_and_coldest(province);
+
+    province.tectonic_context = facts.tectonic_context;
+    province.rock_type = facts.rock_type;
+    province.geology_type = facts.geology_type;
+    province.tectonic_stress = facts.tectonic_stress;
+    province.plate_age = facts.plate_age;
+    province.has_karst = facts.karst;
+
+    // The same floor as for the dawn worlds of the built-in generator: nobody is nowhere.
+    province.demographics.total_population =
+        std::max(200u, static_cast<uint32_t>(facts.people * config.founding_population_scale));
+    seed_cohorts(province);
+
+    province.deposits = facts.deposits;
+    if (facts.tectonic_context == TectonicContext::RiftZone ||
+        facts.tectonic_context == TectonicContext::HotSpot ||
+        facts.tectonic_context == TectonicContext::Subduction) {
+        ResourceDeposit heat{};
+        heat.type = ResourceType::Geothermal;
+        heat.quantity = 1000.0f;  // as the built-in generator gives a rift or a hot spot
+        heat.quality = 0.8f;
+        heat.depth = 0.5f;
+        heat.accessibility = 0.8f - 0.5f * facts.roughness;
+        province.deposits.push_back(heat);
+    }
+    uint32_t id = province.id * 100;
+    for (ResourceDeposit& d : province.deposits) {
+        d.id = id++;
+        d.quantity = as_stock(d.unit, d.quantity * static_cast<double>(config.resource_richness));
+        d.quantity_remaining = d.quantity;
+        d.depletion_rate = 0.0002f;  // the middle of what the built-in generator draws
+    }
+}
+
+// What the game adds to the planet's climate and rivers, by its own rules.
+void WorldGenerator::finish_planet_provinces(WorldState& world, const PlanetRegion& region,
+                                             DeterministicRNG& atmosphere_rng,
+                                             DeterministicRNG& hydrology_rng,
+                                             const WorldGeneratorConfig& config) {
+    // From a river like the Po or the Rhone on, mud settles faster than the sea takes it.
+    constexpr float kDeltaRiverM3s = 1000.0f;
+    constexpr float kDeltaMaxRoughness = 0.1f;
+    const auto& h = config.hydrology;
+
+    derive_rain_rhythm(world, atmosphere_rng);
+    for (Province& p : world.provinces)
+        p.climate.koppen_zone =
+            classify_koppen_zone(p.climate.temperature_avg_c, p.climate.precipitation_mm,
+                                 p.climate.precipitation_seasonality);
+    derive_climate_hazards(world, atmosphere_rng);
+
+    for (std::size_t i = 0; i < world.provinces.size(); ++i) {
+        Province& p = world.provinces[i];
+        const PlanetProvince& facts = region.provinces()[i];
+        p.geography.snowpack_contribution =
+            facts.snow_share * facts.precipitation_mm * h.snowpack_retention;
+        p.geography.snowmelt_fed = facts.snow_fed_share > 0.1f;
+        p.geography.is_delta = facts.river_mouth && facts.river_m3s > kDeltaRiverM3s &&
+                               facts.roughness < kDeltaMaxRoughness;
+    }
+    classify_river_flow(world);
+    derive_groundwater(world, hydrology_rng, config);
+    derive_springs(world, config);
+    for (Province& p : world.provinces) {
+        p.geography.port_capacity = p.geography.is_landlocked ? 0.0f : natural_port_capacity(p, h);
+        if (p.geography.is_delta) {
+            p.climate.flood_vulnerability =
+                std::max(p.climate.flood_vulnerability, h.delta_flood_floor);
+            p.geography.port_capacity = std::min(p.geography.port_capacity, h.delta_port_max);
         }
     }
 }
@@ -3223,6 +3427,9 @@ void WorldGenerator::derive_soils_and_biomes(WorldState& world, DeterministicRNG
         }
 
         // Apply soil fertility to agricultural_productivity (bounded by config).
+        // A planet's own figure has both in it already.
+        if (config.planet)
+            soil_multiplier = climate_soil_mod = 1.0f;
         prov.agricultural_productivity =
             std::max(s.ag_min, std::min(s.ag_max, prov.agricultural_productivity * soil_multiplier *
                                                       climate_soil_mod));
@@ -3275,9 +3482,11 @@ void WorldGenerator::derive_soils_and_biomes(WorldState& world, DeterministicRNG
                 break;
         }
         // Blend: archetype_blend% archetype, climate_blend% climate expectation.
-        prov.geography.forest_coverage = std::max(
-            0.0f, std::min(1.0f, prov.geography.forest_coverage * s.forest_archetype_blend +
-                                     expected_forest * s.forest_climate_blend));
+        // A planet's forest already follows from its climate, and from its fields.
+        if (!config.planet)
+            prov.geography.forest_coverage = std::max(
+                0.0f, std::min(1.0f, prov.geography.forest_coverage * s.forest_archetype_blend +
+                                         expected_forest * s.forest_climate_blend));
 
         // ---- Stage 6: Refine drought/flood vulnerability from climate zone ----
         // Override only if the archetype set a generic value; clamp to reasonable range.
@@ -3412,7 +3621,8 @@ void WorldGenerator::detect_special_features(WorldState& world, DeterministicRNG
                                              const WorldGeneratorConfig& config) {
     const auto& t = config.terrain;
     for (auto& prov : world.provinces) {
-        const float lat = prov.geography.latitude;
+        // Both halves of the planet freeze towards their pole.
+        const float lat = std::abs(prov.geography.latitude);
         const KoppenZone kz = prov.climate.koppen_zone;
 
         // ---- Permafrost ----
@@ -3568,7 +3778,7 @@ void WorldGenerator::detect_special_features(WorldState& world, DeterministicRNG
         // ---- Glacial history ----
         // Provinces at high latitude or high elevation with old crust were glaciated.
         {
-            float abs_lat = std::abs(lat);
+            const float abs_lat = lat;
 
             // Glaciation line: latitude-dependent (lower at higher latitudes).
             // Continental ice sheets reached ~40°N in Pleistocene (Great Lakes, Scandinavia).
@@ -3640,7 +3850,7 @@ void WorldGenerator::detect_special_features(WorldState& world, DeterministicRNG
                                (prov.tectonic_context == TectonicContext::HotSpot ||
                                 prov.tectonic_context == TectonicContext::PassiveMargin) &&
                                prov.geography.elevation_avg_m < 50.0f &&
-                               std::abs(lat) < 30.0f &&  // coral grows in warm water
+                               lat < 30.0f &&  // coral grows in warm water
                                !prov.geography.is_landlocked;
 
         if (atoll_condition) {
@@ -3771,6 +3981,22 @@ static const char* classify_resource_class(ResourceType rt) {
     }
 }
 
+// What the province is known for underground: its largest deposit. A planet counts stone
+// and wood in the same tonnes as ore, and they outweigh it nearly everywhere, so there they
+// count only where nothing else lies. The province must hold a deposit.
+static const ResourceDeposit& dominant_deposit(const Province& prov) {
+    const auto common = [](const ResourceDeposit& d) {
+        return std::strcmp(classify_resource_class(d.type), "other") == 0;
+    };
+    const ResourceDeposit* best = &prov.deposits[0];
+    for (const ResourceDeposit& d : prov.deposits) {
+        const bool in_tonnes = d.unit == StockUnit::Tonnes || best->unit == StockUnit::Tonnes;
+        if (in_tonnes && common(d) != common(*best) ? common(*best) : d.quantity > best->quantity)
+            best = &d;
+    }
+    return *best;
+}
+
 std::string WorldGenerator::classify_province_archetype(const Province& prov) {
     // Priority order: most specific conditions first; general fallbacks last.
 
@@ -3783,14 +4009,10 @@ std::string WorldGenerator::classify_province_archetype(const Province& prov) {
     }
 
     // --- Resource-dominant ---
-    float notable_threshold = 0.50f;
+    const double notable_threshold = 0.50;
     if (!prov.deposits.empty()) {
-        const ResourceDeposit* dominant = &prov.deposits[0];
-        for (const auto& d : prov.deposits) {
-            if (d.quantity > dominant->quantity)
-                dominant = &d;
-        }
-        if (dominant->quantity > notable_threshold * 1.5f) {
+        const ResourceDeposit* dominant = &dominant_deposit(prov);
+        if (dominant->quantity > notable_threshold * 1.5) {
             const char* rclass = classify_resource_class(dominant->type);
             if (std::strcmp(rclass, "hydrocarbons") == 0) {
                 return (prov.infrastructure_rating > 0.60f) ? "oil_capital" : "oil_frontier";
@@ -3867,12 +4089,8 @@ std::string WorldGenerator::classify_province_archetype(const Province& prov) {
 
     // --- Frontier and peripheral ---
     if (prov.infrastructure_rating < 0.25f && !prov.deposits.empty()) {
-        const ResourceDeposit* dominant = &prov.deposits[0];
-        for (const auto& d : prov.deposits) {
-            if (d.quantity > dominant->quantity)
-                dominant = &d;
-        }
-        if (dominant->quantity > 0.20f) {
+        const ResourceDeposit* dominant = &dominant_deposit(prov);
+        if (dominant->quantity > static_cast<double>(0.20f)) {
             return "resource_frontier";
         }
     }
@@ -4375,16 +4593,12 @@ void WorldGenerator::generate_province_histories(WorldState& world, Deterministi
 
         // --- Resource discovery ---
         if (!prov.deposits.empty()) {
-            const ResourceDeposit* best = &prov.deposits[0];
-            for (const auto& d : prov.deposits) {
-                if (d.quantity > best->quantity)
-                    best = &d;
-            }
-            if (best->quantity > 0.50f && best->era_unlock == 1) {
+            const ResourceDeposit* best = &dominant_deposit(prov);
+            if (best->quantity > 0.50 && best->era_unlock == 1) {
                 HistoricalEvent e{};
                 e.type = HistoricalEventType::ResourceDiscovery;
                 e.years_before_game_start = -static_cast<int32_t>(40 + rng.next_float() * 160);
-                e.magnitude = std::min(1.0f, best->quantity);
+                e.magnitude = static_cast<float>(std::min(1.0, best->quantity));
                 e.headline =
                     "Significant mineral or energy deposits were confirmed "
                     "in the province.";
@@ -5814,6 +6028,7 @@ nlohmann::json WorldGenerator::to_world_json(const WorldState& world) {
                 {"accessibility", d.accessibility},
                 {"depletion_rate", d.depletion_rate},
                 {"quantity_remaining", d.quantity_remaining},
+                {"unit", d.unit == StockUnit::Tonnes ? "tonnes" : "legacy"},
                 {"era_unlock", d.era_unlock},
             });
         }

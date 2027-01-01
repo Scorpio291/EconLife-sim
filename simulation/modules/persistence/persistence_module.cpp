@@ -46,6 +46,12 @@ class ByteWriter {
         write_u32(bits);
     }
 
+    void write_double(double v) {
+        uint64_t bits;
+        std::memcpy(&bits, &v, sizeof(bits));
+        write_u64(bits);
+    }
+
     void write_bool(bool v) { write_u8(v ? 1 : 0); }
 
     void write_string(const std::string& s) {
@@ -101,6 +107,13 @@ class ByteReader {
         return v;
     }
 
+    double read_double() {
+        uint64_t bits = read_u64();
+        double v;
+        std::memcpy(&v, &bits, sizeof(v));
+        return v;
+    }
+
     bool read_bool() { return read_u8() != 0; }
 
     std::string read_string() {
@@ -115,6 +128,8 @@ class ByteReader {
     }
 
     bool has_error() const { return error_; }
+    // For a value that no save may hold.
+    void reject() { error_ = true; }
 
     // Bytes left in the decompressed buffer. Used to reject a declared length
     // that cannot possibly be backed by the data before anything is allocated
@@ -205,18 +220,20 @@ void write_province_link(ByteWriter& w, const ProvinceLink& l) {
 void write_resource_deposit(ByteWriter& w, const ResourceDeposit& r) {
     w.write_u32(r.id);
     w.write_u8(static_cast<uint8_t>(r.type));
-    w.write_float(r.quantity);
+    // v38: both amounts as doubles, and the unit that they count.
+    w.write_double(r.quantity);
     w.write_float(r.quality);
     w.write_float(r.depth);
     w.write_float(r.accessibility);
     w.write_float(r.depletion_rate);
-    w.write_float(r.quantity_remaining);
+    w.write_double(r.quantity_remaining);
     // v35: the era a deposit becomes workable in. Omitting it meant every
     // deposit loaded back at era_unlock = 1 — the struct default — so a save
     // silently unlocked every late-era resource in the world. Extraction
     // facilities that had been idle started producing on load, and the resumed
     // game's economy parted company with the one that was saved.
     w.write_u8(r.era_unlock);
+    w.write_u8(static_cast<uint8_t>(r.unit));
 }
 
 void write_memory_entry(ByteWriter& w, const MemoryEntry& m) {
@@ -1116,17 +1133,28 @@ ResourceDeposit read_resource_deposit(ByteReader& r, uint32_t schema_ver) {
     ResourceDeposit rd{};
     rd.id = r.read_u32();
     rd.type = static_cast<ResourceType>(r.read_u8());
-    rd.quantity = r.read_float();
+    const auto amount = [&] {
+        return schema_ver >= 38 ? r.read_double() : static_cast<double>(r.read_float());
+    };
+    rd.quantity = amount();
     rd.quality = r.read_float();
     rd.depth = r.read_float();
     rd.accessibility = r.read_float();
     rd.depletion_rate = r.read_float();
-    rd.quantity_remaining = r.read_float();
+    rd.quantity_remaining = amount();
     if (schema_ver >= 35)
         rd.era_unlock = r.read_u8();
     // Pre-v35 saves keep the struct default of 1. That is the same (wrong)
     // reading they had while running, so an old save behaves as it always did
     // rather than changing under the player.
+    if (schema_ver >= 38) {
+        const uint8_t unit = r.read_u8();
+        if (unit > static_cast<uint8_t>(StockUnit::Tonnes))
+            r.reject();
+        else
+            rd.unit = static_cast<StockUnit>(unit);
+    }
+    // Before v38 every deposit was in the old units.
     return rd;
 }
 

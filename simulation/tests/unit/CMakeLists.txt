@@ -79,7 +79,9 @@ target_link_libraries(econlife_unit_tests PRIVATE
     Catch2::Catch2WithMain
     econlife_modules
     econlife_interactive_json
+    lz4_static  # persistence_test rebuilds saves of older versions
 )
+target_include_directories(econlife_unit_tests PRIVATE ${lz4_SOURCE_DIR}/lib)
 
 econlife_set_warnings(econlife_unit_tests)
 econlife_maybe_werror(econlife_unit_tests)

@@ -36,8 +36,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/config/package_config.h"
@@ -90,6 +92,11 @@ struct GameSetup {
     uint32_t npc_count = 2000;
     uint32_t province_count = 6;
     uint8_t max_good_tier = 1;
+
+    // Play on a planet from worldgen/ instead of the built-in generator's provinces, and
+    // where on it. See WorldGeneratorConfig::planet.
+    std::shared_ptr<const worldgen::WorldAtlas> planet;
+    std::optional<std::pair<double, double>> planet_start;
 
     // Package location. Empty = find_base_game_root().
     std::string package_root;

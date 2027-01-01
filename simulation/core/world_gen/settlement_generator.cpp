@@ -122,6 +122,9 @@ void SettlementGenerator::seed_population_attractiveness(WorldState& world, Dete
         // -----------------------------------------------------------------
         // §9.4 — Population adjustment from attractiveness.
         // -----------------------------------------------------------------
+        // A planet's people already live where the land can feed them.
+        if (config.planet)
+            continue;
         float multiplier = p.multiplier_base + score * p.multiplier_range;
         multiplier *= (p.rng_variation_base + rng.next_float() * p.rng_variation_range);
 

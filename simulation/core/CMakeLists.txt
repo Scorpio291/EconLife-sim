@@ -23,6 +23,7 @@ add_library(econlife_core STATIC
     world_gen/settlement_generator.cpp
     world_gen/facility_generator.cpp
     world_gen/h3_utils.cpp
+    world_gen/planet_region.cpp
     config/package_config.cpp
 )
 
@@ -38,6 +39,7 @@ target_link_libraries(econlife_core PUBLIC
     nlohmann_json::nlohmann_json
     lz4_static
     Threads::Threads
+    worldgen
 )
 
 econlife_set_warnings(econlife_core)

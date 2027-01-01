@@ -1,3 +1,7 @@
+#include <lz4.h>
+
+#include <algorithm>
+#include <bit>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -153,7 +157,9 @@ TEST_CASE("Persistence: constants match spec", "[persistence][tier12]") {
     //      player. Producers sit on both sides of scene_cards in the tick
     //      order, so the queue crosses tick boundaries and a save taken
     //      between the emit and the drain must carry it.
-    REQUIRE(PersistenceModule::CURRENT_SCHEMA_VERSION == 37);
+    // v38: ResourceDeposit amounts as f64, with the unit they count. A planet's reserves
+    //      are tonnes in the billions, and a day's draw must still count against them.
+    REQUIRE(PersistenceModule::CURRENT_SCHEMA_VERSION == 38);
     REQUIRE(PersistenceModule::SNAPSHOT_INTERVAL == 30);
     REQUIRE(PersistenceModule::WAL_SEGMENT_TICKS == 30);
 }
@@ -1085,4 +1091,154 @@ TEST_CASE("Persistence: pre-renumbering schema versions are rejected with an err
     patch_header_le32(too_new, 4, PersistenceModule::CURRENT_SCHEMA_VERSION + 1);
     WorldState restored{};
     REQUIRE(PersistenceModule::deserialize(too_new, restored) == RestoreResult::schema_too_new);
+}
+
+// ---------------------------------------------------------------------------
+// v38: deposits as doubles, with their unit
+// ---------------------------------------------------------------------------
+
+namespace {
+
+std::vector<uint8_t> unpack_save(const std::vector<uint8_t>& save) {
+    uint32_t size = 0;
+    for (int i = 0; i < 4; ++i)
+        size |= static_cast<uint32_t>(save[8 + static_cast<size_t>(i)]) << (8 * i);
+    std::vector<uint8_t> raw(size);
+    const int got = LZ4_decompress_safe(
+        reinterpret_cast<const char*>(save.data() + PersistenceModule::HEADER_SIZE),
+        reinterpret_cast<char*>(raw.data()),
+        static_cast<int>(save.size() - PersistenceModule::HEADER_SIZE), static_cast<int>(size));
+    REQUIRE(got == static_cast<int>(size));
+    return raw;
+}
+
+std::vector<uint8_t> pack_save(const std::vector<uint8_t>& like, const std::vector<uint8_t>& raw,
+                               uint32_t version) {
+    std::vector<uint8_t> save(PersistenceModule::HEADER_SIZE +
+                              static_cast<size_t>(LZ4_compressBound(static_cast<int>(raw.size()))));
+    std::copy_n(like.begin(), 4, save.begin());  // the magic number
+    patch_header_le32(save, 4, version);
+    patch_header_le32(save, 8, static_cast<uint32_t>(raw.size()));
+    patch_header_le32(save, 12, PersistenceModule::compute_checksum(raw.data(), raw.size()));
+    const int n =
+        LZ4_compress_default(reinterpret_cast<const char*>(raw.data()),
+                             reinterpret_cast<char*>(save.data() + PersistenceModule::HEADER_SIZE),
+                             static_cast<int>(raw.size()),
+                             static_cast<int>(save.size() - PersistenceModule::HEADER_SIZE));
+    REQUIRE(n > 0);
+    save.resize(PersistenceModule::HEADER_SIZE + static_cast<size_t>(n));
+    return save;
+}
+
+template <typename T>
+void put_le(std::vector<uint8_t>& out, T value) {
+    uint64_t bits = 0;
+    if constexpr (sizeof(T) == 8)
+        bits = std::bit_cast<uint64_t>(value);
+    else if constexpr (sizeof(T) == 4)
+        bits = std::bit_cast<uint32_t>(value);
+    else
+        bits = value;
+    for (size_t i = 0; i < sizeof(T); ++i)
+        out.push_back(static_cast<uint8_t>(bits >> (8 * i)));
+}
+
+std::vector<uint8_t> deposit_bytes(const ResourceDeposit& d, uint32_t version) {
+    std::vector<uint8_t> out;
+    const auto amount = [&](double a) {
+        if (version >= 38)
+            put_le(out, a);
+        else
+            put_le(out, static_cast<float>(a));
+    };
+    put_le(out, d.id);
+    put_le(out, static_cast<uint8_t>(d.type));
+    amount(d.quantity);
+    for (const float f : {d.quality, d.depth, d.accessibility, d.depletion_rate})
+        put_le(out, f);
+    amount(d.quantity_remaining);
+    put_le(out, d.era_unlock);
+    if (version >= 38)
+        put_le(out, static_cast<uint8_t>(d.unit));
+    return out;
+}
+
+ResourceDeposit saved_deposit(StockUnit unit, double quantity, double left) {
+    ResourceDeposit d{};
+    d.id = 0x5EA10001u;
+    d.type = ResourceType::Coal;
+    d.quantity = quantity;
+    d.quantity_remaining = left;
+    d.quality = 0.7f;
+    d.depth = 0.3f;
+    d.accessibility = 0.9f;
+    d.era_unlock = 5;
+    d.unit = unit;
+    return d;
+}
+
+// Where the only deposit of the world lies in its save.
+size_t find_deposit(const std::vector<uint8_t>& raw, const std::vector<uint8_t>& bytes) {
+    const auto at = std::search(raw.begin(), raw.end(), bytes.begin(), bytes.end());
+    REQUIRE(at != raw.end());
+    return static_cast<size_t>(at - raw.begin());
+}
+
+WorldState one_deposit(const ResourceDeposit& d) {
+    WorldState world = test::create_test_world(42, 10, 1, 5);
+    world.provinces[0].deposits = {d};
+    return world;
+}
+
+}  // namespace
+
+TEST_CASE("Persistence: deposits keep their unit and every digit (v38)",
+          "[persistence][tier12][serialization][v38][stock_unit]") {
+    for (const ResourceDeposit& d :
+         {saved_deposit(StockUnit::Tonnes, 4.0e8 + 0.1, 4.0e8 - 9.9),
+          saved_deposit(StockUnit::Legacy, static_cast<double>(1234.567f), 17.25)}) {
+        const auto bytes = PersistenceModule::serialize(one_deposit(d));
+        WorldState restored{};
+        REQUIRE(PersistenceModule::deserialize(bytes, restored) == RestoreResult::success);
+        REQUIRE(restored.provinces[0].deposits.size() == 1);
+        const ResourceDeposit& back = restored.provinces[0].deposits[0];
+        CHECK(back.unit == d.unit);
+        CHECK(back.quantity == d.quantity);
+        CHECK(back.quantity_remaining == d.quantity_remaining);
+        CHECK(back.era_unlock == d.era_unlock);
+        CHECK(PersistenceModule::serialize(restored) == bytes);
+    }
+}
+
+TEST_CASE("Persistence: a v37 save loads with its deposits in the old units",
+          "[persistence][tier12][serialization][v38][stock_unit]") {
+    const ResourceDeposit d =
+        saved_deposit(StockUnit::Legacy, static_cast<double>(1234.567f), static_cast<double>(0.1f));
+    const auto now = PersistenceModule::serialize(one_deposit(d));
+    auto raw = unpack_save(now);
+    const auto bytes = deposit_bytes(d, 38);
+    const auto at = static_cast<std::ptrdiff_t>(find_deposit(raw, bytes));
+    raw.erase(raw.begin() + at, raw.begin() + at + static_cast<std::ptrdiff_t>(bytes.size()));
+    const auto before = deposit_bytes(d, 37);
+    raw.insert(raw.begin() + at, before.begin(), before.end());
+
+    WorldState restored{};
+    REQUIRE(PersistenceModule::deserialize(pack_save(now, raw, 37), restored) ==
+            RestoreResult::success);
+    // The whole world is the one that was saved, not only the deposit.
+    CHECK(restored.provinces[0].deposits[0].unit == StockUnit::Legacy);
+    CHECK(PersistenceModule::serialize(restored) == now);
+}
+
+TEST_CASE("Persistence: a deposit in an unknown unit is refused",
+          "[persistence][tier12][serialization][v38][stock_unit][robustness]") {
+    const ResourceDeposit d = saved_deposit(StockUnit::Tonnes, 4.0e8, 3.0e8);
+    const auto good = PersistenceModule::serialize(one_deposit(d));
+    auto raw = unpack_save(good);
+    const auto bytes = deposit_bytes(d, 38);
+    raw[find_deposit(raw, bytes) + bytes.size() - 1] = 2;
+
+    WorldState restored{};
+    CHECK(PersistenceModule::deserialize(pack_save(good, raw, 38), restored) ==
+          RestoreResult::io_error);
 }

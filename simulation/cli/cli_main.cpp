@@ -12,12 +12,16 @@
 #include <iostream>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/config/package_config.h"
 #include "core/tick/thread_pool.h"
 #include "core/tick/tick_orchestrator.h"
+#include "core/world_gen/planet_region.h"
 #include "core/world_gen/world_generator.h"
 #include "core/world_state/player.h"
 #include "core/world_state/player_action_queue.h"
@@ -27,6 +31,7 @@
 #include "modules/persistence/persistence_module.h"
 #include "modules/persistence/save_file.h"
 #include "modules/register_base_game_modules.h"
+#include "worldgen/generator.h"
 
 using namespace econlife;
 
@@ -46,9 +51,12 @@ struct CliArgs {
     uint32_t report_every = 30;  // print metrics every N ticks
     uint8_t max_good_tier = 1;   // tier 0-1 at game start
     bool verbose = false;
-    bool interactive = false;        // JSON-line IPC mode for UI bridge
-    bool use_test_world = false;     // fallback to test_world_factory
-    std::string goods_dir;           // path to goods CSVs
+    bool interactive = false;  // JSON-line IPC mode for UI bridge
+    bool new_planet = false;   // play on a planet made from the seed
+    std::string planet_dir;    // play on this planet from the worldgen tool
+    std::optional<std::pair<double, double>> planet_start;  // latitude, longitude
+    bool use_test_world = false;                            // fallback to test_world_factory
+    std::string goods_dir;                                  // path to goods CSVs
     std::string config_dir;          // optional override for config JSON directory
     std::string save_dir = "saves";  // where autosaves and explicit saves live
     std::string load_path;           // start from this save instead of generating
@@ -61,6 +69,10 @@ struct CliArgs {
 static void print_usage(const char* prog) {
     std::printf("Usage: %s [options]\n", prog);
     std::printf("  --seed N          World seed (default: 42)\n");
+    std::printf("  --new-planet      Play on a whole new planet made from the seed\n");
+    std::printf("  --planet DIR      Play on a planet saved by the worldgen tool (resolution 4)\n");
+    std::printf(
+        "  --start LAT,LNG   Where on the planet (default: peopled and rich in resources)\n");
     std::printf("  --npcs N          NPC count (default: 2000)\n");
     std::printf("  --provinces N     Province count (default: 6)\n");
     std::printf("  --ticks N         Ticks to simulate (default: 365)\n");
@@ -129,6 +141,22 @@ static CliArgs parse_args(int argc, char* argv[]) {
             std::exit(0);
         } else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
             args.seed = std::strtoull(argv[++i], nullptr, 10);
+        } else if (std::strcmp(argv[i], "--new-planet") == 0) {
+            args.new_planet = true;
+        } else if (std::strcmp(argv[i], "--planet") == 0 && i + 1 < argc) {
+            args.planet_dir = argv[++i];
+        } else if (std::strcmp(argv[i], "--start") == 0 && i + 1 < argc) {
+            const char* const text = argv[++i];
+            char* comma = nullptr;
+            char* end = nullptr;
+            const double lat = std::strtod(text, &comma);
+            const double lng = *comma == ',' ? std::strtod(comma + 1, &end) : 0.0;
+            if (comma == text || end == nullptr || end == comma + 1 || *end != '\0' ||
+                !(std::abs(lat) <= 90.0) || !(std::abs(lng) <= 180.0)) {
+                std::fprintf(stderr, "--start takes LAT,LNG in degrees, such as 48.5,-3\n");
+                std::exit(2);
+            }
+            args.planet_start = {lat, lng};
         } else if (std::strcmp(argv[i], "--npcs") == 0 && i + 1 < argc) {
             args.npc_count = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         } else if (std::strcmp(argv[i], "--provinces") == 0 && i + 1 < argc) {
@@ -248,7 +276,28 @@ int main(int argc, char* argv[]) {
     setup.goods_dir_override = args.goods_dir;
     setup.config_dir_override = args.config_dir;
     setup.policy = ContentPolicy::lenient;
-    std::unique_ptr<GameSession> session = create_game_session(setup);
+    std::unique_ptr<GameSession> session;
+    try {
+        if (args.new_planet && !args.planet_dir.empty())
+            throw std::invalid_argument("--new-planet and --planet exclude each other");
+        if (args.planet_start && !args.new_planet && args.planet_dir.empty())
+            throw std::invalid_argument("--start needs --new-planet or --planet");
+        if (args.new_planet) {
+            worldgen::WorldSpec spec;
+            spec.seed = args.seed;
+            spec.base_resolution = static_cast<int>(kPlanetResolution);
+            std::fprintf(diag, "Making a planet...\n");
+            setup.planet = std::make_shared<const worldgen::WorldAtlas>(worldgen::generate(spec));
+        } else if (!args.planet_dir.empty()) {
+            setup.planet =
+                std::make_shared<const worldgen::WorldAtlas>(worldgen::load_atlas(args.planet_dir));
+        }
+        setup.planet_start = args.planet_start;
+        session = create_game_session(setup);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "No world: %s\n", e.what());
+        return 1;
+    }
     WorldState& world = session->world;
     TickOrchestrator& orchestrator = session->orchestrator;
     const BaseGamePaths& paths = session->report.paths;

@@ -11,8 +11,12 @@
 // This generator produces economically diverse, playable worlds using
 // DeterministicRNG for full reproducibility.
 
+#include <memory>
 #include <nlohmann/json_fwd.hpp>
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "core/rng/deterministic_rng.h"
 #include "core/world_gen/facility_type_catalog.h"
@@ -24,13 +28,29 @@
 #include "core/world_state/player.h"
 #include "core/world_state/world_state.h"
 
+namespace worldgen {
+struct WorldAtlas;
+}
+
 namespace econlife {
+
+class PlanetRegion;
+struct PlanetProvince;
 
 // ---------------------------------------------------------------------------
 // WorldGeneratorConfig — tuning knobs for world creation
 // ---------------------------------------------------------------------------
 struct WorldGeneratorConfig {
     uint64_t seed = 42;
+
+    // A planet from the worldgen/ library, at resolution 4. Land, climate, rivers, rock,
+    // deposits and where people live then come from it, and `seed` decides the rest.
+    // None: the built-in generator makes the provinces, as always. See planet_region.h.
+    std::shared_ptr<const worldgen::WorldAtlas> planet;
+    // Where on the planet to start, in degrees. Without it, a peopled region
+    // with as many different resources as possible.
+    std::optional<std::pair<double, double>> planet_start;
+
     uint32_t province_count = 6;       // V1 target: 6
     uint32_t npc_count = 2000;         // V1 target: 2,000 significant NPCs
     uint8_t starting_era = 0;          // 0 = use the era_catalog's data-driven default
@@ -440,8 +460,17 @@ class WorldGenerator {
     };
 
     static void create_nation(WorldState& world, uint32_t province_count);
+    // With a region from a planet, the provinces are its cells. Null: made up here.
     static void create_provinces(WorldState& world, DeterministicRNG& rng,
-                                 const WorldGeneratorConfig& config);
+                                 const WorldGeneratorConfig& config, const PlanetRegion* region);
+    static ProvinceArchetype planet_archetype(const std::vector<PlanetProvince>& all,
+                                              std::size_t index);
+    static void apply_planet(Province& province, const PlanetProvince& facts,
+                             const WorldGeneratorConfig& config);
+    static void finish_planet_provinces(WorldState& world, const PlanetRegion& region,
+                                        DeterministicRNG& atmosphere_rng,
+                                        DeterministicRNG& hydrology_rng,
+                                        const WorldGeneratorConfig& config);
     static void create_province_links(WorldState& world);
     static void create_markets(WorldState& world, DeterministicRNG& rng,
                                const GoodsCatalog& catalog, const WorldGeneratorConfig& config);
@@ -488,6 +517,15 @@ class WorldGenerator {
     // and create_province_links() (reads adjacency for wind propagation).
     static void simulate_atmosphere(WorldState& world, DeterministicRNG& rng,
                                     const WorldGeneratorConfig& config);
+
+    // Parts of the two stages above and below that only read a province's own climate,
+    // ground and rivers. A planet from worldgen/ brings those, and then uses these.
+    static void derive_rain_rhythm(WorldState& world, DeterministicRNG& rng);
+    static void derive_climate_hazards(WorldState& world, DeterministicRNG& rng);
+    static void classify_river_flow(WorldState& world);
+    static void derive_groundwater(WorldState& world, DeterministicRNG& rng,
+                                   const WorldGeneratorConfig& config);
+    static void derive_springs(WorldState& world, const WorldGeneratorConfig& config);
 
     // Stage 3 — Hydrology (WorldGen v0.18).
     // Computes drainage basins, river networks, snowpack, snowmelt propagation,

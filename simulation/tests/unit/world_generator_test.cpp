@@ -298,7 +298,7 @@ TEST_CASE("WorldGenerator  - provinces have resource deposits", "[world_gen][res
     for (const auto& p : world.provinces) {
         CHECK_FALSE(p.deposits.empty());
         for (const auto& d : p.deposits) {
-            CHECK(d.quantity > 0.0f);
+            CHECK(d.quantity > 0.0);
             CHECK(d.quality >= 0.0f);
             CHECK(d.quality <= 1.0f);
             CHECK(d.quantity_remaining == d.quantity);  // fresh world
@@ -1957,10 +1957,10 @@ TEST_CASE("WorldGenerator  - age_modifiers: uranium quantity reduced by plate ag
         for (const auto& prov : world.provinces) {
             for (const auto& d : prov.deposits) {
                 if (d.type == ResourceType::Uranium) {
-                    CHECK(d.quantity > 0.0f);
-                    CHECK(d.quantity_remaining > 0.0f);
+                    CHECK(d.quantity > 0.0);
+                    CHECK(d.quantity_remaining > 0.0);
                     // Decay should reduce below the max seeded quantity (~4000).
-                    CHECK(d.quantity <= 4000.0f);
+                    CHECK(d.quantity <= 4000.0);
                     found_uranium = true;
                 }
             }
@@ -2110,7 +2110,7 @@ TEST_CASE("WorldGenerator  - features: impact craters seed PGMs", "[world_gen][f
                 for (const auto& d : prov.deposits) {
                     if (d.type == ResourceType::PlatinumGroupMetals) {
                         found_pgm = true;
-                        CHECK(d.quantity > 0.0f);
+                        CHECK(d.quantity > 0.0);
                         CHECK(d.quality >= 0.40f);
                         CHECK(d.quality <= 1.0f);
                     }
@@ -2475,15 +2475,15 @@ TEST_CASE("WorldGenerator  - resources: SolarPotential and WindPotential seeded"
         for (const auto& d : prov.deposits) {
             if (d.type == ResourceType::SolarPotential) {
                 found_solar = true;
-                CHECK(d.quantity >= 0.05f);
-                CHECK(d.quantity <= 1.0f);
+                CHECK(d.quantity >= static_cast<double>(0.05f));
+                CHECK(d.quantity <= 1.0);
                 CHECK(d.depletion_rate == 0.0f);  // renewable
                 CHECK(d.era_unlock == 2);
             }
             if (d.type == ResourceType::WindPotential) {
                 found_wind = true;
-                CHECK(d.quantity >= 0.10f);
-                CHECK(d.quantity <= 1.0f);
+                CHECK(d.quantity >= static_cast<double>(0.10f));
+                CHECK(d.quantity <= 1.0);
                 CHECK(d.depletion_rate == 0.0f);  // renewable
                 CHECK(d.era_unlock == 2);
             }
