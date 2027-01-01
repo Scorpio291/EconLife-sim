@@ -56,6 +56,7 @@ constexpr double kStepsOverKm = 1.0;  // the sides of valleys wider than this ha
 // Rivers too small to follow from cell to cell are left to the small valleys.
 constexpr double kSmallestRiverM3s = 2.0;
 constexpr int kRiverPieces = 5;
+constexpr double kDropOffM = 60.0;  // a river's floor ends over this much depth of still water
 
 // The rim of a gorge lies at most this share of a cell away, since a river runs up to half
 // a cell from the centre and only the cells around a point are asked.
@@ -564,7 +565,15 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         height += taken * -std::expm1((lowest - height) / taken);
     // A river ends where the sea floor begins to fall away.
     if (open > 0.0)
-        valley *= std::clamp(1.0 + height / 60.0, 0.0, 1.0);
+        valley *= std::clamp(1.0 + height / kDropOffM, 0.0, 1.0);
+    // The same in a lake: its water has no valley floor of its own.
+    double waterline = 0.0;
+    if (lake > 0.0) {
+        const double shore = 1.0 - lake / weight;
+        lake_level /= lake;
+        waterline = lake_level - 1500.0 * shore * shore;
+        valley *= std::clamp(1.0 + (height - waterline) / kDropOffM, 0.0, 1.0);
+    }
     if (valley > 0.0)
         height += (river_level + 1.0 - height) * valley;
     slope = slope * (1.0 - valley);
@@ -723,11 +732,9 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         out.water = Water::sea;
         out.water_level_m = 0.0;
     } else if (lake > 0.0) {
-        const double shore = 1.0 - lake / weight;
-        const double level = lake_level / lake;
-        if (height < level - 1500.0 * shore * shore) {
+        if (height < waterline) {
             out.water = Water::lake;
-            out.water_level_m = level;
+            out.water_level_m = lake_level;
         }
     }
     if (out.water == Water::none && out.river_discharge_m3s > 0.0) {
