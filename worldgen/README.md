@@ -299,9 +299,9 @@ cold enough (-15 C for Yakutsk in January, where Earth has -37), and Norway's ar
 cold. Land at the poles without mountains can be free of ice, because ice sheets do not
 grow in height here.
 
-Six new planets with Earth's settings (seeds 1 to 6, resolution 4) get 860 to 990 mm of
-rain on land. Desert and steppe cover 16 to 35% of the land, 5 to 24% drains inland, and
-the largest river carries 47,000 to 121,000 m3/s. The Amazon carries about 209,000, the
+Six new planets with Earth's settings (seeds 1 to 6, resolution 4) get 840 to 990 mm of
+rain on land. Desert and steppe cover 16 to 35% of the land, 9 to 24% drains inland, and
+the largest river carries 49,000 to 121,000 m3/s. The Amazon carries about 209,000, the
 Congo 41,000.
 
 ## Known limits

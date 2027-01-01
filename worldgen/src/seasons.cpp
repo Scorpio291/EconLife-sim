@@ -515,8 +515,11 @@ Seasons build_seasons(const WorldSpec& spec, const Grid& grid, const Ground& gro
             t[i] = static_cast<float>(mean[i] + (a[i] * std::polar(1.0, at)).real() +
                                       (b[i] * std::polar(1.0, 2.0 * at)).real());
         for (std::size_t i = 0; i < n; ++i)
-            if (absorbed[i] < kAbsorbed)
-                t[i] = std::min(t[i], static_cast<float>(kMeltingC));
+            if (absorbed[i] < kAbsorbed) {
+                // Melting ice holds the air on it at this; t is the same air at sea level.
+                const double higher = lapse_k_per_km * ground.height_km[i];
+                t[i] = std::min(t[i], static_cast<float>(kMeltingC + higher));
+            }
         wind = blow(f, t);
         s.east_ms[month].assign(wind.east.begin(), wind.east.end());
         s.north_ms[month].assign(wind.north.begin(), wind.north.end());
