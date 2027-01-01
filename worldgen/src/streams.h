@@ -9,6 +9,7 @@
 // its own surroundings, so any place can be worked out alone.
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -17,9 +18,17 @@
 
 namespace worldgen {
 
-// How fast hills shrink with their width. Measured landscapes have a Hurst
-// exponent of about 0.7 to 0.8: halving the width leaves 0.6 of the height.
-inline constexpr double kHurst = 0.8;
+// How high hills of this width stand, next to hills `kShoulderKm` wide. In elevation maps
+// of eight regions of Earth (Alps, Appalachians, Ethiopia, Yunnan, Andes, Deccan, Norway,
+// central France) height shrinks slowly with width from 30 km down to about 3 km, with
+// exponents of 0.16 to 0.59, and fast below that, with 0.76 to 1.54, where slopes are
+// whole. The first is set low in its range: small valleys also lose depth because they
+// cannot cut below the larger ones.
+inline constexpr double kShoulderKm = 3.0;
+inline constexpr double kWideHills = 0.2, kNarrowHills = 1.1;
+inline double hill_height(double width_km) {
+    return std::pow(width_km / kShoulderKm, width_km > kShoulderKm ? kWideHills : kNarrowHills);
+}
 
 // A piece of a stream between two points, with the height of its bed at both ends.
 struct Stretch {

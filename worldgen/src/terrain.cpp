@@ -22,13 +22,16 @@ constexpr double kRidgeToValley = 2.8;
 constexpr double kPlainsRoughnessM = 35.0;
 constexpr int kMostOctaves = 16;
 
-// Running water starts to shape slopes at a few kilometres.
-constexpr double kWidestStreamKm = 14.0;
 // Shapes smaller than this are stones and hummocks, which soften every slope
 // but do not make it steeper.
 constexpr double kSlopeOverKm = 0.1;
 // Small streams wind by this share of the distance between them.
 constexpr double kStreamBends = 0.14;
+// The share of all height differences that lies in one octave, when each is lower than the
+// one above as `hill_height` says.
+const double kPart = std::sqrt(1.0 - std::pow(2.0, -2.0 * kWideHills));
+// Valleys begin to show when they are this many pixels wide.
+constexpr double kFade = 0.8;
 
 // Rivers too small to follow from cell to cell are left to the small valleys.
 constexpr double kSmallestRiverM3s = 2.0;
@@ -133,6 +136,28 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
         roughness_m_[i] =
             static_cast<float>(std::hypot(kPlainsRoughnessM, std::sqrt(height_square / count)));
     }
+    // No stream cuts below the place where its water ends: the sea, or the bottom of a
+    // basin without a way out.
+    lowest_m_.assign(n, 0.0F);
+    std::vector<uint8_t> known(n, 0);
+    std::vector<uint32_t> way;
+    for (std::size_t i = 0; i < n; ++i) {
+        auto c = static_cast<uint32_t>(i);
+        way.clear();
+        while (known[c] == 0 && p.downstream[c] != kNowhere) {
+            way.push_back(c);
+            c = p.downstream[c];
+        }
+        if (known[c] == 0) {
+            known[c] = 1;
+            lowest_m_[c] =
+                can_flood_[c] != 0 ? 0.0F : std::max(p.elevation_m[c], p.water_level_m[c]);
+        }
+        for (const uint32_t up : way) {
+            known[up] = 1;
+            lowest_m_[up] = lowest_m_[c];
+        }
+    }
 }
 
 GroundPoint Terrain::at(double latitude_deg, double longitude_deg, double spacing_km,
@@ -193,7 +218,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     // Each cell carries its own height and slope; close to a centre that cell
     // counts most. The result has no steps, no kinks and no flat hexagons.
     const PhysicalLayer& p = atlas_->physical;
-    double weight = 0.0, height = 0.0, rough = 0.0, open = 0.0;
+    double weight = 0.0, height = 0.0, rough = 0.0, open = 0.0, lowest = 0.0;
     double runoff = 0.0, warmth = 0.0, summer = 0.0, rain = 0.0, lake = 0.0, lake_level = 0.0;
     Vec3 slope;  // metres per planet radius
     for (const uint32_t c : around_[cell]) {
@@ -211,6 +236,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         slope = slope + vec(slope_[c]) * w;
         rough += w * static_cast<double>(roughness_m_[c]);
         open += w * can_flood_[c];
+        lowest += w * static_cast<double>(lowest_m_[c]);
         // As it would be at sea level; the point's own height is added below.
         warmth +=
             w * (static_cast<double>(p.temperature_c[c]) + lapse_c_per_m_ * std::max(0.0, ground));
@@ -226,6 +252,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     slope = slope * (1.0 / weight);
     rough /= weight;
     open /= weight;
+    lowest /= weight;
     out.precipitation_mm = rain / weight;
     out.near_sea = open;
     const double radius = atlas_->spec.planet.radius_km;
@@ -338,7 +365,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
 
     // Hills start at waves as wide as a cell, which the atlas cannot hold.
     double wavelength = 2.0 * spacing_km_;
-    double amplitude = rough / kNoiseSwing * std::pow(0.5, kHurst);
+    const double highest = kPart * rough / kNoiseSwing / hill_height(2.0 * spacing_km_);
     // Bending the pattern makes ridges branch and curve like real ones.
     const Vec3 bent =
         warped(seed, point * (radius / (3.0 * spacing_km_)), 0.1) * (3.0 * spacing_km_ / radius);
@@ -348,7 +375,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     double carry = 1.0;
     for (int o = 0; o < kMostOctaves; ++o) {
         wavelength *= 0.5;
-        amplitude *= std::pow(0.5, kHurst);
+        const double amplitude = highest * hill_height(0.5 * wavelength);
         // Waves fade in between four and two sample steps, so nothing pops.
         const double shown = std::clamp(wavelength / (2.0 * spacing_km) - 1.0, 0.0, 1.0);
         if (shown <= 0.0)
@@ -363,10 +390,8 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         const double sharp = steep * smooth(wavelength / 4.0);
         const double shape = (1.0 - sharp) * v + sharp * (crest * crest - 0.37);
         const double change = (1.0 - sharp) - sharp * 4.0 * crest * v / size;
-        // Below the size of the widest small valleys water shapes the ground, not this.
-        const double own = 0.3 + 0.7 * smooth(wavelength / kWidestStreamKm - 0.5);
         const double soft = std::pow(std::min(1.0, wavelength), 0.35);
-        const double strength = shown * amplitude * carry * own * soft;
+        const double strength = shown * amplitude * carry * soft;
         detail += strength * shape;
         if (wavelength > kSlopeOverKm)
             slope = slope + noise.slope * (strength * change * scale);
@@ -384,9 +409,8 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         height += (river_level + 1.0 - height) * valley;
     slope = slope * (1.0 - valley);
 
-    shaped.streams.relief_m = kRidgeToValley * rough;
-    if (open > 0.0)
-        shaped.streams.above_m = height;
+    shaped.streams.relief_m = kRidgeToValley * kPart * rough;
+    shaped.streams.above_m = height - lowest;
     if (bed_weight > 0.0)
         shaped.streams.above_m = std::min(shaped.streams.above_m, height - river_level);
     // Small valleys, the widest first: each cuts the ground that the next ones see.
@@ -398,7 +422,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         // The points of the next level need every level above them whole.
         const bool for_points = stream_levels < streams_->levels().size();
         const double shown =
-            for_points ? 1.0 : std::clamp(level.apart_km / (2.5 * spacing_km) - 1.0, 0.0, 1.0);
+            for_points ? 1.0 : std::clamp(level.apart_km / (kFade * spacing_km) - 1.0, 0.0, 1.0);
         if (shown <= 0.0)
             break;
         Vec3 here = point;
@@ -453,11 +477,14 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         if (inside <= 0.0)
             continue;
         const double lower = bed / sum - height;
-        shaped.streams.above_m = std::min(shaped.streams.above_m, std::max(0.0, -lower));
-        if (lower >= 0.0)
+        if (lower >= 0.0) {
+            shaped.streams.above_m = std::min(shaped.streams.above_m, 0.0);
             continue;
+        }
         const double cut = shown * inside * std::sqrt(inside);
         height += cut * lower;
+        shaped.streams.above_m =
+            std::min(shaped.streams.above_m + cut * lower, (cut - 1.0) * lower);
         const double steeper = -1.5 * shown * std::sqrt(inside) * lower * radius / level.reach_km;
         slope = slope * (1.0 - cut) + normalized(beside) * steeper;
     }

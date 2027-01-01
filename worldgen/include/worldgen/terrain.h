@@ -90,6 +90,7 @@ class Terrain {
     std::vector<float> reach_;
     std::vector<float> roughness_m_;
     std::vector<float> runoff_m3s_km2_;
+    std::vector<float> lowest_m_;  // where the cell's water ends
     std::vector<uint8_t> can_flood_;
 };
 

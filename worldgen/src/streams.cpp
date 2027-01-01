@@ -16,9 +16,17 @@ namespace {
 constexpr double kNarrowestKm = 0.12;  // below this, slopes are smooth soil
 // Ravines closer than this carry water only after rain.
 constexpr double kBrooksKm = 0.8;
-constexpr double kOffCentre = 0.32;  // of the distance between points
-constexpr double kJoins = 0.35;      // a point this near to a coarser stream lies on it
+// Of the distance between points. As far as a cell's own border, or valleys would repeat at
+// the spacing of the grid.
+constexpr double kOffCentre = 0.5;
+constexpr double kJoins = 0.35;  // a point this near to a coarser stream lies on it
 constexpr double kValleyReach = 0.5;
+// How deep a stream that drains only its own surroundings cuts, next to the relief there.
+constexpr double kHeadwater = 0.4;
+// How much lower the ground lies on the weakest rock than on the hardest, next to the same.
+constexpr double kUneven = 1.2;
+// How far up the land that a stream drains is counted.
+constexpr int kStepsUp = 3;
 
 // The sides of a valley steeper than this slide into it.
 constexpr double kSteepest = 0.7;
@@ -50,8 +58,12 @@ struct Link {
     H3Index cell = 0;
     H3Index down = 0;  // 0 where water gathers
     Vec3 at;
-    double bed_m = 0.0;
     bool joined = false;
+};
+struct Bed {
+    H3Index cell = 0;
+    double height_m = 0.0;
+    double cells = 1.0;  // how many cells' land it drains, counted some steps up
 };
 struct Home {
     H3Index cell = 0;
@@ -87,6 +99,7 @@ struct KeptLevel {
     Lately<Place, kKeptPoints> places;
     Lately<Point, kKeptPoints> points;
     Lately<Link, kKeptPoints> links;
+    Lately<Bed, kKeptPoints> beds;
     Lately<Home, kKeptHomes> homes;
     H3Index last = 0;
 };
@@ -111,10 +124,8 @@ class Finder {
         Home out;
         out.cell = cell;
         const Vec3 centre = place(cell).centre;
-        // A stretch whose valley reaches into the cell starts at most two rings away: farther
-        // out both its ends lie over 1.3 distances from the centre, and a corner of the cell
-        // with the width of a valley is 1.1. Cells vary in shape, but what one more ring adds
-        // is too little to see.
+        // Looking two rings out finds all stretches whose valleys reach into the cell but for
+        // a rare few that only touch its corner; the tests hold the steps they leave.
         std::array<H3Index, 19> ring{};
         if (gridDisk(cell, 2, ring.data()) != E_SUCCESS)
             throw WorldGenError("H3 failed: gridDisk");
@@ -133,14 +144,11 @@ class Finder {
             const Vec3 gap = centre - (from.at + line * part);
             if (dot(gap, gap) < within * within) {
                 const double own = std::sqrt(0.75) * level_.apart_km * level_.apart_km;
-                double upstream = 0.0;
-                if (level_.apart_km > kBrooksKm)
-                    for (const H3Index a : place(c).around)
-                        upstream += a != 0 && link(a).down == c ? own : 0.0;
-                Stretch s{from.at, to.at, from.bed_m, to.bed_m, 0.0, 0.0};
+                const Bed high = bed(c), low = bed(from.down);
+                Stretch s{from.at, to.at, high.height_m, low.height_m, 0.0, 0.0};
                 if (!from.joined && level_.apart_km > kBrooksKm) {
-                    s.from_km2 = upstream + 0.3 * own;  // it starts inside its own land
-                    s.to_km2 = upstream + own;
+                    s.from_km2 = (high.cells - 0.7) * own;  // it starts inside its own land
+                    s.to_km2 = high.cells * own;
                 }
                 out.stretches.push_back(s);
             }
@@ -220,7 +228,16 @@ class Finder {
         near_ = g.cell;
         out.height_m = g.height_m;
         out.relief_m = g.relief_m;
-        out.above_m = std::max(0.0, g.above_m);
+        out.above_m = g.above_m;
+        // Rock is uneven: where it is weak the ground lies lower, and streams gather there
+        // instead of running side by side.
+        if (out.above_m > 0.0 && !out.joined) {
+            const double weak = 0.5 + 0.5 * shift.z;
+            const double lower = out.above_m * -std::expm1(-kUneven * weak * level_.relief *
+                                                           out.relief_m / out.above_m);
+            out.height_m -= lower;
+            out.above_m -= lower;
+        }
         return kept_.points.keep(std::move(out));
     }
 
@@ -243,18 +260,45 @@ class Finder {
                 out.down = c;
             }
         }
-        if (here.height_m <= 0.0) {  // the sea
-            out.down = 0;
-            out.bed_m = here.height_m;
+        if (here.above_m <= 0.0)
+            out.down = 0;  // the sea, or the bottom of a basin
+        return kept_.links.keep(std::move(out));
+    }
+
+    // How many cells drain through this one, itself included, counted `steps` cells up.
+    double drained(H3Index cell, int steps) {
+        double cells = 1.0;
+        if (steps == 0)
+            return cells;
+        const std::array<H3Index, 6> around = place(cell).around;
+        for (const H3Index c : around)
+            if (c != 0 && link(c).down == cell)
+                cells += drained(c, steps - 1);
+        return cells;
+    }
+
+    Bed bed(H3Index cell) {
+        if (const Bed* const known = kept_.beds.find(cell))
+            return *known;
+        const Point here = point(cell);
+        Bed out;
+        out.cell = cell;
+        out.cells = drained(cell, kStepsUp);
+        if (here.above_m <= 0.0) {
+            out.height_m = here.height_m - here.above_m;  // at the level of the water there
         } else {
+            // The more land a stream drains, the wider the country it has shaped: depth follows
+            // the width of its basin just as the height of hills follows their width.
             const double sides = kSteepest * level_.reach_km * 1000.0;
-            const double wanted = here.relief_m * level_.relief;
+            const double wanted = here.relief_m * level_.relief * kHeadwater *
+                                  hill_height(level_.apart_km * std::sqrt(out.cells)) /
+                                  hill_height(level_.apart_km);
             const double depth = wanted / std::hypot(1.0, wanted / sides);
             // No stream cuts below the water it runs to.
             const double room = here.above_m;
-            out.bed_m = here.height_m - (room > 0.0 ? room * -std::expm1(-depth / room) : 0.0);
+            out.height_m = here.height_m + room * std::expm1(-depth / room);
         }
-        return kept_.links.keep(std::move(out));
+        return kept_.beds.keep(std::move(out));
     }
 
     KeptLevel& kept_;
@@ -286,8 +330,8 @@ Streams::Streams(uint64_t seed, double radius_km, double cell_spacing_km, int ce
         const double apart = std::sqrt(2.0 * area / std::sqrt(3.0));
         if (apart < kNarrowestKm)
             break;
-        levels_.push_back(
-            {r, apart, kValleyReach * apart, std::pow(apart / (2.0 * cell_spacing_km), kHurst)});
+        levels_.push_back({r, apart, kValleyReach * apart,
+                           hill_height(apart) / hill_height(2.0 * cell_spacing_km)});
     }
 }
 
