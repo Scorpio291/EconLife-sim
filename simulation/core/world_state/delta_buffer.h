@@ -132,7 +132,8 @@ struct BusinessDelta {
 struct DepositDelta {
     uint32_t province_id;
     uint32_t deposit_id;
-    float quantity_extracted;  // >= 0; subtracted from ResourceDeposit.quantity_remaining
+    double quantity_extracted;  // >= 0, in the deposit's own unit; subtracted from
+                                // ResourceDeposit.quantity_remaining
 };
 
 // Update to a province's fish stock from this tick's Schaefer dynamics (logistic

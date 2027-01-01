@@ -533,8 +533,8 @@ static void apply_deposit_deltas(WorldState& world, const std::vector<DepositDel
             continue;
         for (auto& dep : world.provinces[d.province_id].deposits) {
             if (dep.id == d.deposit_id) {
-                dep.quantity_remaining =
-                    std::max(0.0f, dep.quantity_remaining - d.quantity_extracted);
+                dep.quantity_remaining = as_stock(
+                    dep.unit, std::max(0.0, dep.quantity_remaining - d.quantity_extracted));
                 break;
             }
         }

@@ -253,7 +253,7 @@ static const ResourceDeposit* find_extractable_deposit(const WorldState& state,
             continue;
         if (dep.accessibility <= 0.0f)
             continue;
-        if (dep.quantity_remaining <= 0.0f)
+        if (dep.quantity_remaining <= 0.0)
             continue;
         if (best == nullptr || dep.quality > best->quality ||
             (dep.quality == best->quality && dep.id < best->id)) {
@@ -366,7 +366,8 @@ ProvincePower ProductionModule::supply_province_power(
     if (province_idx < state.provinces.size()) {
         const Province& prov = state.provinces[province_idx];
         for (const ResourceDeposit& dep : prov.deposits) {
-            const float cap = dep.quantity * dep.quality * cfg_.renewable_mwh_per_capacity;
+            const float cap =
+                static_cast<float>(dep.quantity) * dep.quality * cfg_.renewable_mwh_per_capacity;
             if (dep.type == ResourceType::SolarPotential ||
                 dep.type == ResourceType::WindPotential || dep.type == ResourceType::Geothermal) {
                 renewable_elec += cap;
@@ -636,12 +637,14 @@ void ProductionModule::process_facility(const NPCBusiness& biz, const Facility& 
     const uint64_t deposit_key = extraction_deposit != nullptr
                                      ? deposit_ledger_key(biz.province_id, extraction_deposit->id)
                                      : 0;
-    float deposit_remaining = 0.0f;  // deposit matter still available to THIS facility
+    double deposit_remaining = 0.0;  // deposit matter still available to THIS facility
     float deposit_fraction = 1.0f;
     if (extraction_deposit != nullptr) {
         const auto drawn_it = deposit_drawn.find(deposit_key);
-        const float already_drawn = (drawn_it != deposit_drawn.end()) ? drawn_it->second : 0.0f;
-        deposit_remaining = std::max(0.0f, extraction_deposit->quantity_remaining - already_drawn);
+        const double already_drawn = (drawn_it != deposit_drawn.end()) ? drawn_it->second : 0.0;
+        deposit_remaining =
+            as_stock(extraction_deposit->unit,
+                     std::max(0.0, extraction_deposit->quantity_remaining - already_drawn));
         float primary_uncapped = 0.0f;
         for (const RecipeOutput* output : sorted_outputs) {
             if (output->good_id != extraction_primary_good)
@@ -650,8 +653,9 @@ void ProductionModule::process_facility(const NPCBusiness& biz, const Facility& 
                                 yield_modifier_factor * worker_output_bonus *
                                 facility.output_rate_modifier * extraction_quality_scale;
         }
-        if (primary_uncapped > 0.0f && primary_uncapped > deposit_remaining) {
-            deposit_fraction = deposit_remaining / primary_uncapped;
+        if (primary_uncapped > 0.0f && static_cast<double>(primary_uncapped) > deposit_remaining) {
+            deposit_fraction =
+                static_cast<float>(deposit_remaining / static_cast<double>(primary_uncapped));
         }
     }
 
@@ -716,7 +720,7 @@ void ProductionModule::process_facility(const NPCBusiness& biz, const Facility& 
 
     float total_revenue = 0.0f;
 
-    float deposit_extracted = 0.0f;  // primary resource drawn from the deposit this tick
+    double deposit_extracted = 0.0;  // primary resource drawn from the deposit this tick
 
     // Waste accumulated this tick by waste good (industrial_waste / hazardous_waste).
     float hazardous_waste = 0.0f;
@@ -741,9 +745,12 @@ void ProductionModule::process_facility(const NPCBusiness& biz, const Facility& 
         if (extraction_deposit != nullptr) {
             actual_output *= extraction_quality_scale;
             if (output->good_id == extraction_primary_good) {
-                float cap = std::max(0.0f, deposit_remaining - deposit_extracted);
-                actual_output = std::min(actual_output, cap);
-                deposit_extracted += actual_output;
+                const StockUnit unit = extraction_deposit->unit;
+                const double left =
+                    as_stock(unit, std::max(0.0, deposit_remaining - deposit_extracted));
+                actual_output = std::min(actual_output, drawable(left));
+                deposit_extracted =
+                    as_stock(unit, deposit_extracted + static_cast<double>(actual_output));
             }
         }
 
@@ -812,7 +819,7 @@ void ProductionModule::process_facility(const NPCBusiness& biz, const Facility& 
     // Deplete the deposit by the primary resource extracted this tick. This is
     // what makes located resources finite: a worked deposit runs down and
     // eventually exhausts, ending extraction there.
-    if (extraction_deposit != nullptr && deposit_extracted > 0.0f) {
+    if (extraction_deposit != nullptr && deposit_extracted > 0.0) {
         DepositDelta dd{};
         dd.province_id = biz.province_id;
         dd.deposit_id = extraction_deposit->id;
@@ -821,7 +828,8 @@ void ProductionModule::process_facility(const NPCBusiness& biz, const Facility& 
         // Record the draw so facilities processed later in this province see the
         // drawn-down remainder: one deposit is one physical stock, and the sum of a
         // tick's extraction from it can never exceed quantity_remaining.
-        deposit_drawn[deposit_key] += deposit_extracted;
+        double& drawn = deposit_drawn[deposit_key];
+        drawn = as_stock(extraction_deposit->unit, drawn + deposit_extracted);
     }
 
     // Operating cost scales with bottleneck_ratio: zero production = zero variable cost.

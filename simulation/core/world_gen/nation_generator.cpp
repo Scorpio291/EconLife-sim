@@ -616,13 +616,13 @@ void NationGenerator::form_nations(WorldState& world, DeterministicRNG& rng,
     // §9.5.4 — Border Change Seeding
     // -----------------------------------------------------------------------
     // Build a notable resource threshold: 75th percentile of all deposit quantities.
-    std::vector<float> all_quantities;
+    std::vector<double> all_quantities;
     for (const auto& prov : world.provinces) {
         for (const auto& dep : prov.deposits) {
             all_quantities.push_back(dep.quantity);
         }
     }
-    float notable_threshold = 0.50f;
+    double notable_threshold = 0.50;
     if (!all_quantities.empty()) {
         std::sort(all_quantities.begin(), all_quantities.end());
         notable_threshold = all_quantities[all_quantities.size() * 3 / 4];

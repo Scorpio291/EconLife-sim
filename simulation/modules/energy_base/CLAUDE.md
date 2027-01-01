@@ -15,7 +15,8 @@ is gated on the real wage against what the seam actually costs to work.
 - Regime-gated to the pre-market arc; `execute()` clears published values once on exit.
 - No RNG. Seam choice is total-ordered (workability, ties by id).
 - Constants are real units (Wrigley's acre-equivalents, English coal output series).
-  `tonnes_per_deposit_unit` is a documented unit bridge, not a behaviour dial.
+  `tonnes_per_deposit_unit` is a documented unit bridge, not a behaviour dial, and only
+  for `StockUnit::Legacy` seams. `StockUnit::Tonnes` seams are burned tonne for tonne.
 
 ## Key Types
 - EnergyBaseConfig (core/config/package_config.h)

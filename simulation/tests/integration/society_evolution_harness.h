@@ -207,7 +207,7 @@ inline SocietySnapshot capture_society(const WorldState& w, uint32_t year) {
         s.coal_burned += static_cast<double>(p.cohort_stats->coal_burned_per_year);
         for (const auto& dep : p.deposits)
             if (dep.type == ResourceType::Coal)
-                s.coal_remaining += static_cast<double>(dep.quantity_remaining);
+                s.coal_remaining += dep.quantity_remaining;
         surplus_sum += static_cast<double>(p.cohort_stats->subsistence_surplus_ratio);
         ++prov_with_cohorts;
     }

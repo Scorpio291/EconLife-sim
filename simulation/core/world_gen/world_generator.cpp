@@ -1124,7 +1124,7 @@ void WorldGenerator::create_provinces(WorldState& world, DeterministicRNG& rng,
 
         apply_archetype(province, archetype, rng, config);
         if (region)
-            apply_planet(world, province, region->provinces()[p], config);
+            apply_planet(province, region->provinces()[p], config);
 
         world.provinces.push_back(std::move(province));
     }
@@ -1738,11 +1738,15 @@ void WorldGenerator::apply_age_modifiers(WorldState& world, DeterministicRNG& rn
         for (auto& deposit : prov.deposits) {
             switch (deposit.type) {
                 case ResourceType::Uranium:
-                    deposit.quantity *= uranium_age_modifier(age);
+                    deposit.quantity =
+                        as_stock(deposit.unit,
+                                 deposit.quantity * static_cast<double>(uranium_age_modifier(age)));
                     deposit.quantity_remaining = deposit.quantity;
                     break;
                 case ResourceType::Geothermal:
-                    deposit.quantity *= geothermal_age_modifier(age);
+                    deposit.quantity = as_stock(
+                        deposit.unit,
+                        deposit.quantity * static_cast<double>(geothermal_age_modifier(age)));
                     deposit.quantity_remaining = deposit.quantity;
                     break;
                 case ResourceType::NaturalGas: {
@@ -3044,8 +3048,8 @@ WorldGenerator::ProvinceArchetype WorldGenerator::planet_archetype(
 }
 
 // Puts what the planet knows in place of what the archetype drew.
-void WorldGenerator::apply_planet(const WorldState& world, Province& province,
-                                  const PlanetProvince& facts, const WorldGeneratorConfig& config) {
+void WorldGenerator::apply_planet(Province& province, const PlanetProvince& facts,
+                                  const WorldGeneratorConfig& config) {
     GeographyProfile& g = province.geography;
     g.latitude = facts.latitude_deg;
     g.longitude = facts.longitude_deg;
@@ -3078,16 +3082,6 @@ void WorldGenerator::apply_planet(const WorldState& world, Province& province,
         std::max(200u, static_cast<uint32_t>(facts.people * config.founding_population_scale));
     seed_cohorts(province);
 
-    // [INCONSISTENCY] The game has two units for what lies in the ground. Recipes draw
-    // goods, a tonne at a time; energy_base, which runs before the market economy, reads a
-    // unit of coal as 6.7 million tonnes (EnergyBaseConfig::tonnes_per_deposit_unit). Coal
-    // is given in the unit of whoever digs it first.
-    constexpr float kTonnesPerCoalfieldUnit = 6.7e6f;
-    // A float this size still counts in sixteenths, so small draws are not lost. A mine
-    // that takes 10 tonnes a day needs 270 years for it.
-    constexpr float kMostUnits = 1.0e6f;
-    const EraDefinition* const era = world.era_catalog.by_index(config.starting_era);
-    const bool coalfields = era && is_premarket_regime(era->economic_regime);
     province.deposits = facts.deposits;
     if (facts.tectonic_context == TectonicContext::RiftZone ||
         facts.tectonic_context == TectonicContext::HotSpot ||
@@ -3103,9 +3097,7 @@ void WorldGenerator::apply_planet(const WorldState& world, Province& province,
     uint32_t id = province.id * 100;
     for (ResourceDeposit& d : province.deposits) {
         d.id = id++;
-        if (d.type == ResourceType::Coal && coalfields)
-            d.quantity /= kTonnesPerCoalfieldUnit;
-        d.quantity = std::min(d.quantity, kMostUnits) * config.resource_richness;
+        d.quantity = as_stock(d.unit, d.quantity * static_cast<double>(config.resource_richness));
         d.quantity_remaining = d.quantity;
         d.depletion_rate = 0.0002f;  // the middle of what the built-in generator draws
     }
@@ -3989,6 +3981,22 @@ static const char* classify_resource_class(ResourceType rt) {
     }
 }
 
+// What the province is known for underground: its largest deposit. A planet counts stone
+// and wood in the same tonnes as ore, and they outweigh it nearly everywhere, so there they
+// count only where nothing else lies. The province must hold a deposit.
+static const ResourceDeposit& dominant_deposit(const Province& prov) {
+    const auto common = [](const ResourceDeposit& d) {
+        return std::strcmp(classify_resource_class(d.type), "other") == 0;
+    };
+    const ResourceDeposit* best = &prov.deposits[0];
+    for (const ResourceDeposit& d : prov.deposits) {
+        const bool in_tonnes = d.unit == StockUnit::Tonnes || best->unit == StockUnit::Tonnes;
+        if (in_tonnes && common(d) != common(*best) ? common(*best) : d.quantity > best->quantity)
+            best = &d;
+    }
+    return *best;
+}
+
 std::string WorldGenerator::classify_province_archetype(const Province& prov) {
     // Priority order: most specific conditions first; general fallbacks last.
 
@@ -4001,14 +4009,10 @@ std::string WorldGenerator::classify_province_archetype(const Province& prov) {
     }
 
     // --- Resource-dominant ---
-    float notable_threshold = 0.50f;
+    const double notable_threshold = 0.50;
     if (!prov.deposits.empty()) {
-        const ResourceDeposit* dominant = &prov.deposits[0];
-        for (const auto& d : prov.deposits) {
-            if (d.quantity > dominant->quantity)
-                dominant = &d;
-        }
-        if (dominant->quantity > notable_threshold * 1.5f) {
+        const ResourceDeposit* dominant = &dominant_deposit(prov);
+        if (dominant->quantity > notable_threshold * 1.5) {
             const char* rclass = classify_resource_class(dominant->type);
             if (std::strcmp(rclass, "hydrocarbons") == 0) {
                 return (prov.infrastructure_rating > 0.60f) ? "oil_capital" : "oil_frontier";
@@ -4085,12 +4089,8 @@ std::string WorldGenerator::classify_province_archetype(const Province& prov) {
 
     // --- Frontier and peripheral ---
     if (prov.infrastructure_rating < 0.25f && !prov.deposits.empty()) {
-        const ResourceDeposit* dominant = &prov.deposits[0];
-        for (const auto& d : prov.deposits) {
-            if (d.quantity > dominant->quantity)
-                dominant = &d;
-        }
-        if (dominant->quantity > 0.20f) {
+        const ResourceDeposit* dominant = &dominant_deposit(prov);
+        if (dominant->quantity > static_cast<double>(0.20f)) {
             return "resource_frontier";
         }
     }
@@ -4593,16 +4593,12 @@ void WorldGenerator::generate_province_histories(WorldState& world, Deterministi
 
         // --- Resource discovery ---
         if (!prov.deposits.empty()) {
-            const ResourceDeposit* best = &prov.deposits[0];
-            for (const auto& d : prov.deposits) {
-                if (d.quantity > best->quantity)
-                    best = &d;
-            }
-            if (best->quantity > 0.50f && best->era_unlock == 1) {
+            const ResourceDeposit* best = &dominant_deposit(prov);
+            if (best->quantity > 0.50 && best->era_unlock == 1) {
                 HistoricalEvent e{};
                 e.type = HistoricalEventType::ResourceDiscovery;
                 e.years_before_game_start = -static_cast<int32_t>(40 + rng.next_float() * 160);
-                e.magnitude = std::min(1.0f, best->quantity);
+                e.magnitude = static_cast<float>(std::min(1.0, best->quantity));
                 e.headline =
                     "Significant mineral or energy deposits were confirmed "
                     "in the province.";
@@ -6032,6 +6028,7 @@ nlohmann::json WorldGenerator::to_world_json(const WorldState& world) {
                 {"accessibility", d.accessibility},
                 {"depletion_rate", d.depletion_rate},
                 {"quantity_remaining", d.quantity_remaining},
+                {"unit", d.unit == StockUnit::Tonnes ? "tonnes" : "legacy"},
                 {"era_unlock", d.era_unlock},
             });
         }

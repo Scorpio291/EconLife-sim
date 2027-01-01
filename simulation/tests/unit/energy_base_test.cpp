@@ -179,10 +179,10 @@ TEST_CASE("energy_base: every tonne burned comes out of the ground it came from"
     // deposit matches the published burn exactly, in the deposit's own units.
     EnergyBaseModule mod;
     WorldState w = coal_world(/*knowledge=*/5.0e6f, /*surplus=*/1.6f, /*population=*/500000);
-    const float before = w.provinces[0].deposits[0].quantity_remaining;
+    const double before = w.provinces[0].deposits[0].quantity_remaining;
 
     const float burned = run_year(w, mod);
-    const float after = w.provinces[0].deposits[0].quantity_remaining;
+    const double after = w.provinces[0].deposits[0].quantity_remaining;
 
     REQUIRE(burned > 0.0f);
     CHECK_THAT(before - after, WithinRel(burned / cfg().tonnes_per_deposit_unit, 1e-3f));
@@ -210,4 +210,34 @@ TEST_CASE("energy_base: inert in market eras", "[energy_base][ghost_acres]") {
     mod.execute_province(0, w, d);
     CHECK(d.region_deltas.empty());
     CHECK(d.deposit_deltas.empty());
+}
+
+TEST_CASE("energy_base: a seam given in tonnes gives up as many tonnes as are burned",
+          "[energy_base][ghost_acres][conservation][stock_unit]") {
+    EnergyBaseModule mod;
+    WorldState legacy = coal_world(/*knowledge=*/5.0e6f, /*surplus=*/1.6f, /*population=*/500000);
+    WorldState w = coal_world(/*knowledge=*/5.0e6f, /*surplus=*/1.6f, /*population=*/500000);
+    ResourceDeposit& seam = w.provinces[0].deposits[0];
+    seam.unit = StockUnit::Tonnes;
+    seam.quantity = seam.quantity_remaining = 2.0e10;
+
+    // The same society burns the same coal, whatever the ground is counted in.
+    const float burned = run_year(w, mod);
+    REQUIRE(burned > 0.0f);
+    CHECK(burned == run_year(legacy, mod));
+    CHECK(w.provinces[0].deposits[0].quantity_remaining == 2.0e10 - static_cast<double>(burned));
+
+    // It cannot burn more than there is, and what there was all comes out.
+    const double last = static_cast<double>(burned) * 0.3 + 0.1;
+    w.provinces[0].deposits[0].quantity_remaining = last;
+    double out = 0.0;
+    for (int year = 0; year < 5; ++year) {
+        w.current_tick += kTicksPerYear;
+        const double before = w.provinces[0].deposits[0].quantity_remaining;
+        const auto tonnes = static_cast<double>(run_year(w, mod));
+        CHECK(tonnes <= before);
+        out += tonnes;
+    }
+    CHECK(w.provinces[0].deposits[0].quantity_remaining == 0.0);
+    CHECK_THAT(out, WithinRel(last, 1e-12));
 }

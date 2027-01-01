@@ -480,7 +480,8 @@ class Reader {
                 static_cast<double>(mined.grade > 0.0f ? mined.grade : all.grade[d]);
             ResourceDeposit deposit{};
             deposit.type = mined.type;
-            deposit.quantity = static_cast<float>(all.ore_tonnes[d]);
+            deposit.quantity = all.ore_tonnes[d];
+            deposit.unit = StockUnit::Tonnes;
             // 0.7 for ore as good as the best kind usually is, and 0.5 more or less for
             // every tenfold: ten times poorer ore takes that much more work.
             deposit.quality = static_cast<float>(
@@ -500,19 +501,22 @@ class Reader {
                             : p_.sediment_km[i] > 0.05f ? 0.5f
                                                         : 0.0f;
         if (stone > 0.0f)
-            add_common(ResourceType::LimestoneSilica, 1.0e9f, stone, out);
+            add_common(ResourceType::LimestoneSilica, 1.0e9, stone, out);
         // About 10,000 tonnes of wood stand on a km2 of grown forest.
         if (out.forest_share > 0.01f)
-            add_common(ResourceType::Timber, 1.0e4f * out.area_km2 * out.forest_share,
-                       0.4f + 0.5f * out.forest_share, out);
+            add_common(
+                ResourceType::Timber,
+                1.0e4 * static_cast<double>(out.area_km2) * static_cast<double>(out.forest_share),
+                0.4f + 0.5f * out.forest_share, out);
         for (std::size_t k = 0; k < out.deposits.size(); ++k)
             out.deposits[k].id = static_cast<uint32_t>(k);
     }
 
-    static void add_common(ResourceType type, float tonnes, float quality, PlanetProvince& out) {
+    static void add_common(ResourceType type, double tonnes, float quality, PlanetProvince& out) {
         ResourceDeposit deposit{};
         deposit.type = type;
         deposit.quantity = tonnes;
+        deposit.unit = StockUnit::Tonnes;
         deposit.quality = quality;
         deposit.accessibility = 0.8f - 0.5f * out.roughness;
         out.deposits.push_back(deposit);
