@@ -73,7 +73,13 @@ All of it follows from the seed, the place and the atlas, so a region can be mad
 alone and always comes out the same. It is not stored in the atlas. In the small
 valleys water runs from point to point to the lowest neighbour. Where hills close a hollow
 it ends there, and no pond is drawn: below the size of a cell only the rivers are certain
-to reach the sea.
+to reach the sea. About one in thirteen of the widest small valleys ends like that, and
+fewer of the others.
+
+How high hills stand for their width, how steep slopes are and how little valleys repeat
+was compared with elevation maps of eight regions of Earth, at 200 m, 500 m and 2 km a
+point (Terrain Tiles on AWS, from SRTM and GMTED2010 among others). The maps are not part
+of the library.
 
 The `natural` map colours the ground by climate and slope. Its woods and trees are
 part of the picture and are not stored either.

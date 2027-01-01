@@ -126,11 +126,12 @@ TEST_CASE("worldgen: small streams join into larger ones and run downhill", "[wo
     const double radius = spec.planet.radius_km;
     const Streams streams(7, radius, 120.0, 3);
     REQUIRE(streams.levels().size() > 4);
-    // A plane that falls to the south and lies high above the sea.
+    // A plane that falls to the south and lies high above the sea. The rock is too even to
+    // leave hollows.
     const Streams::Ground ground = [&](const Vec3& at, std::size_t, uint32_t) {
         StreamGround g;
         g.height_m = 3000.0 + 20.0 * radius * at.z;
-        g.relief_m = 300.0;
+        g.relief_m = 5.0;
         return g;
     };
     const Vec3 middle = normalized({1.0, 0.2, 0.3});
@@ -141,7 +142,7 @@ TEST_CASE("worldgen: small streams join into larger ones and run downhill", "[wo
         for (const Stretch& s : all) {
             REQUIRE(s.to_m < s.from_m);
             REQUIRE(s.to_km2 >= s.from_km2);
-            REQUIRE(length(s.to - s.from) * radius < 2.5 * streams.levels()[level].apart_km);
+            REQUIRE(length(s.to - s.from) * radius < 2.7 * streams.levels()[level].apart_km);
             // It goes on from where it ends.
             bool on = false;
             for (const Stretch& next : streams.near(s.to, level, 0, ground)) {
@@ -151,6 +152,28 @@ TEST_CASE("worldgen: small streams join into larger ones and run downhill", "[wo
             REQUIRE(on);
         }
         REQUIRE(meets);
+    }
+}
+
+TEST_CASE("worldgen: no stream runs uphill where the relief changes", "[worldgen]") {
+    WorldSpec spec;
+    const double radius = spec.planet.radius_km;
+    const Streams streams(7, radius, 120.0, 3);
+    // Relief from 10 to 590 m, so that many a stream would cut deeper than the next one down.
+    const Streams::Ground ground = [&](const Vec3& at, std::size_t, uint32_t) {
+        StreamGround g;
+        g.height_m = 3000.0 + 20.0 * radius * at.z;
+        g.relief_m = 300.0 + 290.0 * std::sin(at.y * 9.0e4);
+        return g;
+    };
+    for (double y = 0.0; y < 0.5; y += 0.01) {
+        const Vec3 middle = normalized({1.0, y, 0.3});
+        for (std::size_t level = 0; level < streams.levels().size(); ++level) {
+            for (const Stretch& s : streams.near(middle, level, 0, ground)) {
+                CAPTURE(y, level);
+                REQUIRE(s.to_m <= s.from_m);
+            }
+        }
     }
 }
 

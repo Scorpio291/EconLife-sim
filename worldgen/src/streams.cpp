@@ -298,6 +298,11 @@ class Finder {
             const double room = here.above_m;
             out.height_m = here.height_m + room * std::expm1(-depth / room);
         }
+        // Water does not run uphill: a bed lies no lower than the next one down. The way ends at
+        // the latest where it meets a coarser stream or the sea, as every point is lower.
+        const H3Index down = here.joined ? 0 : link(cell).down;
+        if (down != 0)
+            out.height_m = std::max(out.height_m, bed(down).height_m);
         return kept_.beds.keep(std::move(out));
     }
 
