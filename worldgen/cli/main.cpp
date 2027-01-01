@@ -1,5 +1,6 @@
 // Command-line front end, so a game in any language can use the generator.
 
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -54,10 +55,14 @@ struct Arguments {
 };
 
 uint64_t whole_number(const std::string& name, const std::string& text) {
-    if (text.empty() || text.size() > 19 ||
-        text.find_first_not_of("0123456789") != std::string::npos)
+    uint64_t value = 0;
+    const char* const end = text.data() + text.size();
+    const auto [stop, error] = std::from_chars(text.data(), end, value);
+    if (error == std::errc::result_out_of_range)
+        throw worldgen::WorldGenError("--" + name + " is too large");
+    if (error != std::errc() || stop != end)
         throw worldgen::WorldGenError("--" + name + " must be a whole number, 0 or more");
-    return std::stoull(text);
+    return value;
 }
 
 // Reads one number and moves past it.

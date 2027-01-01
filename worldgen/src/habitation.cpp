@@ -166,9 +166,12 @@ Habitation settle(const WorldAtlas& atlas, const Period& period,
         (sum < target ? low : high) = middle;
     }
 
+    // A period without farming has none at all, which no logarithm can say.
+    const double eagerness = target > 0.0 ? std::exp(low) : 0.0;
+
     std::vector<double> spare(n, 0.0);  // people that the surplus can feed
     for (uint32_t i = 0; i < n; ++i) {
-        const double share = cropped(i, std::exp(low));
+        const double share = cropped(i, eagerness);
         const double km2 = share * grid.area_km2[i];
         const double bounty = out.magic ? std::max(1.0, out.magic->over(i).food_yield) : 1.0;
         const double fed = km2 * period.net_yield * bounty / kGrainPerPerson;

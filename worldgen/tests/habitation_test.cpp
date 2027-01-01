@@ -10,6 +10,7 @@
 
 #include "worldgen/generator.h"
 #include "worldgen/map_image.h"
+#include "worldgen/network.h"
 
 using namespace worldgen;
 using Catch::Matchers::WithinRel;
@@ -221,6 +222,19 @@ TEST_CASE("worldgen: nobody lives where nothing grows", "[worldgen][people]") {
     Places people(terrain, h);
     REQUIRE(people.cities(10).empty());
     REQUIRE(people.in_cell(0).empty());
+}
+
+TEST_CASE("worldgen: a period without farming has no people", "[worldgen][people]") {
+    const WorldAtlas atlas = generate(planet(1));
+    Period wild = period_named(default_periods(), "medieval");
+    wild.cropped_share = 0.0;
+    const Habitation h = settle(atlas, wild);
+    REQUIRE(h.fed == 0.0);
+    const auto none = [](float people) { return people == 0.0f; };
+    REQUIRE(std::all_of(h.farmland_share.begin(), h.farmland_share.end(), none));
+    REQUIRE(std::all_of(h.farmers.begin(), h.farmers.end(), none));
+    REQUIRE(std::all_of(h.city_people.begin(), h.city_people.end(), none));
+    REQUIRE(connect(atlas, h).legs.empty());
 }
 
 TEST_CASE("worldgen: a picture of a town made in strips is the same picture",
