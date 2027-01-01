@@ -592,69 +592,150 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, cons
     return image;
 }
 
-MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, const Layers& on) {
+namespace {
+
+// A point in the picture, in pixels from its upper left corner.
+struct Spot {
+    bool seen = false;
+    double x = 0.0, y = 0.0;
+};
+
+// Looks straight down from far away.
+class FromAbove {
+   public:
+    FromAbove(const View& view, double radius_km)
+        : pixel_(2.0 * view.half_width / view.width),
+          km_(pixel_ * radius_km),
+          middle_x_(0.5 * view.width),
+          middle_y_(0.5 * view.height - view.top) {
+        const double lat = view.latitude_deg * kPi / 180.0, lng = view.longitude_deg * kPi / 180.0;
+        up_ = {std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng), std::sin(lat)};
+        east_ = {-std::sin(lng), std::cos(lng), 0.0};
+        north_ = cross(up_, east_);
+    }
+    double km() const { return km_; }
+    double least_km() const { return km_; }
+    // The ground at a place in the picture and how wide a pixel is there; 0 beside the planet.
+    double ground(double x, double y, Vec3& at) const {
+        const Vec3 flat = east_ * ((x - middle_x_) * pixel_) + north_ * ((middle_y_ - y) * pixel_);
+        const double left = 1.0 - dot(flat, flat);
+        if (left <= 0.0)
+            return 0.0;
+        const double depth = std::sqrt(left);
+        at = up_ * depth + flat;
+        // Towards the edge of the disc a pixel covers more and more ground.
+        return km_ / std::sqrt(std::max(depth, 0.05));
+    }
+    // Slopes from the heights to the left, right, above and below.
+    Vec3 slope(double, double, const Vec3& at, double left, double right, double above,
+               double below) const {
+        const double du = (right - left) / (2000.0 * km_), dv = (above - below) / (2000.0 * km_);
+        const Vec3 to_east = normalized(cross({0.0, 0.0, 1.0}, at));
+        const Vec3 to_north = cross(at, to_east);
+        return {du * dot(to_east, east_) + dv * dot(to_east, north_),
+                du * dot(to_north, east_) + dv * dot(to_north, north_), 0.0};
+    }
+    Spot spot(const Vec3& at) const {
+        if (dot(at, up_) <= 0.0)
+            return {};
+        return {true, dot(at, east_) / pixel_ + middle_x_, middle_y_ - dot(at, north_) / pixel_};
+    }
+
+   private:
+    double pixel_, km_, middle_x_, middle_y_;  // pixel in planet radii
+    Vec3 up_, east_, north_;
+};
+
+// One tile of a cube around the planet, its sides divided by equal angles.
+class OnCube {
+   public:
+    OnCube(const Tile& tile, double radius_km)
+        : radius_km_(radius_km),
+          angle_(0.5 * kPi / (static_cast<double>(uint64_t{1} << tile.level) * tile.width)),
+          left_(static_cast<double>(tile.x) * tile.width),
+          top_(static_cast<double>(tile.y) * tile.width) {
+        static constexpr Vec3 kFaces[6][3] = {
+            {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}},   {{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}},
+            {{-1, 0, 0}, {0, -1, 0}, {0, 0, 1}}, {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}},
+            {{0, 0, 1}, {0, 1, 0}, {-1, 0, 0}},  {{0, 0, -1}, {0, 1, 0}, {1, 0, 0}}};
+        out_ = kFaces[tile.face][0];
+        right_ = kFaces[tile.face][1];
+        up_ = kFaces[tile.face][2];
+    }
+    double km() const { return angle_ * radius_km_; }
+    // A pixel is never narrower than this: 0.71 at the middle of an edge, less for the
+    // slant near a corner.
+    double least_km() const { return 0.6 * km(); }
+    double ground(double x, double y, Vec3& at) const {
+        const double u = std::tan((left_ + x) * angle_ - 0.25 * kPi);
+        const double v = std::tan(0.25 * kPi - (top_ + y) * angle_);
+        const double square = 1.0 + u * u + v * v;
+        at = (out_ + right_ * u + up_ * v) * (1.0 / std::sqrt(square));
+        return km() * std::sqrt((1.0 + u * u) * (1.0 + v * v) / (square * std::sqrt(square)));
+    }
+    Vec3 slope(double x, double y, const Vec3& at, double left, double right, double above,
+               double below) const {
+        const auto to = [&](double px, double py) {
+            Vec3 p;
+            ground(px, py, p);
+            return p;
+        };
+        const Vec3 over = (to(x + 1.0, y) - to(x - 1.0, y)) * (1000.0 * radius_km_);
+        const Vec3 along = (to(x, y - 1.0) - to(x, y + 1.0)) * (1000.0 * radius_km_);
+        const Vec3 to_east = normalized(cross({0.0, 0.0, 1.0}, at));
+        const Vec3 to_north = cross(at, to_east);
+        const double a = dot(over, to_east), b = dot(over, to_north);
+        const double c = dot(along, to_east), d = dot(along, to_north);
+        const double area = a * d - b * c;
+        if (std::abs(area) < 1e-12 * (dot(over, over) + dot(along, along)))
+            return {};
+        const double du = right - left, dv = above - below;
+        return {(du * d - dv * b) / area, (dv * a - du * c) / area, 0.0};
+    }
+    Spot spot(const Vec3& at) const {
+        const double out = dot(at, out_);
+        if (out <= 0.05)
+            return {};
+        return {true, (std::atan2(dot(at, right_), out) + 0.25 * kPi) / angle_ - left_,
+                (0.25 * kPi - std::atan2(dot(at, up_), out)) / angle_ - top_};
+    }
+
+   private:
+    double radius_km_, angle_, left_, top_;
+    Vec3 out_, right_, up_;
+};
+
+template <typename Camera>
+MapImage picture(const Terrain& terrain, MapLayer layer, const Layers& on, const Camera& camera,
+                 uint32_t width, uint32_t rows) {
     Places* const people = on.people;
     Ways* const ways = on.ways;
-    check_layers(terrain, layer, on);
     const bool with_magic =
         on.magic != nullptr && (layer == MapLayer::natural || layer == MapLayer::magic);
-    if (view.width < 16 || view.width > 4096 || view.height < 16 || view.height > 4096)
-        throw WorldGenError("view width and height must be between 16 and 4096");
-    if (!(view.half_width > 0.0 && view.half_width <= 2.0) ||
-        !(std::abs(view.latitude_deg) <= 90.0) || !std::isfinite(view.longitude_deg))
-        throw WorldGenError("view must have a half width in (0, 2] and a real place");
-    if (view.top >= view.height || view.rows > view.height - view.top)
-        throw WorldGenError("view rows must lie inside its height");
-    const uint32_t rows = view.rows != 0 ? view.rows : view.height - view.top;
     const WorldAtlas& atlas = terrain.atlas();
-    const double lat = view.latitude_deg * kPi / 180.0, lng = view.longitude_deg * kPi / 180.0;
-    const Vec3 up{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng), std::sin(lat)};
-    const Vec3 east{-std::sin(lng), std::cos(lng), 0.0};
-    const Vec3 north = cross(up, east);
-    const double pixel = 2.0 * view.half_width / view.width;  // in planet radii
-    const double km = pixel * atlas.spec.planet.radius_km;
+    const double km = camera.km();
 
     // One pixel more on every side, for the slopes at the edge.
-    const std::size_t wide = view.width + std::size_t{2}, high = rows + std::size_t{2};
+    const std::size_t wide = width + std::size_t{2}, high = rows + std::size_t{2};
     std::vector<Pixel> pixels(wide * high);
-    std::vector<double> depth(wide * high, 0.0);  // towards the viewer; 0 beside the planet
-    const auto place = [&](std::size_t i, std::size_t j, double z) {
-        const double u = (static_cast<double>(i) - 0.5 * view.width - 0.5) * pixel;
-        const double v = (0.5 * view.height + 0.5 - view.top - static_cast<double>(j)) * pixel;
-        return up * z + east * u + north * v;
-    };
+    std::vector<Vec3> places(wide * high);
+    std::vector<uint8_t> seen(wide * high, 0);  // 0 beside the planet
+    const auto middle = [](std::size_t i) { return static_cast<double>(i) - 0.5; };
     uint32_t near = 0;
     for (std::size_t j = 0; j < high; ++j) {
         for (std::size_t i = 0; i < wide; ++i) {
-            const Vec3 flat = place(i, j, 0.0);
-            const double left = 1.0 - dot(flat, flat);
-            if (left <= 0.0)
-                continue;
             const std::size_t k = j * wide + i;
-            depth[k] = std::sqrt(left);
-            const Vec3 d = place(i, j, depth[k]);
-            // Towards the edge of the disc a pixel covers more and more ground.
-            pixels[k].km = km / std::sqrt(std::max(depth[k], 0.05));
-            pixels[k].ground = terrain.at_direction(d.x, d.y, d.z, pixels[k].km, near);
+            const double here = camera.ground(middle(i), middle(j), places[k]);
+            if (here <= 0.0)
+                continue;
+            seen[k] = 1;
+            const Vec3& d = places[k];
+            pixels[k].km = here;
+            pixels[k].ground = terrain.at_direction(d.x, d.y, d.z, here, near);
             near = pixels[k].ground.cell;
         }
     }
 
-    // Slopes along the picture, turned to slopes along the ground.
-    const auto slopes = [&](std::size_t i, std::size_t j, const auto& height_of) {
-        const std::size_t k = j * wide + i;
-        if (depth[k - 1] <= 0.0 || depth[k + 1] <= 0.0 || depth[k - wide] <= 0.0 ||
-            depth[k + wide] <= 0.0)
-            return Vec3{};
-        const double du = (height_of(pixels[k + 1]) - height_of(pixels[k - 1])) / (2000.0 * km);
-        const double dv =
-            (height_of(pixels[k - wide]) - height_of(pixels[k + wide])) / (2000.0 * km);
-        const Vec3 d = place(i, j, depth[k]);
-        const Vec3 to_east = normalized(cross({0.0, 0.0, 1.0}, d));
-        const Vec3 to_north = cross(d, to_east);
-        return Vec3{du * dot(to_east, east) + dv * dot(to_east, north),
-                    du * dot(to_north, east) + dv * dot(to_north, north), 0.0};
-    };
     const std::vector<float> crowd = density_for(terrain, layer, people);
     std::optional<TownPicture> towns;
     std::optional<WayPicture> roads;
@@ -664,7 +745,7 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, c
         std::vector<uint32_t> cells;
         uint32_t last = kNowhere;
         for (std::size_t k = 0; k < pixels.size(); ++k) {
-            if (depth[k] > 0.0 && pixels[k].ground.cell != last) {
+            if (seen[k] != 0 && pixels[k].ground.cell != last) {
                 last = pixels[k].ground.cell;
                 for (const uint32_t c : terrain.around(last)) {
                     if (c != kNowhere)
@@ -677,11 +758,11 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, c
         const int columns = static_cast<int>(wide) / kSquare + 1;
         const int lines = static_cast<int>(high) / kSquare + 1;
         const auto where = [&](const Vec3& at, double reach_km) {
-            if (dot(at, up) <= 0.0)
+            const Spot to = camera.spot(at);
+            if (!to.seen)
                 return SquareRange{};
-            const double x = dot(at, east) / pixel + 0.5 * view.width + 0.5;
-            const double y = 0.5 * view.height + 0.5 - view.top - dot(at, north) / pixel;
-            const double r = reach_km / km + 1.0;
+            const double x = to.x + 1.0, y = to.y + 1.0;  // the extra pixel
+            const double r = reach_km / camera.least_km() + 1.0;
             const auto square_of = [](double v, int count) {
                 return static_cast<int>(
                     std::floor(std::clamp(v / kSquare, -1.0, static_cast<double>(count))));
@@ -705,9 +786,9 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, c
         for (std::size_t j = 0; j < high; ++j) {
             for (std::size_t i = 0; i < wide; ++i) {
                 Pixel& px = pixels[j * wide + i];
-                if (depth[j * wide + i] <= 0.0)
+                if (seen[j * wide + i] == 0)
                     continue;
-                const Vec3 at = place(i, j, depth[j * wide + i]);
+                const Vec3& at = places[j * wide + i];
                 if (layer == MapLayer::natural)
                     add_plants(terrain, at, px);
                 if (towns) {
@@ -730,21 +811,50 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, c
         }
     }
 
-    MapImage image{view.width, rows, std::vector<uint8_t>(std::size_t{view.width} * rows * 3)};
+    MapImage image{width, rows, std::vector<uint8_t>(std::size_t{width} * rows * 3)};
     for (std::size_t y = 0; y < rows; ++y) {
-        for (std::size_t x = 0; x < view.width; ++x) {
+        for (std::size_t x = 0; x < width; ++x) {
             const std::size_t k = (y + 1) * wide + x + 1;
-            if (depth[k] <= 0.0)
+            if (seen[k] == 0)
                 continue;
             Pixel& px = pixels[k];
-            const Vec3 fall =
-                slopes(x + 1, y + 1, [&](const Pixel& q) { return lit_height(q, layer); });
+            Vec3 fall;
+            if (seen[k - 1] != 0 && seen[k + 1] != 0 && seen[k - wide] != 0 && seen[k + wide] != 0)
+                fall = camera.slope(
+                    middle(x + 1), middle(y + 1), places[k], lit_height(pixels[k - 1], layer),
+                    lit_height(pixels[k + 1], layer), lit_height(pixels[k - wide], layer),
+                    lit_height(pixels[k + wide], layer));
             const double steeper = exaggeration(km, px.ground.water == Water::sea);
             px.relief = shade(fall.x * steeper, fall.y * steeper);
-            put(image, y * view.width + x, paint(atlas, layer, px));
+            put(image, y * width + x, paint(atlas, layer, px));
         }
     }
     return image;
+}
+
+}  // namespace
+
+MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, const Layers& on) {
+    check_layers(terrain, layer, on);
+    if (view.width < 16 || view.width > 4096 || view.height < 16 || view.height > 4096)
+        throw WorldGenError("view width and height must be between 16 and 4096");
+    if (!(view.half_width > 0.0 && view.half_width <= 2.0) ||
+        !(std::abs(view.latitude_deg) <= 90.0) || !std::isfinite(view.longitude_deg))
+        throw WorldGenError("view must have a half width in (0, 2] and a real place");
+    if (view.top >= view.height || view.rows > view.height - view.top)
+        throw WorldGenError("view rows must lie inside its height");
+    return picture(terrain, layer, on, FromAbove(view, terrain.atlas().spec.planet.radius_km),
+                   view.width, view.rows != 0 ? view.rows : view.height - view.top);
+}
+
+MapImage render_tile(const Terrain& terrain, MapLayer layer, const Tile& tile, const Layers& on) {
+    check_layers(terrain, layer, on);
+    if (tile.width < 16 || tile.width > 4096)
+        throw WorldGenError("tile width must be between 16 and 4096");
+    if (tile.face > 5 || tile.level > 20 || tile.x >> tile.level != 0 || tile.y >> tile.level != 0)
+        throw WorldGenError("there is no such tile");
+    return picture(terrain, layer, on, OnCube(tile, terrain.atlas().spec.planet.radius_km),
+                   tile.width, tile.width);
 }
 
 void write_png(const MapImage& image, const std::string& file) {

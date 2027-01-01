@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <memory>
 #include <optional>
@@ -53,6 +54,119 @@ void write_places(std::ostream& out, const std::vector<worldgen::Place>& places)
     out << ']';
 }
 std::string g_text;
+std::vector<uint8_t> g_people_bytes;
+constexpr const char* kFolder = "/planet";  // in the module's own memory, not on a disk
+
+void forget() {
+    g_ways.reset();
+    g_people.reset();
+    g_magic.reset();
+    g_terrain.reset();
+}
+
+std::string planet_json() {
+    const worldgen::PlanetSummary& s = g_atlas.summary;
+    std::ostringstream out;
+    out << "{\"cells\":" << g_atlas.cell_count() << ",\"plates\":" << g_atlas.plates.size()
+        << ",\"surface\":" << s.surface_area_km2 << ",\"land\":" << s.land_fraction
+        << ",\"highest\":" << s.max_elevation_m << ",\"deepest\":" << s.min_elevation_m
+        << ",\"mean_land\":" << s.mean_land_elevation_m << ",\"warmth\":" << s.mean_temperature_c
+        << ",\"rain\":" << s.mean_land_precipitation_mm << ",\"river\":" << s.largest_river_m3s
+        << ",\"inland\":" << s.inland_drainage_fraction
+        << ",\"deposits\":" << g_atlas.deposits.size() << ",\"hash\":\"" << std::hex
+        << worldgen::content_hash(g_atlas) << "\"}";
+    return out.str();
+}
+
+// What people have made of a planet, as bytes for another copy of this same program.
+class Writer {
+   public:
+    explicit Writer(std::vector<uint8_t>& to) : to_(to) { to_.clear(); }
+    template <typename T>
+    void value(const T& v) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        const auto* from = reinterpret_cast<const uint8_t*>(&v);
+        to_.insert(to_.end(), from, from + sizeof(T));
+    }
+    template <typename T>
+    void list(const std::vector<T>& v) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        value(static_cast<uint64_t>(v.size()));
+        const auto* from = reinterpret_cast<const uint8_t*>(v.data());
+        to_.insert(to_.end(), from, from + v.size() * sizeof(T));
+    }
+
+   private:
+    std::vector<uint8_t>& to_;
+};
+class Reader {
+   public:
+    Reader(const uint8_t* from, std::size_t size) : from_(from), left_(size) {}
+    template <typename T>
+    void value(T& v) {
+        take(&v, sizeof(T));
+    }
+    template <typename T>
+    void list(std::vector<T>& v) {
+        uint64_t size = 0;
+        value(size);
+        if (size > left_ / sizeof(T))
+            throw worldgen::WorldGenError("the stored people are cut short");
+        v.resize(static_cast<std::size_t>(size));
+        take(v.data(), v.size() * sizeof(T));
+    }
+    bool done() const { return left_ == 0; }
+
+   private:
+    void take(void* to, std::size_t size) {
+        if (size > left_)
+            throw worldgen::WorldGenError("the stored people are cut short");
+        std::memcpy(to, from_, size);
+        from_ += size;
+        left_ -= size;
+    }
+    const uint8_t* from_;
+    std::size_t left_;
+};
+template <typename Pass, typename People, typename Ways>
+void pass_people(Pass& pass, People& h, Ways& n) {
+    pass.list(h.land_quality);
+    pass.list(h.farmland_share);
+    pass.list(h.forest_share);
+    pass.list(h.farmers);
+    pass.list(h.local_people);
+    pass.list(h.city_people);
+    pass.value(h.population);
+    pass.value(h.fed);
+    pass.value(h.good_land_km2);
+    pass.list(n.legs);
+    pass.value(n.main_road_km);
+    pass.value(n.motorway_km);
+    pass.value(n.railway_km);
+}
+
+// The largest cities and the sums, for the panel beside the globe.
+std::string people_json() {
+    const worldgen::Habitation& h = g_people->habitation();
+    const worldgen::Network& n = g_ways->network();
+    double farmers = 0.0, towns = 0.0, farmland = 0.0;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < h.farmers.size(); ++i) {
+        farmers += static_cast<double>(h.farmers[i]);
+        farmland += static_cast<double>(h.farmland_share[i]) * g_atlas.physical.area_km2[i];
+        if (h.city_people[i] >= 10000.0f) {
+            towns += static_cast<double>(h.city_people[i]);
+            ++count;
+        }
+    }
+    std::ostringstream out;
+    out << "{\"people\":" << h.population << ",\"farmers\":" << farmers << ",\"towns\":" << towns
+        << ",\"count\":" << count << ",\"farmland\":" << farmland << ",\"roads\":" << n.main_road_km
+        << ",\"motorways\":" << n.motorway_km << ",\"rails\":" << n.railway_km << ",\"cities\":";
+    write_places(out, g_people->cities(1500));
+    out << '}';
+    return out.str();
+}
 }  // namespace
 
 extern "C" {
@@ -60,24 +174,82 @@ extern "C" {
 // Returns 1 and keeps the planet, or returns 0 and leaves the reason in wg_text().
 int wg_generate(const char* spec_json) {
     try {
-        g_ways.reset();
-        g_people.reset();
-        g_magic.reset();
-        g_terrain.reset();
+        forget();
         g_atlas = worldgen::generate(worldgen::spec_from_json(spec_json));
         g_terrain.emplace(g_atlas);
-        const worldgen::PlanetSummary& s = g_atlas.summary;
-        std::ostringstream out;
-        out << "{\"cells\":" << g_atlas.cell_count() << ",\"plates\":" << g_atlas.plates.size()
-            << ",\"surface\":" << s.surface_area_km2 << ",\"land\":" << s.land_fraction
-            << ",\"highest\":" << s.max_elevation_m << ",\"deepest\":" << s.min_elevation_m
-            << ",\"mean_land\":" << s.mean_land_elevation_m
-            << ",\"warmth\":" << s.mean_temperature_c
-            << ",\"rain\":" << s.mean_land_precipitation_mm << ",\"river\":" << s.largest_river_m3s
-            << ",\"inland\":" << s.inland_drainage_fraction
-            << ",\"deposits\":" << g_atlas.deposits.size() << ",\"hash\":\"" << std::hex
-            << worldgen::content_hash(g_atlas) << "\"}";
-        g_text = out.str();
+        g_text = planet_json();
+        return 1;
+    } catch (const std::exception& e) {
+        g_text = e.what();
+        return 0;
+    }
+}
+
+// Writes the kept planet as files in /planet; the page takes them from there and deletes
+// them.
+int wg_save() {
+    try {
+        worldgen::save_atlas(g_atlas, kFolder);
+        return 1;
+    } catch (const std::exception& e) {
+        g_text = e.what();
+        return 0;
+    }
+}
+
+// Opens the planet that the page has put in /planet. As wg_generate(), but at once.
+int wg_open() {
+    try {
+        forget();
+        g_atlas = worldgen::load_atlas(kFolder);
+        g_terrain.emplace(g_atlas);
+        g_text = planet_json();
+        return 1;
+    } catch (const std::exception& e) {
+        g_text = e.what();
+        return 0;
+    }
+}
+
+// The settled people and their roads as bytes, for wg_open_people(). Returns how many
+// there are; wg_people_bytes() tells where.
+uint32_t wg_save_people() {
+    g_people_bytes.clear();
+    if (!g_people)
+        return 0;
+    Writer out(g_people_bytes);
+    pass_people(out, g_people->habitation(), g_ways->network());
+    return static_cast<uint32_t>(g_people_bytes.size());
+}
+// Room for that many bytes.
+uint8_t* wg_people_bytes(uint32_t size) {
+    if (size != 0)
+        g_people_bytes.resize(size);
+    return g_people_bytes.data();
+}
+// As wg_settle(), from the bytes in wg_people_bytes(). Magic has to be as it was then.
+int wg_open_people(const char* period) {
+    try {
+        g_ways.reset();
+        g_people.reset();
+        worldgen::Habitation h;
+        worldgen::Network n;
+        h.period = worldgen::period_named(worldgen::default_periods(), period);
+        h.magic = g_magic;
+        Reader in(g_people_bytes.data(), g_people_bytes.size());
+        pass_people(in, h, n);
+        for (const std::vector<float>* column :
+             {&h.land_quality, &h.farmland_share, &h.forest_share, &h.farmers, &h.local_people,
+              &h.city_people}) {
+            if (column->size() != g_atlas.cell_count())
+                throw worldgen::WorldGenError("the stored people live on another planet");
+        }
+        if (!in.done())
+            throw worldgen::WorldGenError("the stored people are not whole");
+        g_people.emplace(g_terrain.value(), std::move(h));
+        g_ways.emplace(*g_people, std::move(n));
+        g_people_bytes = {};
+        g_text = people_json();
         return 1;
     } catch (const std::exception& e) {
         g_text = e.what();
@@ -129,25 +301,7 @@ int wg_settle(const char* period) {
                              g_magic));
         const worldgen::Habitation& h = g_people->habitation();
         g_ways.emplace(*g_people, worldgen::connect(g_atlas, h));
-        const worldgen::Network& n = g_ways->network();
-        double farmers = 0.0, towns = 0.0, farmland = 0.0;
-        std::size_t count = 0;
-        for (std::size_t i = 0; i < h.farmers.size(); ++i) {
-            farmers += static_cast<double>(h.farmers[i]);
-            farmland += static_cast<double>(h.farmland_share[i]) * g_atlas.physical.area_km2[i];
-            if (h.city_people[i] >= 10000.0f) {
-                towns += static_cast<double>(h.city_people[i]);
-                ++count;
-            }
-        }
-        std::ostringstream out;
-        out << "{\"people\":" << h.population << ",\"farmers\":" << farmers
-            << ",\"towns\":" << towns << ",\"count\":" << count << ",\"farmland\":" << farmland
-            << ",\"roads\":" << n.main_road_km << ",\"motorways\":" << n.motorway_km
-            << ",\"rails\":" << n.railway_km << ",\"cities\":";
-        write_places(out, g_people->cities(1500));
-        out << '}';
-        g_text = out.str();
+        g_text = people_json();
         return 1;
     } catch (const std::exception& e) {
         g_text = e.what();
@@ -245,18 +399,41 @@ const uint8_t* wg_map(const char* layer, uint32_t width) {
     }
 }
 
-// RGB pixels of the ground seen from above a place; null on failure.
-const uint8_t* wg_view(const char* layer, double latitude_deg, double longitude_deg,
-                       double half_width, uint32_t width, uint32_t height, uint32_t top,
-                       uint32_t rows) {
+// Pixels of one tile, as in map_image.h, four bytes each; null on failure.
+const uint8_t* wg_tile(const char* layer, uint32_t face, uint32_t level, uint32_t x, uint32_t y,
+                       uint32_t width) {
     try {
-        g_image = worldgen::render_view(
-            g_terrain.value(), worldgen::map_layer_from_name(layer),
-            {latitude_deg, longitude_deg, half_width, width, height, top, rows}, layers());
-        return g_image.rgb.data();
+        static std::vector<uint8_t> rgba;
+        const worldgen::MapImage image =
+            worldgen::render_tile(g_terrain.value(), worldgen::map_layer_from_name(layer),
+                                  {face, level, x, y, width}, layers());
+        rgba.assign(image.rgb.size() / 3 * 4, 255);
+        for (std::size_t i = 0; i < rgba.size() / 4; ++i)
+            std::copy_n(image.rgb.data() + 3 * i, 3, rgba.data() + 4 * i);
+        return rgba.data();
     } catch (const std::exception& e) {
         g_text = e.what();
         return nullptr;
     }
+}
+
+// Whether any land lies near a place, within half a tile of a level.
+int wg_land(double latitude_deg, double longitude_deg, uint32_t level) {
+    constexpr double kDegree = 3.14159265358979323846 / 180.0;
+    const double reach = 90.0 / static_cast<double>(1u << std::min(level, 20u));
+    const auto cell = [&](double la, double lo) {
+        const auto& p = g_atlas.physical;
+        la = std::clamp(la, -90.0, 90.0);
+        const auto i = g_atlas.index_at(la, lo);
+        return p.surface[i] != static_cast<uint8_t>(worldgen::Surface::ocean);
+    };
+    for (int y = -6; y <= 6; ++y) {
+        for (int x = -6; x <= 6; ++x) {
+            const double la = latitude_deg + y * reach / 8.0;
+            if (cell(la, longitude_deg + x * reach / 8.0 / std::max(0.1, std::cos(la * kDegree))))
+                return 1;
+        }
+    }
+    return 0;
 }
 }

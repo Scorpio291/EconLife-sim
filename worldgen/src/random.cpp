@@ -13,12 +13,49 @@ Vec3 random_direction(uint64_t seed, Stage stage, uint64_t a) {
 
 namespace {
 
-uint64_t corner_hash(uint64_t seed, Stage stage, uint64_t octave, double x, double y, double z) {
-    const auto wrap = [](double v) {
-        return static_cast<uint64_t>(static_cast<int64_t>(v)) & 0x1FFFFFu;
+// The 12 edge directions of a cube, as in Perlin's improved noise.
+constexpr double kEdges[12][3] = {{1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0},
+                                  {1, 0, 1}, {-1, 0, 1}, {1, 0, -1}, {-1, 0, -1},
+                                  {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}};
+
+// The random numbers at the eight corners of a lattice cell. A picture asks for the same
+// cell many times over, pixel after pixel, so the last one of each octave is kept. That
+// changes the speed and never the result.
+struct Corners {
+    uint64_t seed = 0, place = ~uint64_t{0}, octave = 0;
+    Stage stage{};
+    double edge_x[8] = {}, edge_y[8] = {}, edge_z[8] = {};  // one of a cube's 12 edges
+    double unit[8] = {};                                    // 0 to 1
+};
+const Corners& corners_at(uint64_t seed, Stage stage, uint64_t octave, double x, double y,
+                          double z) {
+    constexpr std::size_t kKept = 512;
+    thread_local Corners kept[kKept];
+    constexpr uint64_t kMask = 0x1FFFFFu;
+    const auto whole = [](double v) { return static_cast<uint64_t>(static_cast<int64_t>(v)); };
+    const uint64_t ix = whole(x), iy = whole(y), iz = whole(z);
+    const auto key = [&](uint64_t cx, uint64_t cy, uint64_t cz) {
+        return (((ix + cx) & kMask) << 42) | (((iy + cy) & kMask) << 21) | ((iz + cz) & kMask);
     };
-    const uint64_t key = (wrap(x) << 42) | (wrap(y) << 21) | wrap(z);
-    return random_u64(seed, stage, key, 1000 + octave);
+    const uint64_t place = key(0, 0, 0);
+    Corners& c = kept[(static_cast<uint64_t>(stage) * 37 + octave) % kKept];
+    if (c.place != place || c.seed != seed || c.stage != stage || c.octave != octave) {
+        c.seed = seed;
+        c.stage = stage;
+        c.octave = octave;
+        c.place = place;
+        const uint64_t start = mix(mix(seed) ^ static_cast<uint64_t>(stage));
+        for (uint64_t k = 0; k < 8; ++k) {
+            // As random_u64(seed, stage, key, 1000 + octave).
+            const uint64_t h = mix(mix(start ^ key(k & 1, (k >> 1) & 1, k >> 2)) ^ (1000 + octave));
+            const double* const edge = kEdges[h % 12];
+            c.edge_x[k] = edge[0];
+            c.edge_y[k] = edge[1];
+            c.edge_z[k] = edge[2];
+            c.unit[k] = static_cast<double>(h >> 11) * 0x1.0p-53;
+        }
+    }
+    return c;
 }
 
 double fade(double t) {
@@ -31,19 +68,15 @@ double fade_slope(double t) {
 // Gradient noise on the integer lattice, in about -1..1.
 template <bool kWithSlope>
 NoiseSlope lattice_noise(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p) {
-    // The 12 edge directions of a cube, as in Perlin's improved noise.
-    static constexpr double kEdges[12][3] = {{1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0},
-                                             {1, 0, 1}, {-1, 0, 1}, {1, 0, -1}, {-1, 0, -1},
-                                             {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}};
     const double fx = std::floor(p.x), fy = std::floor(p.y), fz = std::floor(p.z);
     const double dx = p.x - fx, dy = p.y - fy, dz = p.z - fz;
     const double u = fade(dx), v = fade(dy), w = fade(dz);
     double value[8];
-    const double* edge[8];
+    const Corners& corner = corners_at(seed, stage, octave, fx, fy, fz);
     for (int c = 0; c < 8; ++c) {
         const int cx = c & 1, cy = (c >> 1) & 1, cz = c >> 2;
-        edge[c] = kEdges[corner_hash(seed, stage, octave, fx + cx, fy + cy, fz + cz) % 12];
-        value[c] = edge[c][0] * (dx - cx) + edge[c][1] * (dy - cy) + edge[c][2] * (dz - cz);
+        value[c] = corner.edge_x[c] * (dx - cx) + corner.edge_y[c] * (dy - cy) +
+                   corner.edge_z[c] * (dz - cz);
     }
     const auto lerp = [](double a, double b, double t) { return a + (b - a) * t; };
     const auto blend = [&](const auto& of) {
@@ -59,9 +92,9 @@ NoiseSlope lattice_noise(uint64_t seed, Stage stage, uint64_t octave, const Vec3
                                     lerp(value[6] - value[4], value[7] - value[5], u), w);
         const double along_z = lerp(lerp(value[4] - value[0], value[5] - value[1], u),
                                     lerp(value[6] - value[2], value[7] - value[3], u), v);
-        out.slope = {blend([&](int c) { return edge[c][0]; }) + fade_slope(dx) * along_x,
-                     blend([&](int c) { return edge[c][1]; }) + fade_slope(dy) * along_y,
-                     blend([&](int c) { return edge[c][2]; }) + fade_slope(dz) * along_z};
+        out.slope = {blend([&](int c) { return corner.edge_x[c]; }) + fade_slope(dx) * along_x,
+                     blend([&](int c) { return corner.edge_y[c]; }) + fade_slope(dy) * along_y,
+                     blend([&](int c) { return corner.edge_z[c]; }) + fade_slope(dz) * along_z};
     }
     return out;
 }
@@ -82,16 +115,14 @@ NoiseSlope stripes(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p, c
     const double u = fade(dx), v = fade(dy), w = fade(dz);
     // Every corner carries its own waves; near a corner its waves count most.
     double along = 0.0, beside = 0.0;
+    const Corners& corner = corners_at(seed, stage, octave, fx, fy, fz);
     for (int c = 0; c < 8; ++c) {
         const int cx = c & 1, cy = (c >> 1) & 1, cz = c >> 2;
         const double weight =
             (cx != 0 ? u : 1.0 - u) * (cy != 0 ? v : 1.0 - v) * (cz != 0 ? w : 1.0 - w);
-        const double start =
-            static_cast<double>(corner_hash(seed, stage, octave, fx + cx, fy + cy, fz + cz) >> 11) *
-            0x1.0p-53;
         const double phase =
             2.0 * kPi *
-            (start + (dx - cx) * across.x + (dy - cy) * across.y + (dz - cz) * across.z);
+            (corner.unit[c] + (dx - cx) * across.x + (dy - cy) * across.y + (dz - cz) * across.z);
         along += weight * std::cos(phase);
         beside += weight * std::sin(phase);
     }
