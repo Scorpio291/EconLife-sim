@@ -199,6 +199,11 @@ TEST_CASE("worldgen: a lake or groundwater gives back the year's water, no more"
             CHECK(std::abs(given - brought) < 1e-9 * 1200.0);
         }
     }
+    // A lake that hardly spills holds its water for ages, and spills evenly.
+    worldgen::Year ages = halves(100.0, -99.0);
+    worldgen::pass_store(ages, 1.0e18);
+    for (const double q : ages)
+        CHECK(std::abs(q - 0.5) < 1e-3);
     worldgen::Year dry = halves(10.0, -11.0);
     worldgen::pass_store(dry, 3.0);
     CHECK(dry == worldgen::Year{});

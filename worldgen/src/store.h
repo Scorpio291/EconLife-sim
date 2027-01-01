@@ -2,6 +2,7 @@
 
 // Water held back on its way: groundwater, and lakes that fill to the brim and spill.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -23,7 +24,9 @@ inline void pass_store(Year& flow, double months) {
         flow = {};
         return;
     }
-    const double kept = months > 0.0 ? std::exp(-1.0 / months) : 0.0;
+    // Beyond a million months what comes out is level to a hundredth of a per mille, and the
+    // share that leaves in a month would soon be lost to rounding.
+    const double kept = months > 0.0 ? std::exp(-1.0 / std::min(months, 1.0e6)) : 0.0;
 
     // The contents that a year brings back to where they were. A year's change is concave
     // and piecewise linear in them, so Newton's method lands on it in a few steps, starting
