@@ -71,7 +71,10 @@ class Builder {
                     if (grid_.neighbor[back] == i)
                         leg_[back] = leg;
                 }
-                effort_.push_back(km * (1.0 + kSteepPerUnit * rise / (1000.0 * km)));
+                const double odd = people.magic ? 0.5 * (people.magic->over(i).travel_effort +
+                                                         people.magic->over(to).travel_effort)
+                                                : 1.0;
+                effort_.push_back(odd * km * (1.0 + kSteepPerUnit * rise / (1000.0 * km)));
                 ends_.emplace_back(i, to);
             }
         }

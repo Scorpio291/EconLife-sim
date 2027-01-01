@@ -103,7 +103,10 @@ struct Pixel {
     Cover cover;          // what people have made of the ground
     double people = 0.0;  // on each km2
     WayPicture::Ink way;  // a road or railway
-    double life = 1.0;    // 0 on a planet without land plants
+    Color glow{};         // of magic fields
+    Color zone{};
+    double zone_share = 0.0;
+    double life = 1.0;  // 0 on a planet without land plants
 };
 
 double wood_share(const GroundPoint& g) {
@@ -187,6 +190,9 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
     switch (layer) {
         case MapLayer::natural:
             color = ground_color(px);
+            for (std::size_t c = 0; c < 3; ++c)
+                color[c] += 0.10 * px.glow[c];
+            color = mixed(color, px.zone, px.zone_share);
             // Ice and lakes are flat; the sea floor shows faintly through the water.
             light = !wet ? px.relief
                          : (sea && ground.temperature_c > -7.0 ? 0.7 + 0.3 * px.relief : 1.0);
@@ -209,6 +215,13 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
             if (sea)
                 color = {20, 32, 48};
             light = sea ? 1.0 : 0.45 + 0.55 * px.relief;
+            break;
+        case MapLayer::magic:
+            color = wet ? Color{16, 20, 36} : Color{44, 42, 58};
+            for (std::size_t c = 0; c < 3; ++c)
+                color[c] += (wet ? 0.4 : 0.75) * px.glow[c];
+            color = mixed(color, px.zone, px.zone_share);
+            light = sea ? 1.0 : 0.35 + 0.65 * px.relief;
             break;
         case MapLayer::roads:
             color = wet ? Color{24, 44, 66} : Color{58, 70, 66};
@@ -362,6 +375,8 @@ MapLayer map_layer_from_name(const std::string& name) {
         return MapLayer::temperature;
     if (name == "people")
         return MapLayer::people;
+    if (name == "magic")
+        return MapLayer::magic;
     if (name == "roads")
         return MapLayer::roads;
     if (name == "rocks")
@@ -370,7 +385,7 @@ MapLayer map_layer_from_name(const std::string& name) {
         return MapLayer::precipitation;
     throw WorldGenError("unknown map layer '" + name +
                         "'; use natural, elevation, temperature, precipitation, "
-                        "rocks, people, roads, plates, boundaries, crust_age or insolation");
+                        "rocks, people, roads, magic, plates, boundaries, crust_age or insolation");
 }
 
 MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width) {
@@ -389,20 +404,55 @@ std::vector<float> density(const WorldAtlas& atlas, const Habitation& h) {
 }
 
 std::vector<float> density_for(const Terrain& terrain, MapLayer layer, const Places* people) {
-    if (people != nullptr && &people->terrain() != &terrain)
-        throw WorldGenError("the people belong to another terrain");
     if (layer != MapLayer::people)
         return {};
-    if (people == nullptr)
-        throw WorldGenError("the people layer needs a period");
     return density(terrain.atlas(), people->habitation());
 }
 
-void check_ways(const Terrain& terrain, MapLayer layer, const Ways* ways) {
-    if (ways != nullptr && &ways->places().terrain() != &terrain)
-        throw WorldGenError("the roads belong to another terrain");
-    if (layer == MapLayer::roads && ways == nullptr)
-        throw WorldGenError("the roads layer needs a period");
+void check_layers(const Terrain& terrain, MapLayer layer, const Layers& on) {
+    if ((on.people != nullptr && &on.people->terrain() != &terrain) ||
+        (on.ways != nullptr && &on.ways->places().terrain() != &terrain) ||
+        (on.magic != nullptr && on.magic->cell_count() != terrain.atlas().cell_count()))
+        throw WorldGenError("the layers belong to another terrain");
+    if ((layer == MapLayer::people && on.people == nullptr) ||
+        (layer == MapLayer::roads && on.ways == nullptr))
+        throw WorldGenError("this layer needs a period");
+    if (layer == MapLayer::magic && on.magic == nullptr)
+        throw WorldGenError("this layer needs a world with magic");
+}
+
+Color color_of(const std::array<uint8_t, 3>& c) {
+    return {static_cast<double>(c[0]), static_cast<double>(c[1]), static_cast<double>(c[2])};
+}
+
+// Fields glow where they are strong; zones have a colour of their own.
+void add_magic(const Terrain& terrain, const Magic& magic, const Vec3& at, MapLayer layer,
+               Pixel& px) {
+    const MagicRules& rules = magic.rules();
+    // Where fields overlap the colours mix, and the light is that of the strongest.
+    double sum = 0.0, strongest = 0.0;
+    for (std::size_t f = 0; f < rules.fields.size(); ++f) {
+        const double strength =
+            terrain.blend(at.x, at.y, at.z, px.ground.cell, magic.strength()[f]);
+        const Color glow = color_of(rules.fields[f].color);
+        for (std::size_t c = 0; c < 3; ++c)
+            px.glow[c] += strength * strength * glow[c];
+        sum += strength * strength;
+        strongest = std::max(strongest, strength);
+    }
+    for (double& c : px.glow)
+        c *= sum > 0.0 ? strongest / sum : 0.0;
+    const uint32_t zone = magic.zone_at(at.x, at.y, at.z, px.ground.cell);
+    if (zone == kNowhere)
+        return;
+    const MagicZoneKind& kind = rules.zones[magic.zones()[zone].kind];
+    px.zone = color_of(kind.color);
+    const double food = std::min(1.0, kind.inside.food_yield);
+    px.zone_share = layer == MapLayer::magic         ? 0.85
+                    : px.ground.water != Water::none ? 0.2
+                                                     : 0.42 + 0.2 * (1.0 - food);
+    px.woods *= food;
+    px.cover.share *= food;
 }
 
 constexpr int kSquare = 24;  // pixels; things are sorted into squares of this size
@@ -420,8 +470,12 @@ double lit_height(const Pixel& px, MapLayer layer) {
 
 }  // namespace
 
-MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, Places* people,
-                    Ways* ways) {
+MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, const Layers& on) {
+    Places* const people = on.people;
+    Ways* const ways = on.ways;
+    check_layers(terrain, layer, on);
+    const bool with_magic =
+        on.magic != nullptr && (layer == MapLayer::natural || layer == MapLayer::magic);
     if (width < 16 || width > 16384)
         throw WorldGenError("map width must be between 16 and 16384");
     const WorldAtlas& atlas = terrain.atlas();
@@ -433,7 +487,6 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, Plac
         farms.emplace(*people, std::vector<uint32_t>{}, 1.0e6);
         farms->sort_over(1, 1, [](const Vec3&, double) { return SquareRange{}; });
     }
-    check_ways(terrain, layer, ways);
     std::optional<WayPicture> roads;
     const int columns = static_cast<int>(width) / kSquare + 1;
     const int lines = static_cast<int>(height) / kSquare + 1;
@@ -501,6 +554,8 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, Plac
                 px.cover = farms->at(at, px.ground, px.km, 0, 0);
                 px.woods *= px.cover.woods;
             }
+            if (with_magic)
+                add_magic(terrain, *on.magic, at, layer, px);
             if (roads)
                 px.way = roads->at(at, px.ground, px.km, static_cast<int>(x) / kSquare,
                                    static_cast<int>(y) / kSquare);
@@ -510,8 +565,12 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, Plac
     return image;
 }
 
-MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, Places* people,
-                     Ways* ways) {
+MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, const Layers& on) {
+    Places* const people = on.people;
+    Ways* const ways = on.ways;
+    check_layers(terrain, layer, on);
+    const bool with_magic =
+        on.magic != nullptr && (layer == MapLayer::natural || layer == MapLayer::magic);
     if (view.width < 16 || view.width > 4096 || view.height < 16 || view.height > 4096)
         throw WorldGenError("view width and height must be between 16 and 4096");
     if (!(view.half_width > 0.0 && view.half_width <= 2.0) ||
@@ -570,7 +629,6 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, P
                     du * dot(to_north, east) + dv * dot(to_north, north), 0.0};
     };
     const std::vector<float> crowd = density_for(terrain, layer, people);
-    check_ways(terrain, layer, ways);
     std::optional<TownPicture> towns;
     std::optional<WayPicture> roads;
     const bool with_roads =
@@ -616,7 +674,7 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, P
         }
     }
     if (layer == MapLayer::natural || layer == MapLayer::rocks || layer == MapLayer::people ||
-        layer == MapLayer::roads) {
+        layer == MapLayer::roads || layer == MapLayer::magic) {
         for (std::size_t j = 0; j < high; ++j) {
             for (std::size_t i = 0; i < wide; ++i) {
                 Pixel& px = pixels[j * wide + i];
@@ -630,6 +688,8 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, P
                                          static_cast<int>(j) / kSquare);
                     px.woods *= px.cover.woods;
                 }
+                if (with_magic)
+                    add_magic(terrain, *on.magic, at, layer, px);
                 if (roads) {
                     px.way = roads->at(at, px.ground, px.km, static_cast<int>(i) / kSquare,
                                        static_cast<int>(j) / kSquare);

@@ -6,7 +6,7 @@
 
 # The tables in data/ are built into the library, so it needs no files at run time.
 # viewer/build.sh does the same.
-foreach(table deposit_types periods)
+foreach(table deposit_types periods magic_fields magic_zones)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/${table}.csv)
     file(READ data/${table}.csv WORLDGEN_TABLE)
     configure_file(data/embedded.inc.in generated/${table}.inc @ONLY)
@@ -22,6 +22,8 @@ add_library(worldgen STATIC
     src/grid.cpp
     src/habitation.cpp
     src/insolation.cpp
+    src/magic.cpp
+    src/magic_rules.cpp
     src/map_image.cpp
     src/network.cpp
     src/periods.cpp
@@ -58,6 +60,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/climate_test.cpp
         tests/geology_test.cpp
         tests/habitation_test.cpp
+        tests/magic_test.cpp
         tests/network_test.cpp
         tests/planet_test.cpp
         tests/spec_test.cpp

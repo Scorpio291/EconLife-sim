@@ -7,12 +7,14 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
 
 #include "worldgen/generator.h"
 #include "worldgen/habitation.h"
+#include "worldgen/magic.h"
 #include "worldgen/map_image.h"
 #include "worldgen/network.h"
 
@@ -29,10 +31,13 @@ constexpr const char* kUsage =
     "worldgen csv DIR --out FILE.csv\n"
     "worldgen deposits DIR --out FILE.csv\n"
     "worldgen people DIR --period NAME [--out CITIES.csv] [--periods FILE.csv]\n"
+    "worldgen magic DIR [--out ZONES.csv] [RULES]\n"
     "worldgen deposit-types            print the list of deposit types\n"
     "worldgen spec                     print the default settings\n"
     "\n"
-    "layers: natural, elevation, temperature, precipitation, rocks, people, roads,\n"
+    "map, view and people also take magic: --magic on, or a game's own RULES:\n"
+    "        --magic-fields FILE.csv --magic-zones FILE.csv\n"
+    "layers: natural, elevation, temperature, precipitation, rocks, people, roads, magic,\n"
     "        plates, boundaries, crust_age, insolation\n";
 
 struct Arguments {
@@ -69,11 +74,12 @@ Arguments parse(int argc, char** argv) {
     static const std::map<std::string, std::string> kAllowed = {
         {"generate", " out spec seed resolution deposit-types "},
         {"info", " "},
-        {"map", " out layer width period periods "},
-        {"view", " out at across layer width period periods "},
+        {"map", " out layer width period periods magic magic-fields magic-zones "},
+        {"view", " out at across layer width period periods magic magic-fields magic-zones "},
         {"csv", " out "},
         {"deposits", " out "},
-        {"people", " period periods out "},
+        {"people", " period periods out magic magic-fields magic-zones "},
+        {"magic", " out magic-fields magic-zones "},
         {"deposit-types", " "},
         {"spec", " "},
     };
@@ -137,9 +143,58 @@ const worldgen::Period& chosen_period(const Arguments& a) {
     return worldgen::period_named(periods, a.need("period"));
 }
 
+// No magic unless it is asked for.
+std::shared_ptr<const worldgen::Magic> chosen_magic(const Arguments& a,
+                                                    const worldgen::WorldAtlas& atlas) {
+    const bool own = a.options.count("magic-fields") + a.options.count("magic-zones") != 0;
+    if (a.options.count("magic") != 0 && a.need("magic") != "on")
+        throw worldgen::WorldGenError("--magic must be on, or left out");
+    if (!own && a.options.count("magic") == 0 && a.command != "magic")
+        return nullptr;
+    return std::make_shared<worldgen::Magic>(worldgen::enchant(
+        atlas, own ? worldgen::magic_rules_from_csv(contents(a.need("magic-fields")),
+                                                    contents(a.need("magic-zones")))
+                   : worldgen::default_magic_rules()));
+}
+
+void print_magic(const worldgen::WorldAtlas& atlas, const Arguments& a) {
+    const std::shared_ptr<const worldgen::Magic> magic = chosen_magic(a, atlas);
+    const worldgen::MagicRules& rules = magic->rules();
+    for (std::size_t f = 0; f < rules.fields.size(); ++f) {
+        double strong = 0.0;
+        for (std::size_t i = 0; i < atlas.cell_count(); ++i)
+            strong += magic->strength()[f][i] >= 0.5f ? atlas.physical.area_km2[i] : 0.0;
+        std::printf("%-16s strong over %.3g million km2\n", rules.fields[f].name.c_str(),
+                    strong / 1e6);
+    }
+    std::vector<std::size_t> count(rules.zones.size());
+    for (const worldgen::MagicZone& z : magic->zones())
+        ++count[z.kind];
+    for (std::size_t k = 0; k < count.size(); ++k)
+        std::printf("%-16s %zu\n", rules.zones[k].name.c_str(), count[k]);
+    if (a.options.count("out") == 0)
+        return;
+    std::ofstream out(a.need("out"), std::ios::trunc);
+    out << "id,kind,name,latitude_deg,longitude_deg,radius_km,tags\n";
+    for (const worldgen::MagicZone& z : magic->zones()) {
+        out << z.id << ',' << rules.zones[z.kind].key << ',' << z.name << ',' << z.latitude_deg
+            << ',' << z.longitude_deg << ',' << z.radius_km << ',';
+        const char* mark = "";
+        for (const std::string& tag : rules.zones[z.kind].tags) {
+            out << mark << tag;
+            mark = "|";
+        }
+        out << '\n';
+    }
+    out.close();
+    if (!out)
+        throw worldgen::WorldGenError("cannot write " + a.need("out"));
+}
+
 void print_people(const worldgen::WorldAtlas& atlas, const Arguments& a) {
     const worldgen::Terrain terrain(atlas);
-    worldgen::Places places(terrain, worldgen::settle(atlas, chosen_period(a)));
+    worldgen::Places places(terrain,
+                            worldgen::settle(atlas, chosen_period(a), chosen_magic(a, atlas)));
     const worldgen::Habitation& h = places.habitation();
     double farmers = 0.0, cities = 0.0, large = 0.0, farmland = 0.0;
     std::size_t count = 0;
@@ -236,6 +291,8 @@ int run(int argc, char** argv) {
         print_info(atlas);
     } else if (a.command == "people") {
         print_people(atlas, a);
+    } else if (a.command == "magic") {
+        print_magic(atlas, a);
     } else if (a.command == "deposits") {
         worldgen::export_deposits_csv(atlas, a.need("out"));
     } else if (a.command == "csv") {
@@ -247,17 +304,17 @@ int run(int argc, char** argv) {
         const auto checked = static_cast<uint32_t>(width > 16384 ? 16385 : width);
         const worldgen::Terrain terrain(atlas);
         const worldgen::MapLayer drawn = worldgen::map_layer_from_name(layer);
+        const std::shared_ptr<const worldgen::Magic> magic = chosen_magic(a, atlas);
         std::optional<worldgen::Places> people;
         if (a.options.count("period") != 0)
-            people.emplace(terrain, worldgen::settle(atlas, chosen_period(a)));
-        worldgen::Places* settled = people ? &*people : nullptr;
+            people.emplace(terrain, worldgen::settle(atlas, chosen_period(a), magic));
         std::optional<worldgen::Ways> ways;
         if (people)
             ways.emplace(*people, worldgen::connect(atlas, people->habitation()));
-        worldgen::Ways* built = ways ? &*ways : nullptr;
+        const worldgen::Layers on{people ? &*people : nullptr, ways ? &*ways : nullptr,
+                                  magic.get()};
         if (a.command == "map") {
-            worldgen::write_png(worldgen::render_map(terrain, drawn, checked, settled, built),
-                                a.need("out"));
+            worldgen::write_png(worldgen::render_map(terrain, drawn, checked, on), a.need("out"));
             return 0;
         }
         worldgen::View view;
@@ -270,8 +327,7 @@ int run(int argc, char** argv) {
         text = across.c_str();
         view.half_width = 0.5 * number("across", text) / atlas.spec.planet.radius_km;
         view.width = view.height = checked;
-        worldgen::write_png(worldgen::render_view(terrain, drawn, view, settled, built),
-                            a.need("out"));
+        worldgen::write_png(worldgen::render_view(terrain, drawn, view, on), a.need("out"));
     }
     return 0;
 }

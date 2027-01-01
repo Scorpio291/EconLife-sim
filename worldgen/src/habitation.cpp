@@ -9,6 +9,7 @@
 #include <numeric>
 #include <queue>
 #include <tuple>
+#include <utility>
 
 #include "grid.h"
 #include "growth.h"
@@ -72,13 +73,23 @@ double land_quality(const WorldAtlas& atlas, const Grid& grid, uint32_t i) {
 // Effort of moving a load between neighbouring cells, as km by cart on level ground.
 class Haulage {
    public:
-    Haulage(const WorldAtlas& atlas, const Grid& grid, const Period& period)
+    Haulage(const WorldAtlas& atlas, const Grid& grid, const Period& period, const Magic* magic)
         : p_(&atlas.physical),
           grid_(&grid),
+          magic_(magic),
           river_(period.land_haul_km / period.river_haul_km),
           sea_(period.land_haul_km / period.sea_haul_km) {}
 
     double between(uint32_t a, uint32_t b) const {
+        const double natural = by_nature(a, b);
+        return magic_ == nullptr
+                   ? natural
+                   : natural * 0.5 *
+                         (magic_->over(a).travel_effort + magic_->over(b).travel_effort);
+    }
+
+   private:
+    double by_nature(uint32_t a, uint32_t b) const {
         const PhysicalLayer& p = *p_;
         const double km = grid_->distance_km(a, b);
         const bool wet_a = is_ocean(p, a), wet_b = is_ocean(p, b);
@@ -93,8 +104,6 @@ class Haulage {
             (p.downstream[a] == b && navigable(a)) || (p.downstream[b] == a && navigable(b));
         return along ? std::min(by_land, km * river_) : by_land;
     }
-
-   private:
     bool frozen(uint32_t i) const { return p_->temperature_c[i] < -9.0f; }
     bool navigable(uint32_t i) const {
         return static_cast<double>(p_->discharge_m3s[i]) > kNavigableM3s &&
@@ -102,12 +111,14 @@ class Haulage {
     }
     const PhysicalLayer* p_;
     const Grid* grid_;
+    const Magic* magic_;
     double river_, sea_;
 };
 
 }  // namespace
 
-Habitation settle(const WorldAtlas& atlas, const Period& period) {
+Habitation settle(const WorldAtlas& atlas, const Period& period,
+                  std::shared_ptr<const Magic> magic) {
     const PhysicalLayer& p = atlas.physical;
     const Grid grid = build_grid(atlas.spec.base_resolution, atlas.spec.planet.radius_km);
     const auto n = static_cast<uint32_t>(grid.size());
@@ -115,6 +126,7 @@ Habitation settle(const WorldAtlas& atlas, const Period& period) {
 
     Habitation out;
     out.period = period;
+    out.magic = std::move(magic);
     out.farmland_share.assign(n, 0.0f);
     out.farmers.assign(n, 0.0f);
     out.local_people.assign(n, 0.0f);
@@ -124,6 +136,9 @@ Habitation settle(const WorldAtlas& atlas, const Period& period) {
     std::vector<double> quality(n), wanted(n, 0.0);
     for (uint32_t i = 0; i < n; ++i) {
         quality[i] = land_quality(atlas, grid, i);
+        // Cursed ground is worse land; blessed land bears more, below.
+        if (out.magic)
+            quality[i] *= std::min(1.0, out.magic->over(i).food_yield);
         out.good_land_km2 += quality[i] * grid.area_km2[i];
         if (quality[i] <= 0.0)
             continue;
@@ -155,7 +170,8 @@ Habitation settle(const WorldAtlas& atlas, const Period& period) {
     for (uint32_t i = 0; i < n; ++i) {
         const double share = cropped(i, std::exp(low));
         const double km2 = share * grid.area_km2[i];
-        const double fed = km2 * period.net_yield / kGrainPerPerson;
+        const double bounty = out.magic ? std::max(1.0, out.magic->over(i).food_yield) : 1.0;
+        const double fed = km2 * period.net_yield * bounty / kGrainPerPerson;
         // Where a family cannot live off what it can till, fewer try.
         const double farmers = std::min(fed, km2 / period.km2_per_worker * kPeoplePerWorker);
         out.farmland_share[i] = static_cast<float>(share);
@@ -166,7 +182,7 @@ Habitation settle(const WorldAtlas& atlas, const Period& period) {
 
     // How much surplus is near, counting near by effort. It piles up where many
     // cheap ways meet: river mouths, harbours and the middle of plains.
-    const Haulage haulage(atlas, grid, period);
+    const Haulage haulage(atlas, grid, period, out.magic.get());
     std::vector<float> effort(grid.neighbor.size());
     for (uint32_t i = 0; i < n; ++i) {
         for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e)

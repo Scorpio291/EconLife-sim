@@ -231,13 +231,13 @@ TEST_CASE("worldgen: a road map made in strips is the same map", "[worldgen][roa
     view.width = view.height = 90;
     for (const MapLayer layer : {MapLayer::natural, MapLayer::roads}) {
         view.top = view.rows = 0;
-        const MapImage whole = render_view(terrain, layer, view, &places, &ways);
+        const MapImage whole = render_view(terrain, layer, view, {&places, &ways});
         std::vector<uint8_t> joined;
         for (view.top = 0, view.rows = 30; view.top < 90; view.top += 30) {
-            const MapImage strip = render_view(terrain, layer, view, &places, &ways);
+            const MapImage strip = render_view(terrain, layer, view, {&places, &ways});
             joined.insert(joined.end(), strip.rgb.begin(), strip.rgb.end());
         }
         REQUIRE(joined == whole.rgb);
     }
-    REQUIRE_THROWS_AS(render_view(terrain, MapLayer::roads, view, &places), WorldGenError);
+    REQUIRE_THROWS_AS(render_view(terrain, MapLayer::roads, view, {&places}), WorldGenError);
 }

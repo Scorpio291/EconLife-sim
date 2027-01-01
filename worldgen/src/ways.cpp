@@ -49,7 +49,8 @@ struct Corridor {
     int offsets = 1;        // to each side of the middle
     double slope = kRoadSlope;
     double turn_km = kRoadTurnKm;  // extra for turning by one radian at once
-    double wander = 0.0;           // how much dearer bad going makes a stretch
+    const Magic* magic = nullptr;
+    double wander = 0.0;  // how much dearer bad going makes a stretch
 };
 
 // The cheapest way along `middle`, which may move aside by up to `reach_km`. Solved
@@ -92,6 +93,8 @@ std::vector<Vec3> cheapest(const Terrain& terrain, const std::vector<Vec3>& midd
             const double rough = fractal_noise(terrain.atlas().spec.seed, Stage::ways,
                                                n.at * (radius / kPatchKm), 3, 0.7);
             n.going = 1.0 + c.wander * std::clamp(0.5 + 1.2 * rough, 0.0, 1.0);
+            if (c.magic != nullptr)
+                n.going *= c.magic->at(n.at.x, n.at.y, n.at.z, g.cell).travel_effort;
             n.height_m = g.water == Water::none ? g.elevation_m : g.water_level_m;
             n.open = g.water == Water::sea || g.water == Water::lake;
             if (g.water == Water::river)
@@ -210,6 +213,7 @@ const Ways::Line& Ways::line(uint32_t leg, Build build, bool fine) {
     const Terrain& terrain = places_->terrain();
     const double radius = terrain.atlas().spec.planet.radius_km;
     Corridor c;
+    c.magic = places_->habitation().magic.get();
     c.slope = build == Build::railway ? kRailSlope : kRoadSlope;
     c.wander = build == Build::railway ? kPatches * kLeastPatches : wander();
     c.turn_km = build == Build::railway ? kRailTurnKm : kRoadTurnKm;
@@ -268,6 +272,7 @@ const std::vector<Ways::Line>& Ways::lanes(uint32_t cell) {
         Corridor c;
         c.reach_km = 0.2 * km;
         c.offsets = 3;
+        c.magic = places_->habitation().magic.get();
         c.wander = wander();
         const std::vector<Vec3> way = cheapest(
             terrain, straight(*nearest, at, std::clamp(static_cast<int>(km / kLaneStepKm), 3, 40)),

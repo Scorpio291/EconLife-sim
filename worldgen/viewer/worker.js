@@ -18,8 +18,9 @@ onmessage = async ({data}) => {
       }
     }
     if (data.period !== undefined) {
+      const zones = JSON.parse(g.ccall('wg_enchant', 'string', ['number'], [data.magic ? 1 : 0]));
       if (!g.ccall('wg_settle', 'number', ['string'], [data.period])) throw new Error(g.ccall('wg_text', 'string'));
-      if (!data.helper && !data.quiet) postMessage({id: data.id, final: data.final, people: JSON.parse(g.ccall('wg_text', 'string')) || {cities: []}});
+      if (!data.helper && !data.quiet) postMessage({id: data.id, final: data.final, zones, people: JSON.parse(g.ccall('wg_text', 'string')) || {cities: []}});
       if (!data.layer && !data.helper) return;
     }
     if (data.helper) return postMessage({id: data.id, helper: true});

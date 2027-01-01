@@ -218,13 +218,6 @@ void build_geology(const WorldSpec& spec, const Grid& grid, const Traces& traces
 
 namespace {
 
-uint64_t hash_of(const std::string& text) {
-    uint64_t h = 0;
-    for (const char c : text)
-        h = mix(h ^ static_cast<uint64_t>(static_cast<unsigned char>(c)));
-    return h;
-}
-
 // How long ago rock can hold what this life leaves; 0 if it never lived.
 double life_began(const LifeSpec& life, DepositType::Life kind) {
     switch (kind) {

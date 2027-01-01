@@ -35,7 +35,7 @@ Then, as often as you like, on the same planet:
 | Routes | The way over the real ground, with bridges, and lanes to every village | `src/ways.cpp` |
 | Close up | Fields, streets, blocks, houses and parks, only as a picture | `src/town_picture.cpp` |
 
-Not here yet: seasons, ice sheets that move, soils, and magic fields.
+Not here yet: seasons, ice sheets that move, and soils.
 
 ## Use
 
@@ -166,6 +166,36 @@ That is set below the Roman empire's, about 103,000 km for 55 million people in 
 [Itiner-e survey](https://www.eurekalert.org/news-releases/1104412), because the rest of
 the world built less. The lengths of other periods, and all of the building costs in
 `src/ways.cpp`, are round typical values without a source that was looked up.
+
+## Magic fields and anomalous zones
+
+Optional, and off unless a game asks for it. `enchant(atlas, rules)`
+(`include/worldgen/magic.h`) reads a finished planet and changes nothing in it.
+
+- A **field** fills the world more in some places than in others. It comes from plate
+  boundaries, a kind of ground, deposits of a commodity, or another field.
+- A **zone** is a bounded place with a rough edge. It can need a field of some strength,
+  a kind of ground, and land or sea.
+
+Both are data: `data/magic_fields.csv` and `data/magic_zones.csv` explain their columns
+and hold examples, which are made up. A game brings its own with
+`magic_rules_from_csv`, which refuses unknown sources and a field that uses a later one.
+
+Magic can change two things: what land yields, and the effort of travel. Give it to
+`settle(atlas, period, magic)` and the rest follows. Where nothing grows there are no farms
+or towns, and roads go round when that is less effort. Ore stays where it is, so a mine can
+still lie in a dead zone. Everything else about a zone is a `tag`, a word such as `time_loop`
+that only the game gives a meaning.
+
+```
+worldgen magic seed1 --out zones.csv
+worldgen people seed1 --period medieval --magic on
+worldgen map seed1 --layer magic --magic on --out magic.png
+worldgen map seed1 --layer magic --magic-fields my_fields.csv --magic-zones my_zones.csv \
+    --out mine.png
+```
+
+Zones don't move or change with time, and the same ones are there in every period.
 
 ## Viewer
 

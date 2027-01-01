@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -12,6 +13,7 @@
 
 #include "worldgen/generator.h"
 #include "worldgen/habitation.h"
+#include "worldgen/magic.h"
 #include "worldgen/map_image.h"
 #include "worldgen/network.h"
 
@@ -23,6 +25,7 @@ std::vector<float> g_deposits;
 std::optional<worldgen::Places> g_people;  // none on an empty planet
 
 std::optional<worldgen::Ways> g_ways;
+std::shared_ptr<const worldgen::Magic> g_magic;  // none unless it is asked for
 
 worldgen::Places* people() {
     return g_people ? &*g_people : nullptr;
@@ -30,6 +33,10 @@ worldgen::Places* people() {
 
 worldgen::Ways* ways() {
     return g_ways ? &*g_ways : nullptr;
+}
+
+worldgen::Layers layers() {
+    return {people(), ways(), g_magic.get()};
 }
 
 // Names hold only letters, so they need no escaping.
@@ -55,6 +62,7 @@ int wg_generate(const char* spec_json) {
     try {
         g_ways.reset();
         g_people.reset();
+        g_magic.reset();
         g_terrain.reset();
         g_atlas = worldgen::generate(worldgen::spec_from_json(spec_json));
         g_terrain.emplace(g_atlas);
@@ -80,6 +88,31 @@ const char* wg_text() {
     return g_text.c_str();
 }
 
+// Fills the kept planet with magic, or takes it away. People don't notice until they
+// are settled again. Returns the zones as JSON.
+const char* wg_enchant(int on) {
+    g_ways.reset();
+    g_people.reset();
+    g_magic.reset();
+    std::ostringstream out;
+    out.precision(8);
+    out << '[';
+    if (on != 0) {
+        g_magic = std::make_shared<worldgen::Magic>(worldgen::enchant(g_atlas));
+        const char* mark = "";
+        for (const worldgen::MagicZone& z : g_magic->zones()) {
+            const worldgen::MagicZoneKind& kind = g_magic->rules().zones[z.kind];
+            out << mark << "[\"" << z.name << "\"," << z.latitude_deg << ',' << z.longitude_deg
+                << ',' << z.radius_km << ",\"" << kind.name << "\"," << kind.inside.food_yield
+                << ',' << kind.inside.travel_effort << ']';
+            mark = ",";
+        }
+    }
+    out << ']';
+    g_text = out.str();
+    return g_text.c_str();
+}
+
 // Peoples the kept planet; an empty key empties it. Returns 1 and a summary with the
 // largest cities in wg_text(), or 0 and the reason.
 int wg_settle(const char* period) {
@@ -91,7 +124,8 @@ int wg_settle(const char* period) {
             return 1;
         g_people.emplace(
             g_terrain.value(),
-            worldgen::settle(g_atlas, worldgen::period_named(worldgen::default_periods(), period)));
+            worldgen::settle(g_atlas, worldgen::period_named(worldgen::default_periods(), period),
+                             g_magic));
         const worldgen::Habitation& h = g_people->habitation();
         g_ways.emplace(*g_people, worldgen::connect(g_atlas, h));
         const worldgen::Network& n = g_ways->network();
@@ -202,7 +236,7 @@ const char* wg_deposit_types() {
 const uint8_t* wg_map(const char* layer, uint32_t width) {
     try {
         g_image = worldgen::render_map(g_terrain.value(), worldgen::map_layer_from_name(layer),
-                                       width, people(), ways());
+                                       width, layers());
         return g_image.rgb.data();
     } catch (const std::exception& e) {
         g_text = e.what();
@@ -217,7 +251,7 @@ const uint8_t* wg_view(const char* layer, double latitude_deg, double longitude_
     try {
         g_image = worldgen::render_view(
             g_terrain.value(), worldgen::map_layer_from_name(layer),
-            {latitude_deg, longitude_deg, half_width, width, height, top, rows}, people(), ways());
+            {latitude_deg, longitude_deg, half_width, width, height, top, rows}, layers());
         return g_image.rgb.data();
     } catch (const std::exception& e) {
         g_text = e.what();

@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=$1 h3=$2 h3_api=$3 json=$4
 mkdir -p "$out/obj"
 # Builds the tables in, as CMakeLists.txt does.
-for table in deposit_types periods; do
+for table in deposit_types periods magic_fields magic_zones; do
     { printf 'R"csv('; cat "$here/../data/$table.csv"; printf ')csv"\n'; } > "$out/obj/$table.inc"
 done
 flags="-O3 -fwasm-exceptions -ffp-contract=off"
@@ -23,6 +23,6 @@ wait
 em++ $flags "$out"/obj/*.o -o "$out/generator.js" \
     -sSINGLE_FILE=1 -sMODULARIZE=1 -sEXPORT_NAME=createGenerator -sENVIRONMENT=worker,node \
     -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=1MB \
-    -sEXPORTED_FUNCTIONS=_wg_generate,_wg_text,_wg_map,_wg_view,_wg_deposits,_wg_deposit_types,_wg_settle,_wg_places -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8
+    -sEXPORTED_FUNCTIONS=_wg_generate,_wg_text,_wg_map,_wg_view,_wg_deposits,_wg_deposit_types,_wg_settle,_wg_places,_wg_enchant -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8
 rm -r "$out/obj"
 cp "$here/index.html" "$here/worker.js" "$out/"

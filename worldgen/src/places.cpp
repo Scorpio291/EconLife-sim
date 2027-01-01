@@ -54,7 +54,7 @@ double longitude(const Vec3& v) {
 
 // The best of some points in a cell. The same for every period.
 Vec3 choose_site(const Terrain& terrain, uint32_t cell, uint64_t index, int tries,
-                 const std::vector<Vec3>& taken) {
+                 const std::vector<Vec3>& taken, const Magic* magic) {
     const WorldAtlas& atlas = terrain.atlas();
     const PhysicalLayer& p = atlas.physical;
     const uint64_t seed = atlas.spec.seed, home = p.cell[cell];
@@ -68,7 +68,8 @@ Vec3 choose_site(const Terrain& terrain, uint32_t cell, uint64_t index, int trie
     const double apart = std::sqrt(p.area_km2[cell] / static_cast<double>(index + 1));
     Vec3 best = centre;
     double best_score = -1.0e9;
-    for (int k = 0, tried = 0; k < 6 * tries && tried < tries; ++k) {
+    const int most = (magic != nullptr ? 60 : 6) * tries;
+    for (int k = 0, tried = 0; k < most && tried < tries; ++k) {
         const uint64_t draw = index * 1000 + static_cast<uint64_t>(k);
         const double r = reach * std::sqrt(random_unit(seed, Stage::places, home, 2 * draw));
         const double turn = 2.0 * kPi * random_unit(seed, Stage::places, home, 2 * draw + 1);
@@ -76,8 +77,14 @@ Vec3 choose_site(const Terrain& terrain, uint32_t cell, uint64_t index, int trie
             normalized(centre + east * (r * std::cos(turn)) + north * (r * std::sin(turn)));
         if (cell_at(latitude(at), longitude(at), atlas.spec.base_resolution) != home)
             continue;
+        // Nobody settles where nothing grows, or where little does if there is better.
+        const double food =
+            magic != nullptr ? std::min(1.0, magic->at(at.x, at.y, at.z, cell).food_yield) : 1.0;
+        if (food <= 0.0)
+            continue;
         ++tried;
-        double score = site_score(terrain.at_direction(at.x, at.y, at.z, kLookKm, cell));
+        double score = site_score(terrain.at_direction(at.x, at.y, at.z, kLookKm, cell)) +
+                       2.0 * std::log(food);
         double nearest = apart;
         for (const Vec3& other : taken) {
             const Vec3 line = other - at;
@@ -166,7 +173,7 @@ Places::Places(const Terrain& terrain, Habitation habitation)
 
 Place Places::find_city(uint32_t cell) const {
     const WorldAtlas& atlas = terrain_->atlas();
-    const Vec3 at = choose_site(*terrain_, cell, 0, 16, {});
+    const Vec3 at = choose_site(*terrain_, cell, 0, 16, {}, people_.magic.get());
     Place out;
     out.id = mix(atlas.physical.cell[cell]);
     out.kind = Place::Kind::city;
@@ -275,7 +282,7 @@ const std::vector<Place>& Places::in_cell(uint32_t cell) {
     const double village_sum = std::accumulate(middle, size.end(), 0.0);
     for (std::size_t k = 0; k < size.size(); ++k) {
         const bool town = k < towns;
-        const Vec3 at = choose_site(*terrain_, cell, k + 1, 5, taken);
+        const Vec3 at = choose_site(*terrain_, cell, k + 1, 5, taken, people_.magic.get());
         taken.push_back(at);
         Place place;
         place.id = mix(mix(home) ^ (k + 1));

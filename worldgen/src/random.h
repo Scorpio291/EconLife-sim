@@ -6,6 +6,7 @@
 // stage or visiting cells in another order cannot change any other value.
 
 #include <cstdint>
+#include <string>
 
 #include "vec3.h"
 
@@ -40,6 +41,8 @@ enum class Stage : uint64_t {
     names = 25,
     fields = 26,
     ways = 27,
+    magic = 28,
+    magic_edge = 29,
 };
 
 inline uint64_t mix(uint64_t x) {  // SplitMix64 finaliser
@@ -47,6 +50,13 @@ inline uint64_t mix(uint64_t x) {  // SplitMix64 finaliser
     x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
     return x ^ (x >> 31);
+}
+
+inline uint64_t hash_of(const std::string& text) {
+    uint64_t h = 0;
+    for (const char c : text)
+        h = mix(h ^ static_cast<uint64_t>(static_cast<unsigned char>(c)));
+    return h;
 }
 
 inline uint64_t random_u64(uint64_t seed, Stage stage, uint64_t a = 0, uint64_t b = 0) {

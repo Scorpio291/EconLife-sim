@@ -8,10 +8,12 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "worldgen/magic.h"
 #include "worldgen/terrain.h"
 #include "worldgen/world_atlas.h"
 
@@ -53,16 +55,18 @@ inline constexpr double kPeoplePerWorker = 2.3;
 // People in every cell of the atlas; the columns run in step with its cells.
 struct Habitation {
     Period period;
-    std::vector<float> farmland_share;  // of the cell's area
-    std::vector<float> farmers;         // farm workers and their families
-    std::vector<float> local_people;    // in market towns, villages and mines, not farming
-    std::vector<float> city_people;     // in the cell's largest town, if it serves others
+    std::shared_ptr<const Magic> magic;  // none in a world without it
+    std::vector<float> farmland_share;   // of the cell's area
+    std::vector<float> farmers;          // farm workers and their families
+    std::vector<float> local_people;     // in market towns, villages and mines, not farming
+    std::vector<float> city_people;      // in the cell's largest town, if it serves others
     double population = 0.0;
     double fed = 0.0;            // people that the whole harvest could feed
     double good_land_km2 = 0.0;  // fit for farming, in any period
 };
 
-Habitation settle(const WorldAtlas& atlas, const Period& period);
+Habitation settle(const WorldAtlas& atlas, const Period& period,
+                  std::shared_ptr<const Magic> magic = nullptr);
 
 struct Place {
     enum class Kind : uint8_t { village, market_town, mine, city };

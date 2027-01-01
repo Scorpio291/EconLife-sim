@@ -234,13 +234,13 @@ TEST_CASE("worldgen: a picture of a town made in strips is the same picture",
     view.longitude_deg = town.longitude_deg;
     view.half_width = 2.0 / 6371.0;
     view.width = view.height = 90;
-    const MapImage whole = render_view(terrain, MapLayer::natural, view, &people);
+    const MapImage whole = render_view(terrain, MapLayer::natural, view, {&people});
     REQUIRE(whole.rgb != render_view(terrain, MapLayer::natural, view).rgb);
 
     std::vector<uint8_t> joined;
     Places others(terrain, in(atlas, "medieval"));  // as another worker would have
     for (view.top = 0, view.rows = 30; view.top < 90; view.top += 30) {
-        const MapImage strip = render_view(terrain, MapLayer::natural, view, &others);
+        const MapImage strip = render_view(terrain, MapLayer::natural, view, {&others});
         joined.insert(joined.end(), strip.rgb.begin(), strip.rgb.end());
     }
     REQUIRE(joined == whole.rgb);
