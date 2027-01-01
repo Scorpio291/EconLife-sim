@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "stages.h"
+#include "sunlight.h"
 
 namespace worldgen {
 
@@ -34,17 +35,10 @@ void build_insolation(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
     for (int step = 0; step <= kLatitudeSteps; ++step) {
         const double latitude = (180.0 * step / kLatitudeSteps - 90.0) * kPi / 180.0;
         const double sin_lat = std::sin(latitude);
-        const double cos_lat = std::max(0.0, std::cos(latitude));
         double sum = 0.0;
-        for (const double sin_dec : sin_declination) {
-            const double cos_dec = std::sqrt(1.0 - sin_dec * sin_dec);
-            const double a = sin_lat * sin_dec;
-            const double b = cos_lat * cos_dec;
-            // Half the length of the day as an angle; 0 or pi in polar night and day.
-            const double half_day = a >= b ? kPi : (a <= -b ? 0.0 : std::acos(-a / b));
-            sum += half_day * a + b * std::sin(half_day);
-        }
-        by_latitude[static_cast<std::size_t>(step)] = solar_constant / kPi * sum / kOrbitSteps;
+        for (const double sin_dec : sin_declination)
+            sum += daily_sunlight(sin_lat, sin_dec);
+        by_latitude[static_cast<std::size_t>(step)] = solar_constant * sum / kOrbitSteps;
     }
 
     atlas.physical.insolation_wm2.resize(grid.size());

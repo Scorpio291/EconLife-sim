@@ -17,8 +17,6 @@ namespace {
 // was compared with the ERA5 reanalysis, 1990 to 2019, month by month. See README.md.
 
 constexpr double kEarthKm = 6371.0;
-constexpr double kDayS = 86400.0;
-constexpr double kYearS = 3.156e7;
 constexpr double kTurnPerS = 7.292e-5;  // Earth's; not a setting yet
 
 // Energy balance with seasons and continents, after North, Mengel and Short (1983).
