@@ -81,6 +81,14 @@ constexpr double kPlateauShare = 0.35;
 constexpr double kPlateauHeightKm = 2.8;
 constexpr double kPlateauRadiusKm = 380.0;
 
+// The hot rock of a plume also lifts the plate above it, continents included: by 0.5 to
+// 1.2 km over a width of 1000 to 1500 km (Crough 1983; King and Adam 2014 agree).
+constexpr double kSwellLowKm = 0.5, kSwellHighKm = 1.2;
+constexpr double kSwellNarrowKm = 1000.0, kSwellWideKm = 1500.0;
+// A plume lives for about as long as the trails are followed here, and its head
+// spreads out and lifts the land within some millions of years.
+constexpr double kSwellRiseMyr = 5.0;
+
 double bell(double distance, double half_width) {
     const double x = distance / half_width;
     return std::exp(-x * x);
@@ -92,6 +100,53 @@ double cooling_subsidence_km(double age_myr) {
     if (age_myr < 20.0)
         return 0.365 * std::sqrt(age_myr);
     return 5.651 - 2.473 * std::exp(-0.0278 * age_myr) - 2.600;
+}
+
+// How far hot rock below holds every cell up, in km, now and at each step back in time.
+// The plumes stay in place and the plates drift over them, so land rises as it arrives.
+std::array<std::vector<double>, kGorgeSteps + 1> swell_relief(const WorldSpec& spec,
+                                                              const Grid& grid,
+                                                              const WorldAtlas& atlas) {
+    const uint64_t seed = spec.seed;
+    const auto count = static_cast<uint64_t>(
+        std::lround(kPlumesPerKm2 * 4.0 * kPi * grid.radius_km * grid.radius_km));
+    struct Swell {
+        Vec3 at;
+        double height_km, half_width_km, age_myr;
+    };
+    std::vector<Swell> swells;
+    for (uint64_t p = 0; p < count; ++p) {
+        const auto between = [&](uint64_t k, double low, double high) {
+            return low + (high - low) * random_unit(seed, Stage::swells, p, k);
+        };
+        // A bell has sunk to a tenth of its height 1.5 half widths out, so it looks 3 wide.
+        swells.push_back(
+            {random_direction(seed, Stage::plumes, p), between(0, kSwellLowKm, kSwellHighKm),
+             between(1, kSwellNarrowKm, kSwellWideKm) / 3.0, between(2, 0.0, kPlumeTrailMyr)});
+    }
+    std::array<std::vector<double>, kGorgeSteps + 1> lift;
+    for (std::size_t back = 0; back <= kGorgeSteps; ++back) {
+        lift[back].assign(grid.size(), 0.0);
+        const double ago = static_cast<double>(back) * kGorgeStepMyr;
+        for (std::size_t i = 0; i < grid.size(); ++i) {
+            const Plate& plate = atlas.plates[atlas.physical.plate[i]];
+            const Vec3 axis{plate.axis_x, plate.axis_y, plate.axis_z};
+            const double angle =
+                -ago * plate.speed_cm_per_year * kKmPerMyrPerCmPerYear / grid.radius_km;
+            const Vec3 here = grid.center[i];
+            const Vec3 then = here * std::cos(angle) + cross(axis, here) * std::sin(angle) +
+                              axis * (dot(axis, here) * (1.0 - std::cos(angle)));
+            for (const Swell& s : swells) {
+                if (s.age_myr <= ago)
+                    continue;
+                const double far = grid.radius_km * length(then - s.at);
+                if (far < 4.0 * s.half_width_km)
+                    lift[back][i] += s.height_km * bell(far, s.half_width_km) *
+                                     (1.0 - std::exp((ago - s.age_myr) / kSwellRiseMyr));
+            }
+        }
+    }
+    return lift;
 }
 
 // Height that mantle plumes have added to the sea floor, in km.
@@ -314,6 +369,13 @@ Traces build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) 
                                    &traces.stretched, &traces.foreland, &traces.margin})
         t->assign(n, 0.0);
     traces.plume_km = plume;
+    const auto swell = swell_relief(spec, grid, atlas);
+    for (std::size_t k = 0; k < kGorgeSteps; ++k) {
+        traces.risen_m[k].resize(n);
+        for (std::size_t i = 0; i < n; ++i)
+            traces.risen_m[k][i] =
+                1000.0 * (swell[kGorgeSteps - 1 - k][i] - swell[kGorgeSteps - k][i]);
+    }
     std::vector<double> height(n);  // km above an arbitrary common level
     for (uint32_t i = 0; i < n; ++i) {
         const auto noise_at = [&](double wavelength_km) {
@@ -363,6 +425,7 @@ Traces build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) 
                 thickened += thickness * strain * bell(d, half_width);
                 edge += std::min(1.0, strain) * bell(d - 1.9 * half_width, 0.45 * half_width);
             }
+            const double thickened_by_collision = thickened;
             if (upper.source[i] != kNoCell) {
                 const double half_width = kCordilleraHalfWidthKm * width;
                 const double d = upper.distance[i] + wander_km - kCordilleraOffsetKm;
@@ -374,6 +437,12 @@ Traces build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) 
             }
             const double raised = supported(thickened * texture * kContinentalFloat);
             traces.squeezed[i] = raised / strength_limit_km;
+            if (thickened > 0.0) {
+                const double since =
+                    thickened_by_collision > 0.5 * thickened ? kCollisionMyr : kSubductionMyr;
+                for (std::vector<double>& step : traces.risen_m)
+                    step[i] += 1000.0 * raised * kGorgeStepMyr / since;
+            }
             traces.foreland[i] = edge;
             double thinned = 0.0;
             if (rift.source[i] != kNoCell) {
@@ -412,6 +481,7 @@ Traces build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) 
             h += plume[i];
             thickness += plume[i] / kOceanicFloat;
         }
+        h += swell[0][i];
         if (lower.source[i] != kNoCell)
             h -= kTrenchDepthKm * bell(lower.distance[i], kTrenchWidthKm);
         h += 0.18 * fractal_noise(seed, Stage::fine_relief, noise_at(450.0), fine_octaves, 0.6);

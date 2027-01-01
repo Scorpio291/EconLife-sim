@@ -34,6 +34,8 @@ inline double hill_height(double width_km) {
 struct Stretch {
     Vec3 from, to;
     double from_m = 0.0, to_m = 0.0;
+    // How far the stream has cut a gorge of its own below that, after the river it runs to.
+    double from_late_m = 0.0, to_late_m = 0.0;
     // The land that sheds its water into it; 0 where it follows a coarser stream.
     double from_km2 = 0.0, to_km2 = 0.0;
 };
@@ -43,7 +45,12 @@ struct StreamGround {
     double height_m = 0.0;
     double relief_m = 0.0;   // from ridge to valley, over twice the width of a cell
     double above_m = 1.0e9;  // the nearest river, coarser stream or sea
-    uint32_t cell = 0;       // of the atlas
+    // How much lower the nearest river has cut of late than the ground here, and how far
+    // above it a stream must lie that drains 1 km2 and keeps up.
+    double late_m = 0.0, late_rise_m = 0.0;
+    // How steep the wall of a gorge is here, if this is one, and how far it is to its rim.
+    double wall_m_km = 0.0, wall_km = 0.0;
+    uint32_t cell = 0;  // of the atlas
     bool by_stream = false;
     Vec3 stream;               // the nearest point of the next coarser streams
     double stream_km = 1.0e9;  // how far that is

@@ -8,7 +8,9 @@
 #include "grid.h"
 #include "growth.h"
 #include "random.h"
+#include "stages.h"
 #include "streams.h"
+#include "worldgen/geology.h"
 
 namespace worldgen {
 
@@ -30,12 +32,35 @@ constexpr double kStreamBends = 0.14;
 // The share of all height differences that lies in one octave, when each is lower than the
 // one above as `hill_height` says.
 const double kPart = std::sqrt(1.0 - std::pow(2.0, -2.0 * kWideHills));
+// How much the small valleys lower the land on average, next to its roughness: measured
+// on cells of every kind, 0.6 to 0.7 throughout.
+constexpr double kValleysTake = 0.65;
 // Valleys begin to show when they are this many pixels wide.
 constexpr double kFade = 1.25;
+
+// Flat layers of rock: hard ones stand as cliffs, soft ones as slopes. Single layers are
+// some tens of metres to two hundred thick, as in the walls of the Grand Canyon, where
+// cliffs are about six times as steep as the slopes between them.
+constexpr double kThinLayerM = 30.0, kThickLayerM = 200.0;
+constexpr double kCliffSteeper = 6.0;
+constexpr uint64_t kLayers = 24;  // alternately soft and hard; the pile repeats below itself
+// Layers bend gently up and down over long distances.
+constexpr double kLayersBendM = 500.0, kLayersBendKm = 1200.0;
+// Soil and plants hide the steps where rain keeps them growing. At this much rain a year
+// they hide half: dry woodland begins there.
+constexpr double kSoilRainMm = 700.0;
+// Above the water the steps take this much height to appear: rubble lies at the foot.
+constexpr double kRubbleM = 120.0;
+constexpr double kStepsOverKm = 1.0;  // the sides of valleys wider than this have steps
 
 // Rivers too small to follow from cell to cell are left to the small valleys.
 constexpr double kSmallestRiverM3s = 2.0;
 constexpr int kRiverPieces = 5;
+
+// The rim of a gorge lies at most this share of a cell away, since a river runs up to half
+// a cell from the centre and only the cells around a point are asked.
+constexpr double kWidestGorge = 0.27;
+constexpr double kGorgeBankKm = 0.02;
 
 Vec3 vec(const std::array<float, 3>& a) {
     return {static_cast<double>(a[0]), static_cast<double>(a[1]), static_cast<double>(a[2])};
@@ -49,6 +74,33 @@ double smooth(double t) {
 }
 
 }  // namespace
+
+// Where a smooth slope's height ends up once hard layers have steepened and soft ones
+// have worn back, and how much steeper the slope is there.
+struct Stepped {
+    double height_m, steeper;
+};
+Stepped step_slope(const std::vector<double>& layers, double height_m) {
+    double pile = 0.0;
+    for (const double m : layers)
+        pile += m;
+    double base = pile * std::floor(height_m / pile);
+    // A soft layer and the hard one above it keep their height together.
+    for (std::size_t k = 0; k + 1 < layers.size(); k += 2) {
+        const double soft = layers[k], hard = layers[k + 1];
+        const double at = height_m - base;
+        if (at > soft + hard) {
+            base += soft + hard;
+            continue;
+        }
+        const double gentle = (soft + hard / kCliffSteeper) / (soft + hard);
+        const double turn = soft / gentle;  // where the slope meets the cliff
+        if (at < turn)
+            return {base + at * gentle, gentle};
+        return {base + soft + (at - turn) * gentle * kCliffSteeper, gentle * kCliffSteeper};
+    }
+    return {height_m, 1.0};
+}
 
 struct Terrain::Shaped {
     GroundPoint ground;
@@ -74,6 +126,11 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
     reach_.resize(n);
     roughness_m_.resize(n);
     can_flood_.assign(n, 0);
+    layered_.assign(n, 0.0F);
+    keeps_up_.assign(n, 0.0F);
+    for (uint64_t k = 0; k < kLayers; ++k)
+        layers_m_.push_back(kThinLayerM * std::pow(kThickLayerM / kThinLayerM,
+                                                   random_unit(atlas.spec.seed, Stage::strata, k)));
     // What a cell adds to its river, over its area.
     std::vector<double> adds(p.discharge_m3s.begin(), p.discharge_m3s.end());
     for (std::size_t i = 0; i < n; ++i)
@@ -103,6 +160,22 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
             if (c != 0 && c != p.cell[i])
                 around_[i][next++] = find_cell(p.cell, c);
         }
+        // The river went down by the depth of its gorge in the time of its cutting, and a
+        // stream cuts as slope times the root of its flow. Dry land has none that keep up.
+        const double down_a_year = static_cast<double>(p.gorge_depth_m[i]) /
+                                   (static_cast<double>(kGorgeSteps) * kGorgeStepMyr * 1.0e6);
+        const double flow_m2 = static_cast<double>(runoff_m3s_km2_[i]) * 3.156e7;
+        keeps_up_[i] = static_cast<float>(
+            1000.0 * down_a_year /
+            (kCutPerYear * strength_of(static_cast<Rock>(p.rock[i])).cut * std::sqrt(flow_m2) +
+             down_a_year));
+        // Layers lie flat where no mountain belt has folded them; lava flows do too.
+        const auto rock = static_cast<Rock>(p.rock[i]);
+        const bool layers =
+            rock == Rock::sandstone || rock == Rock::limestone || rock == Rock::volcanic;
+        const bool folded = (p.setting[i] & (kMountainBelt | kOldBelt)) != 0;
+        const double rain = static_cast<double>(p.precipitation_mm[i]) / kSoilRainMm;
+        layered_[i] = layers && !folded ? static_cast<float>(1.0 / (1.0 + rain * rain)) : 0.0F;
     }
     streams_ = std::make_shared<const Streams>(atlas.spec.seed, radius, spacing_km_,
                                                getResolution(p.cell.front()));
@@ -219,7 +292,8 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     // counts most. The result has no steps, no kinks and no flat hexagons.
     const PhysicalLayer& p = atlas_->physical;
     double weight = 0.0, height = 0.0, rough = 0.0, open = 0.0, lowest = 0.0;
-    double runoff = 0.0, warmth = 0.0, summer = 0.0, rain = 0.0, lake = 0.0, lake_level = 0.0;
+    double layered = 0.0, runoff = 0.0, warmth = 0.0, summer = 0.0, rain = 0.0, lake = 0.0,
+           lake_level = 0.0;
     Vec3 slope;  // metres per planet radius
     for (const uint32_t c : around_[cell]) {
         if (c == kNoCell)
@@ -236,6 +310,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         slope = slope + vec(slope_[c]) * w;
         rough += w * static_cast<double>(roughness_m_[c]);
         open += w * can_flood_[c];
+        layered += w * static_cast<double>(layered_[c]);
         lowest += w * static_cast<double>(lowest_m_[c]);
         // As it would be at sea level; the point's own height is added below.
         warmth +=
@@ -261,6 +336,8 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     // The nearest rivers. Each runs from the middle of one cell border to the
     // next, bent towards the centres; the noise adds the smaller bends.
     double valley = 0.0, bed_weight = 0.0, river_level = 0.0;
+    double gorge_cut = 0.0, late = 0.0, late_rise = 0.0, wall = 0.0;
+    Vec3 gorge_slope;
     const auto carries = [&](uint32_t c) {
         return static_cast<double>(p.discharge_m3s[c]) > kSmallestRiverM3s &&
                p.downstream[c] != kNowhere;
@@ -283,29 +360,81 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         }
         const Vec3 here = point + bends;
         double nearest = 1.0e9;
-        const auto follow = [&](uint32_t c, uint32_t from) {
+        const auto between = [](const auto& from_a, const auto& over, const auto& to_b, double t) {
+            return from_a * ((1.0 - t) * (1.0 - t)) + over * (2.0 * t * (1.0 - t)) + to_b * (t * t);
+        };
+        // A river's way through a cell, with what changes along it.
+        struct Course {
+            Vec3 a, over, b;
+            std::array<double, 3> level, gorge, side, keeps_up;
+            double flow_a, flow_b;
+        };
+        const auto half = [](double x, double y) { return 0.5 * (x + y); };
+        const auto level = [&](uint32_t i) {
+            return std::max(0.0, static_cast<double>(p.water_level_m[i]));
+        };
+        const auto gorge_of = [&](uint32_t i) { return static_cast<double>(p.gorge_depth_m[i]); };
+        const auto side_of = [&](uint32_t i) { return static_cast<double>(p.gorge_side_km[i]); };
+        const auto keeps_up_of = [&](uint32_t i) { return static_cast<double>(keeps_up_[i]); };
+        // The largest river that comes in, or the spring, runs on through the cell.
+        const auto main_course = [&](uint32_t c, uint32_t from) {
             const uint32_t to = p.downstream[c];
-            const Vec3 middle = vec(center_[c]);
             const bool mouth = p.surface[to] == static_cast<uint8_t>(Surface::ocean);
-            const auto level = [&](uint32_t i) {
-                return std::max(0.0, static_cast<double>(p.water_level_m[i]));
+            const Vec3 middle = vec(center_[c]);
+            const auto through = [&](const auto& of) {
+                return std::array<double, 3>{from == kNoCell ? of(c) : half(of(from), of(c)), of(c),
+                                             mouth ? 0.0 : half(of(to), of(c))};
             };
-            const Vec3 a = from == kNoCell ? middle : (vec(center_[from]) + middle) * 0.5;
-            const Vec3 b = mouth ? vec(center_[to]) : (vec(center_[to]) + middle) * 0.5;
-            const double level_a = from == kNoCell ? level(c) : 0.5 * (level(from) + level(c));
-            const double level_b = mouth ? 0.0 : 0.5 * (level(to) + level(c));
-            const double flow_b = static_cast<double>(p.discharge_m3s[c]);
-            const double flow_a =
-                from == kNoCell ? kSmallestRiverM3s : static_cast<double>(p.discharge_m3s[from]);
-            const auto along = [](const auto& from_a, const auto& over, const auto& to_b,
-                                  double t) {
-                return from_a * ((1.0 - t) * (1.0 - t)) + over * (2.0 * t * (1.0 - t)) +
-                       to_b * (t * t);
+            return Course{
+                from == kNoCell ? middle : (vec(center_[from]) + middle) * 0.5,
+                middle,
+                mouth ? vec(center_[to]) : (vec(center_[to]) + middle) * 0.5,
+                through(level),
+                through(gorge_of),
+                through(side_of),
+                through(keeps_up_of),
+                from == kNoCell ? kSmallestRiverM3s : static_cast<double>(p.discharge_m3s[from]),
+                static_cast<double>(p.discharge_m3s[c])};
+        };
+        // A lesser one takes the short way to it and meets it a little downstream.
+        const auto side_course = [&](uint32_t c, uint32_t from, const Course& main) {
+            const Vec3 a = (vec(center_[from]) + vec(center_[c])) * 0.5;
+            double least = 1.0e9, t = 0.0;
+            for (int k = 1; k < kRiverPieces; ++k) {
+                const double here_t = static_cast<double>(k) / kRiverPieces;
+                const Vec3 gap = a - between(main.a, main.over, main.b, here_t);
+                if (dot(gap, gap) < least) {
+                    least = dot(gap, gap);
+                    t = here_t + 0.5 / kRiverPieces;
+                }
+            }
+            const Vec3 b = between(main.a, main.over, main.b, t);
+            const auto down_to = [&](const auto& of, const std::array<double, 3>& there) {
+                const double first = half(of(from), of(c));
+                const double last = between(there[0], there[1], there[2], t);
+                return std::array<double, 3>{first, half(first, last), last};
             };
-            Vec3 start = a;
+            const auto flow = static_cast<double>(p.discharge_m3s[from]);
+            return Course{a,
+                          (a + b) * 0.5,
+                          b,
+                          down_to(level, main.level),
+                          down_to(gorge_of, main.gorge),
+                          down_to(side_of, main.side),
+                          down_to(keeps_up_of, main.keeps_up),
+                          flow,
+                          flow};
+        };
+        const auto follow = [&](uint32_t c, const Course& way) {
+            const auto along = [&](const std::array<double, 3>& what, double t) {
+                return between(what[0], what[1], what[2], t);
+            };
+            Vec3 start = way.a;
             double best_square = 1.0e9, best_t = 0.0;
+            Vec3 outwards;
             for (int k = 1; k <= kRiverPieces; ++k) {
-                const Vec3 end = along(a, middle, b, static_cast<double>(k) / kRiverPieces);
+                const Vec3 end =
+                    between(way.a, way.over, way.b, static_cast<double>(k) / kRiverPieces);
                 const Vec3 line = end - start;
                 const double part = std::clamp(
                     dot(here - start, line) / std::max(1e-18, dot(line, line)), 0.0, 1.0);
@@ -314,12 +443,13 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                 const Vec3 gap = straight - point * dot(straight, point);
                 if (dot(gap, gap) < best_square) {
                     best_square = dot(gap, gap);
+                    outwards = gap;
                     best_t = (k - 1 + part) / kRiverPieces;
                 }
                 start = end;
             }
             const double distance = radius * std::sqrt(best_square);
-            const double flow = flow_a + (flow_b - flow_a) * best_t;
+            const double flow = way.flow_a + (way.flow_b - way.flow_a) * best_t;
             const double width = river_width_km(flow);
             // Bigger rivers have wider floors; steep land leaves them no room.
             const double floor_km =
@@ -331,14 +461,35 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                 valley = std::max(valley, inside);
                 const double w = inside * inside;
                 bed_weight += w;
-                river_level += w * along(level_a, level(c), level_b, best_t);
+                river_level += w * along(way.level, best_t);
+            }
+            // The river cut down at a steady pace while the walls wore back at theirs, so
+            // the walls rise evenly from its banks to the rim.
+            const double side_km =
+                std::min(kWidestGorge * spacing_km_, along(way.side, best_t)) + 1e-6;
+            const double out_km = std::max(0.0, distance - 0.5 * width - kGorgeBankKm);
+            const double depth = along(way.gorge, best_t);
+            const double cut = depth * (1.0 - out_km / side_km);
+            if (cut > gorge_cut) {
+                gorge_cut = cut;
+                gorge_slope =
+                    out_km > 0.0 ? normalized(outwards) * (depth / side_km * radius) : Vec3{};
+            }
+            // Its streams follow it down. Each keeps up with the river where it runs steep
+            // enough for its flow, so the less water it has, the higher it still is.
+            const double shown = 1.0 - smooth(2.0 * out_km / (kWidestGorge * spacing_km_) - 1.0);
+            if (shown * depth > late) {
+                late = shown * depth;
+                late_rise = along(way.keeps_up, best_t) * out_km;
+                wall = depth / side_km;
             }
             if (distance - 0.5 * width < nearest) {
                 nearest = distance - 0.5 * width;
                 out.river_distance_km = distance;
                 out.river_width_km = width;
                 out.river_discharge_m3s = flow;
-                out.river_low_flow = static_cast<double>(p.low_flow_m3s[c]) / flow_b;
+                out.river_low_flow = static_cast<double>(p.low_flow_m3s[c]) /
+                                     static_cast<double>(p.discharge_m3s[c]);
             }
         };
         for (const uint32_t c : around_[cell]) {
@@ -349,15 +500,19 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             const Vec3 off = here - vec(center_[c]);
             if (dot(off, off) * radius * radius > 1.3 * spacing_km_ * spacing_km_)
                 continue;
-            bool spring = true;
+            uint32_t largest = kNoCell;
             for (const uint32_t from : around_[c]) {
-                if (from != kNoCell && from != c && p.downstream[from] == c && carries(from)) {
-                    follow(c, from);
-                    spring = false;
-                }
+                if (from != kNoCell && from != c && p.downstream[from] == c && carries(from) &&
+                    (largest == kNoCell || p.discharge_m3s[from] > p.discharge_m3s[largest]))
+                    largest = from;
             }
-            if (spring)
-                follow(c, kNoCell);
+            const Course main = main_course(c, largest);
+            follow(c, main);
+            for (const uint32_t from : around_[c]) {
+                if (from != kNoCell && from != c && from != largest && p.downstream[from] == c &&
+                    carries(from))
+                    follow(c, side_course(c, from, main));
+            }
         }
         if (bed_weight > 0.0)
             river_level /= bed_weight;
@@ -402,14 +557,28 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     // The sides of a river valley fall towards the river, which turns the streams
     // to it. Near the water the ground is the river's own flat floor.
     height += detail;
+    // A cell's height is the mean of its land, valleys included, so between the small
+    // valleys the land stands higher by what they take. Low land has less to lose.
+    const double taken = kValleysTake * rough;
+    if (height > lowest)
+        height += taken * -std::expm1((lowest - height) / taken);
     // A river ends where the sea floor begins to fall away.
     if (open > 0.0)
         valley *= std::clamp(1.0 + height / 60.0, 0.0, 1.0);
     if (valley > 0.0)
         height += (river_level + 1.0 - height) * valley;
     slope = slope * (1.0 - valley);
+    height -= gorge_cut;
+    slope = slope + gorge_slope;
+    river_level -= late;
 
     shaped.streams.relief_m = kRidgeToValley * kPart * rough;
+    shaped.streams.late_m = late - gorge_cut;
+    shaped.streams.late_rise_m = late_rise;
+    if (gorge_cut > 0.0) {
+        shaped.streams.wall_m_km = wall;
+        shaped.streams.wall_km = late / wall;
+    }
     shaped.streams.above_m = height - lowest;
     if (bed_weight > 0.0)
         shaped.streams.above_m = std::min(shaped.streams.above_m, height - river_level);
@@ -417,6 +586,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     const Streams::Ground ground = [this](const Vec3& at, std::size_t level, uint32_t near) {
         return shape(at, streams_->levels()[level].apart_km, near, level).streams;
     };
+    bool steps_done = false;
     for (std::size_t l = 0; l < stream_levels; ++l) {
         const StreamLevel& level = streams_->levels()[l];
         // The points of the next level need every level above them whole.
@@ -425,6 +595,23 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             for_points ? 1.0 : std::clamp(level.apart_km / (kFade * spacing_km) - 1.0, 0.0, 1.0);
         if (shown <= 0.0)
             break;
+        // Hard and soft layers make steps in the sides of the larger valleys, and the small
+        // ones cut notches in those. The steps fade towards the water, so that it still
+        // runs downhill.
+        if (!steps_done && level.apart_km < kStepsOverKm) {
+            steps_done = true;
+            const double stepped =
+                layered / weight * shown * smooth(shaped.streams.above_m / kRubbleM);
+            if (stepped > 0.0) {
+                const double bend = kLayersBendM * octave_noise(seed, Stage::strata, 0,
+                                                                point * (radius / kLayersBendKm));
+                const Stepped step = step_slope(layers_m_, height - bend);
+                const double change = stepped * (step.height_m + bend - height);
+                height += change;
+                shaped.streams.above_m += change;
+                slope = slope * (1.0 + stepped * (step.steeper - 1.0));
+            }
+        }
         Vec3 here = point;
         double wave = 0.8 * level.apart_km, swing = kStreamBends * level.apart_km;
         // Streams wind at every size; ravines run straighter down their slopes.
@@ -440,7 +627,8 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             swing *= 0.5;
         }
         double inside = 0.0, sum = 0.0, bed = 0.0, nearest = 1.0e9;
-        Vec3 beside;
+        double notch = 0.0, above_notch = 0.0, gorges = 0.0;
+        Vec3 beside, notch_slope;
         for (const Stretch& s : streams_->near(point, l, cell, ground)) {
             const Vec3 line = s.to - s.from;
             const double part =
@@ -464,11 +652,22 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                 out.stream_width_km = width;
                 out.stream_discharge_m3s = flow;
             }
+            // Its own gorge has walls as steep as the river's, or steeper where it is narrow.
+            const double deep = s.from_late_m + (s.to_late_m - s.from_late_m) * part;
+            if (deep > 0.0) {
+                const double steep_m = std::max(wall, deep / level.reach_km);
+                if (deep - steep_m * distance > notch) {
+                    notch = deep - steep_m * distance;
+                    above_notch = steep_m * distance;
+                    notch_slope = normalized(gap) * (steep_m * radius);
+                }
+            }
             const double in = 1.0 - distance / level.reach_km;
             if (in <= 0.0)
                 continue;
             inside = std::max(inside, in);
             sum += in * in;
+            gorges += in * in * deep;
             bed += in * in * (s.from_m + (s.to_m - s.from_m) * part);
         }
         shaped.streams.stream_km = nearest;
@@ -477,16 +676,42 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         if (inside <= 0.0)
             continue;
         const double lower = bed / sum - height;
-        if (lower >= 0.0) {
-            shaped.streams.above_m = std::min(shaped.streams.above_m, 0.0);
-            continue;
-        }
         const double cut = shown * inside * std::sqrt(inside);
-        height += cut * lower;
-        shaped.streams.above_m =
-            std::min(shaped.streams.above_m + cut * lower, (cut - 1.0) * lower);
-        const double steeper = -1.5 * shown * std::sqrt(inside) * lower * radius / level.reach_km;
-        slope = slope * (1.0 - cut) + normalized(beside) * steeper;
+        double above = shaped.streams.above_m;
+        if (lower < 0.0) {
+            height += cut * lower;
+            above += cut * lower;
+            const double steeper =
+                -1.5 * shown * std::sqrt(inside) * lower * radius / level.reach_km;
+            slope = slope * (1.0 - cut) + normalized(beside) * steeper;
+        } else {
+            // The ground falls faster than the stream's bed, which then lies on it. Away from
+            // the stream the next water is farther down.
+            above *= 1.0 - cut;
+        }
+        if (notch > 0.0) {
+            height -= shown * notch;
+            above = std::min(above - shown * notch, above_notch + (1.0 - shown) * notch);
+            slope = slope + notch_slope * shown;
+            shaped.streams.late_m -= shown * notch;
+            const double steep_m = length(notch_slope) / radius;
+            if (shown * steep_m > shaped.streams.wall_m_km) {
+                shaped.streams.wall_m_km = shown * steep_m;
+                shaped.streams.wall_km = (notch + above_notch) / steep_m;
+            }
+        }
+        // Over the water of this stream, at the bottom of its gorge if it has one. Beside a
+        // gorge the coarser water lies far below, and the nearer this stream is, the less
+        // that counts; elsewhere the two are close and the nearest in height holds.
+        if (lower < 0.0) {
+            const double over = height - (bed - shown * gorges) / sum;
+            const double gorge = smooth(late / kRubbleM);
+            above = (1.0 - gorge) * std::min(above, over) + gorge * (above + cut * (over - above));
+        }
+        // The mean of several beds can lie above the walls of the nearest.
+        if (notch > 0.0)
+            above = std::max(above, std::min(shaped.streams.above_m - shown * notch, above_notch));
+        shaped.streams.above_m = above;
     }
 
     out.elevation_m = height;

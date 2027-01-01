@@ -2,11 +2,13 @@
 
 // The stages of the physical layer, in the order generator.cpp runs them.
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
 #include "climate.h"
 #include "grid.h"
+#include "worldgen/geology.h"
 #include "worldgen/world_atlas.h"
 #include "worldgen/world_spec.h"
 
@@ -16,6 +18,23 @@ namespace worldgen {
 // ocean. On Earth it is about 1 million km2: more than the Caspian Sea, less
 // than the Mediterranean.
 inline constexpr double kSmallestOceanShare = 0.002;
+
+// The time over which gorges are followed. Walls wear back by some tenths of a
+// millimetre to a millimetre a year, so an older cut is many kilometres wide: a broad
+// valley, which cut_valleys has made.
+inline constexpr std::size_t kGorgeSteps = 10;
+inline constexpr double kGorgeStepMyr = 1.0;
+
+// Rivers cut in proportion to slope and to the square root of their flow (the
+// stream-power law). With a flow of 1 m a year from the area above, a common
+// rate for hard rock is 2e-6 of slope times the root of that area, a year.
+inline constexpr double kCutPerYear = 2.0e-6;
+
+struct RockStrength {
+    double cut;             // how fast a river cuts it, against hard rock
+    double back_mm_a_year;  // how fast its walls wear back
+};
+RockStrength strength_of(Rock rock);
 
 // How strongly each process has worked on a cell, 0 to about 1. Relief knows this
 // while it raises the land; geology reads it afterwards. Not part of the atlas.
@@ -27,6 +46,8 @@ struct Traces {
     std::vector<double> foreland;   // bent down beside a belt
     std::vector<double> margin;     // thinned edge of a continent
     std::vector<double> plume_km;   // height built by mantle plumes
+    // Metres that the ground rose in each of the last kGorgeSteps steps, the oldest first.
+    std::array<std::vector<double>, kGorgeSteps> risen_m;
 };
 
 // Fills plates, plate, crust, boundary, closing_rate and ocean_crust_age.
@@ -51,6 +72,9 @@ void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas);
 // Fills rock, rock_age, sediment and setting.
 void build_geology(const WorldSpec& spec, const Grid& grid, const Traces& traces,
                    WorldAtlas& atlas);
+
+// Lets rivers cut down through land that has risen of late: fills the gorge columns.
+void cut_gorges(const Grid& grid, const Traces& traces, WorldAtlas& atlas);
 
 // Whether a type can form in a cell: the only rule for where deposits may lie.
 bool can_form(const DepositType& type, const WorldSpec& spec, const PhysicalLayer& layer,

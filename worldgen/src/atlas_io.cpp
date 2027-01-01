@@ -54,6 +54,8 @@ void for_each_column(Layer& p, Visitor&& visit) {
     visit("rock_age_myr", p.rock_age_myr);
     visit("sediment_km", p.sediment_km);
     visit("setting", p.setting);
+    visit("gorge_depth_m", p.gorge_depth_m);
+    visit("gorge_side_km", p.gorge_side_km);
 }
 
 template <typename Layer, typename Visitor>
