@@ -4,12 +4,14 @@
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <numeric>
 #include <optional>
 
 #include "grid.h"
 #include "growth.h"
 #include "random.h"
 #include "town_picture.h"
+#include "way_picture.h"
 
 namespace worldgen {
 
@@ -100,6 +102,7 @@ struct Pixel {
     uint32_t rock_cell = 0;
     Cover cover;          // what people have made of the ground
     double people = 0.0;  // on each km2
+    WayPicture::Ink way;  // a road or railway
     double life = 1.0;    // 0 on a planet without land plants
 };
 
@@ -207,6 +210,10 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
                 color = {20, 32, 48};
             light = sea ? 1.0 : 0.45 + 0.55 * px.relief;
             break;
+        case MapLayer::roads:
+            color = wet ? Color{24, 44, 66} : Color{58, 70, 66};
+            light = wet ? 1.0 : 0.35 + 0.65 * px.relief;
+            break;
         case MapLayer::rocks: {
             static constexpr std::array<Color, 6> kRocks = {{{70, 84, 104},
                                                              {196, 128, 122},
@@ -250,9 +257,16 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
     for (double& c : color)
         c = std::clamp(c * light, 0.0, 255.0);
     if (layer == MapLayer::natural || layer == MapLayer::elevation ||
-        layer == MapLayer::precipitation || layer == MapLayer::rocks || layer == MapLayer::people) {
+        layer == MapLayer::precipitation || layer == MapLayer::rocks || layer == MapLayer::people ||
+        layer == MapLayer::roads) {
         const Color ink = layer == MapLayer::natural ? Color{36, 78, 98} : Color{52, 112, 168};
         color = mixed(color, ink, river_ink(ground, px.km));
+    }
+    if (px.way.share > 0.0) {  // over the rivers, on bridges
+        Color way = px.way.color;
+        for (double& c : way)
+            c *= layer == MapLayer::natural && !wet ? 0.5 + 0.5 * px.relief : 1.0;
+        color = mixed(color, way, px.way.share);
     }
     return color;
 }
@@ -348,13 +362,15 @@ MapLayer map_layer_from_name(const std::string& name) {
         return MapLayer::temperature;
     if (name == "people")
         return MapLayer::people;
+    if (name == "roads")
+        return MapLayer::roads;
     if (name == "rocks")
         return MapLayer::rocks;
     if (name == "precipitation")
         return MapLayer::precipitation;
     throw WorldGenError("unknown map layer '" + name +
                         "'; use natural, elevation, temperature, precipitation, "
-                        "rocks, people, plates, boundaries, crust_age or insolation");
+                        "rocks, people, roads, plates, boundaries, crust_age or insolation");
 }
 
 MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width) {
@@ -382,6 +398,14 @@ std::vector<float> density_for(const Terrain& terrain, MapLayer layer, const Pla
     return density(terrain.atlas(), people->habitation());
 }
 
+void check_ways(const Terrain& terrain, MapLayer layer, const Ways* ways) {
+    if (ways != nullptr && &ways->places().terrain() != &terrain)
+        throw WorldGenError("the roads belong to another terrain");
+    if (layer == MapLayer::roads && ways == nullptr)
+        throw WorldGenError("the roads layer needs a period");
+}
+
+constexpr int kSquare = 24;  // pixels; things are sorted into squares of this size
 constexpr double kTreeM = 14.0;
 
 // The height that light falls on: water is flat, and trees stand on the ground.
@@ -396,7 +420,8 @@ double lit_height(const Pixel& px, MapLayer layer) {
 
 }  // namespace
 
-MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, Places* people) {
+MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, Places* people,
+                    Ways* ways) {
     if (width < 16 || width > 16384)
         throw WorldGenError("map width must be between 16 and 16384");
     const WorldAtlas& atlas = terrain.atlas();
@@ -406,7 +431,31 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, Plac
     std::optional<TownPicture> farms;  // whole towns are smaller than a pixel here
     if (people != nullptr && layer == MapLayer::natural) {
         farms.emplace(*people, std::vector<uint32_t>{}, 1.0e6);
-        farms->sort_over(1, 1, [](const Vec3&, double) { return TownPicture::Range{}; });
+        farms->sort_over(1, 1, [](const Vec3&, double) { return SquareRange{}; });
+    }
+    check_ways(terrain, layer, ways);
+    std::optional<WayPicture> roads;
+    const int columns = static_cast<int>(width) / kSquare + 1;
+    const int lines = static_cast<int>(height) / kSquare + 1;
+    if (layer == MapLayer::roads) {
+        std::vector<uint32_t> all(atlas.cell_count());
+        std::iota(all.begin(), all.end(), 0u);
+        roads.emplace(*ways, all, km_per_row, true);
+        roads->sort_over(columns, lines, [&](const Vec3& at, double reach_km) {
+            const double lat = std::asin(std::clamp(at.z, -1.0, 1.0));
+            const double y = (0.5 - lat / kPi) * height;
+            const double x = (std::atan2(at.y, at.x) / (2.0 * kPi) + 0.5) * width;
+            const double down = reach_km / km_per_row + 1.0;
+            const double side = down / std::max(0.05, std::cos(lat));
+            SquareRange r{0, columns - 1, static_cast<int>(std::max(0.0, y - down)) / kSquare,
+                          std::min(lines - 1, static_cast<int>(y + down) / kSquare)};
+            // Across the edge of the map it is asked for on both sides.
+            if (x - side >= 0.0 && x + side < width) {
+                r.left = static_cast<int>(x - side) / kSquare;
+                r.right = static_cast<int>(x + side) / kSquare;
+            }
+            return r;
+        });
     }
     std::vector<GroundPoint> ground(std::size_t{width} * height);
     uint32_t near = 0;
@@ -452,13 +501,17 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, Plac
                 px.cover = farms->at(at, px.ground, px.km, 0, 0);
                 px.woods *= px.cover.woods;
             }
+            if (roads)
+                px.way = roads->at(at, px.ground, px.km, static_cast<int>(x) / kSquare,
+                                   static_cast<int>(y) / kSquare);
             put(image, k, paint(atlas, layer, px));
         }
     }
     return image;
 }
 
-MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, Places* people) {
+MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, Places* people,
+                     Ways* ways) {
     if (view.width < 16 || view.width > 4096 || view.height < 16 || view.height > 4096)
         throw WorldGenError("view width and height must be between 16 and 4096");
     if (!(view.half_width > 0.0 && view.half_width <= 2.0) ||
@@ -517,9 +570,12 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, P
                     du * dot(to_north, east) + dv * dot(to_north, north), 0.0};
     };
     const std::vector<float> crowd = density_for(terrain, layer, people);
-    constexpr int kSquare = 24;  // pixels
+    check_ways(terrain, layer, ways);
     std::optional<TownPicture> towns;
-    if (people != nullptr && layer == MapLayer::natural) {
+    std::optional<WayPicture> roads;
+    const bool with_roads =
+        ways != nullptr && (layer == MapLayer::natural || layer == MapLayer::roads);
+    if (with_roads || (people != nullptr && layer == MapLayer::natural)) {
         std::vector<uint32_t> cells;
         uint32_t last = kNowhere;
         for (std::size_t k = 0; k < pixels.size(); ++k) {
@@ -533,12 +589,11 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, P
         }
         std::sort(cells.begin(), cells.end());
         cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
-        towns.emplace(*people, cells, km);
         const int columns = static_cast<int>(wide) / kSquare + 1;
         const int lines = static_cast<int>(high) / kSquare + 1;
-        towns->sort_over(columns, lines, [&](const Vec3& at, double reach_km) {
+        const auto where = [&](const Vec3& at, double reach_km) {
             if (dot(at, up) <= 0.0)
-                return TownPicture::Range{};
+                return SquareRange{};
             const double x = dot(at, east) / pixel + 0.5 * view.width + 0.5;
             const double y = 0.5 * view.height + 0.5 - view.top - dot(at, north) / pixel;
             const double r = reach_km / km + 1.0;
@@ -546,13 +601,22 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, P
                 return static_cast<int>(
                     std::floor(std::clamp(v / kSquare, -1.0, static_cast<double>(count))));
             };
-            return TownPicture::Range{std::max(0, square_of(x - r, columns)),
-                                      std::min(columns - 1, square_of(x + r, columns)),
-                                      std::max(0, square_of(y - r, lines)),
-                                      std::min(lines - 1, square_of(y + r, lines))};
-        });
+            return SquareRange{std::max(0, square_of(x - r, columns)),
+                               std::min(columns - 1, square_of(x + r, columns)),
+                               std::max(0, square_of(y - r, lines)),
+                               std::min(lines - 1, square_of(y + r, lines))};
+        };
+        if (people != nullptr && layer == MapLayer::natural) {
+            towns.emplace(*people, cells, km);
+            towns->sort_over(columns, lines, where);
+        }
+        if (with_roads) {
+            roads.emplace(*ways, cells, km, layer == MapLayer::roads);
+            roads->sort_over(columns, lines, where);
+        }
     }
-    if (layer == MapLayer::natural || layer == MapLayer::rocks || layer == MapLayer::people) {
+    if (layer == MapLayer::natural || layer == MapLayer::rocks || layer == MapLayer::people ||
+        layer == MapLayer::roads) {
         for (std::size_t j = 0; j < high; ++j) {
             for (std::size_t i = 0; i < wide; ++i) {
                 Pixel& px = pixels[j * wide + i];
@@ -565,6 +629,11 @@ MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, P
                     px.cover = towns->at(at, px.ground, px.km, static_cast<int>(i) / kSquare,
                                          static_cast<int>(j) / kSquare);
                     px.woods *= px.cover.woods;
+                }
+                if (roads) {
+                    px.way = roads->at(at, px.ground, px.km, static_cast<int>(i) / kSquare,
+                                       static_cast<int>(j) / kSquare);
+                    px.woods *= 1.0 - px.way.share;
                 }
                 if (layer == MapLayer::people)
                     px.people = terrain.blend(at.x, at.y, at.z, px.ground.cell, crowd);

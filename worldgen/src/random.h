@@ -39,6 +39,7 @@ enum class Stage : uint64_t {
     places = 24,
     names = 25,
     fields = 26,
+    ways = 27,
 };
 
 inline uint64_t mix(uint64_t x) {  // SplitMix64 finaliser

@@ -11,7 +11,8 @@ const char* const kBuiltIn =
     ;
 constexpr const char* kHeader =
     "key,name,year,cropped_share,net_yield,km2_per_worker,land_haul_km,river_haul_km,"
-    "sea_haul_km,walk_km,commute_km,town_density,street_order,mine_depth_m,ore_per_miner,sought";
+    "sea_haul_km,walk_km,commute_km,town_density,street_order,mine_depth_m,ore_per_miner,"
+    "main_road_km,motorway_km,railway_km,bridge_m,sought";
 }  // namespace
 
 const std::vector<Period>& default_periods() {
@@ -38,8 +39,12 @@ std::vector<Period> periods_from_csv(const std::string& text) {
         p.street_order = line.number(12, "street_order", 0.0, 1.0);
         p.mine_depth_m = line.number(13, "mine_depth_m", 0.0, 20000.0);
         p.ore_per_miner = line.number(14, "ore_per_miner", 0.1, 1.0e6);
-        if (!line.text(15).empty())
-            p.sought = split(line.text(15), '|');
+        p.main_road_km = line.number(15, "main_road_km", 0.0, 1.0e5);
+        p.motorway_km = line.number(16, "motorway_km", 0.0, 1.0e5);
+        p.railway_km = line.number(17, "railway_km", 0.0, 1.0e5);
+        p.bridge_m = line.number(18, "bridge_m", 0.0, 1.0e5);
+        if (!line.text(19).empty())
+            p.sought = split(line.text(19), '|');
         out.push_back(std::move(p));
     });
     return out;

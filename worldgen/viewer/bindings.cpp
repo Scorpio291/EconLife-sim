@@ -13,6 +13,7 @@
 #include "worldgen/generator.h"
 #include "worldgen/habitation.h"
 #include "worldgen/map_image.h"
+#include "worldgen/network.h"
 
 namespace {
 worldgen::WorldAtlas g_atlas;
@@ -21,8 +22,14 @@ worldgen::MapImage g_image;
 std::vector<float> g_deposits;
 std::optional<worldgen::Places> g_people;  // none on an empty planet
 
+std::optional<worldgen::Ways> g_ways;
+
 worldgen::Places* people() {
     return g_people ? &*g_people : nullptr;
+}
+
+worldgen::Ways* ways() {
+    return g_ways ? &*g_ways : nullptr;
 }
 
 // Names hold only letters, so they need no escaping.
@@ -46,6 +53,7 @@ extern "C" {
 // Returns 1 and keeps the planet, or returns 0 and leaves the reason in wg_text().
 int wg_generate(const char* spec_json) {
     try {
+        g_ways.reset();
         g_people.reset();
         g_terrain.reset();
         g_atlas = worldgen::generate(worldgen::spec_from_json(spec_json));
@@ -76,6 +84,7 @@ const char* wg_text() {
 // largest cities in wg_text(), or 0 and the reason.
 int wg_settle(const char* period) {
     try {
+        g_ways.reset();
         g_people.reset();
         g_text = "null";
         if (std::string(period).empty())
@@ -84,6 +93,8 @@ int wg_settle(const char* period) {
             g_terrain.value(),
             worldgen::settle(g_atlas, worldgen::period_named(worldgen::default_periods(), period)));
         const worldgen::Habitation& h = g_people->habitation();
+        g_ways.emplace(*g_people, worldgen::connect(g_atlas, h));
+        const worldgen::Network& n = g_ways->network();
         double farmers = 0.0, towns = 0.0, farmland = 0.0;
         std::size_t count = 0;
         for (std::size_t i = 0; i < h.farmers.size(); ++i) {
@@ -97,7 +108,8 @@ int wg_settle(const char* period) {
         std::ostringstream out;
         out << "{\"people\":" << h.population << ",\"farmers\":" << farmers
             << ",\"towns\":" << towns << ",\"count\":" << count << ",\"farmland\":" << farmland
-            << ",\"cities\":";
+            << ",\"roads\":" << n.main_road_km << ",\"motorways\":" << n.motorway_km
+            << ",\"rails\":" << n.railway_km << ",\"cities\":";
         write_places(out, g_people->cities(1500));
         out << '}';
         g_text = out.str();
@@ -190,7 +202,7 @@ const char* wg_deposit_types() {
 const uint8_t* wg_map(const char* layer, uint32_t width) {
     try {
         g_image = worldgen::render_map(g_terrain.value(), worldgen::map_layer_from_name(layer),
-                                       width, people());
+                                       width, people(), ways());
         return g_image.rgb.data();
     } catch (const std::exception& e) {
         g_text = e.what();
@@ -205,7 +217,7 @@ const uint8_t* wg_view(const char* layer, double latitude_deg, double longitude_
     try {
         g_image = worldgen::render_view(
             g_terrain.value(), worldgen::map_layer_from_name(layer),
-            {latitude_deg, longitude_deg, half_width, width, height, top, rows}, people());
+            {latitude_deg, longitude_deg, half_width, width, height, top, rows}, people(), ways());
         return g_image.rgb.data();
     } catch (const std::exception& e) {
         g_text = e.what();

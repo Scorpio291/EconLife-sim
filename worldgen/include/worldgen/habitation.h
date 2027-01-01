@@ -34,6 +34,10 @@ struct Period {
     double street_order = 0.0;
     double mine_depth_m = 0.0;
     double ore_per_miner = 0.0;
+    double main_road_km = 0.0;  // these three for every million people
+    double motorway_km = 0.0;
+    double railway_km = 0.0;
+    double bridge_m = 0.0;
     std::vector<std::string> sought;  // commodities
 };
 
@@ -84,6 +88,8 @@ class Places {
     const Habitation& habitation() const { return people_; }
     const Terrain& terrain() const { return *terrain_; }
 
+    // The largest town of a cell, or the best spot for one where nobody lives.
+    const Place& city(uint32_t cell);
     // All places in a cell, the city first and the villages last.
     const std::vector<Place>& in_cell(uint32_t cell);
     // The largest cities of the planet, largest first.
@@ -95,7 +101,6 @@ class Places {
 
    private:
     Place find_city(uint32_t cell) const;
-    const Place& city(uint32_t cell);
     const Terrain* terrain_;
     Habitation people_;
     std::unordered_map<uint32_t, std::vector<Place>> done_;

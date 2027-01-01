@@ -31,10 +31,11 @@ Then, as often as you like, on the same planet:
 | Farmland | The best land first, as much as the period tills | `src/habitation.cpp` |
 | Towns | Where spare food can be carried to, by land, river and sea | `src/habitation.cpp` |
 | Places | The spot, name and size of every village, market town, mine and city | `src/places.cpp` |
+| Roads and railways | Which towns are joined, and by what | `src/network.cpp` |
+| Routes | The way over the real ground, with bridges, and lanes to every village | `src/ways.cpp` |
 | Close up | Fields, streets, blocks, houses and parks, only as a picture | `src/town_picture.cpp` |
 
-Not here yet: seasons, ice sheets that move, soils, roads, railways, and magic
-fields.
+Not here yet: seasons, ice sheets that move, soils, and magic fields.
 
 ## Use
 
@@ -48,6 +49,7 @@ worldgen csv world --out cells.csv
 worldgen deposits world --out deposits.csv
 worldgen people world --period medieval --out cities.csv
 worldgen map world --layer people --period modern --out people.png
+worldgen map world --layer roads --period modern --out roads.png
 ```
 
 From C++, link `worldgen` and call `worldgen::generate(spec)`
@@ -144,6 +146,27 @@ How sure the numbers in `data/periods.csv` are:
 
 Sizes of towns were not fitted to anything. They follow from the steps above.
 
+## Roads and railways
+
+`connect(atlas, people)` (`include/worldgen/network.h`) joins the towns of a period, and
+`Ways` finds where each road and railway runs when it is asked for.
+
+1. Travel between two towns grows with the size of both and falls with the square of the
+   effort between them. Slopes cost effort; oceans, lakes and ice are not crossed.
+2. The largest towns are joined first, then smaller ones. A new road joins an old one
+   where it can, and none is built that saves less than about a quarter of the way.
+3. The busiest links become main roads, motorways and railways, until the period has
+   built its length for every million people. All others are lanes.
+4. Each link is laid over the ground at the lowest cost, with slopes, curves, rivers and
+   bad ground counted. Railways take the gentlest slopes and widest curves. Rivers wider
+   than `bridge_m` have a gap, where a ferry would go.
+
+How sure the numbers are: AD 100 has 1,000 km of main road for every million people.
+That is set below the Roman empire's, about 103,000 km for 55 million people in the
+[Itiner-e survey](https://www.eurekalert.org/news-releases/1104412), because the rest of
+the world built less. The lengths of other periods, and all of the building costs in
+`src/ways.cpp`, are round typical values without a source that was looked up.
+
 ## Viewer
 
 `viewer/` runs the generator in a web page, with a globe, a seed box and a few
@@ -193,6 +216,9 @@ order. The content hash is checked on loading.
 - Every region of a planet is in the same period.
 - Only one town in a cell serves other cells. At resolution 4 that is one in about
   1,800 km2.
+- Roads don't change where towns grow, and there are no sea routes, canals or tunnels.
+- Roads join the largest town of each cell. Villages near the border of a cell are only
+  tied to their own side.
 - Industry doesn't draw people yet, except to mines. Modern cities live on food alone.
 
 - The same spec gives the same bytes on the same platform. Across platforms the

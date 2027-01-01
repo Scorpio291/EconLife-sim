@@ -14,6 +14,7 @@
 #include "worldgen/generator.h"
 #include "worldgen/habitation.h"
 #include "worldgen/map_image.h"
+#include "worldgen/network.h"
 
 namespace {
 
@@ -31,7 +32,7 @@ constexpr const char* kUsage =
     "worldgen deposit-types            print the list of deposit types\n"
     "worldgen spec                     print the default settings\n"
     "\n"
-    "layers: natural, elevation, temperature, precipitation, rocks, people,\n"
+    "layers: natural, elevation, temperature, precipitation, rocks, people, roads,\n"
     "        plates, boundaries, crust_age, insolation\n";
 
 struct Arguments {
@@ -157,8 +158,13 @@ void print_people(const worldgen::WorldAtlas& atlas, const Arguments& a) {
     std::printf("farm families    %.1f %%\n", 100.0 * farmers / h.population);
     std::printf("lost in haulage  %.1f %%\n", 100.0 * (1.0 - h.population / h.fed));
     std::printf("in large towns   %.1f %%\n", 100.0 * cities / h.population);
-    std::printf("over 10,000      %zu towns with %.1f %% of the people\n\n", count,
+    std::printf("over 10,000      %zu towns with %.1f %% of the people\n", count,
                 100.0 * large / h.population);
+    const worldgen::Network network = worldgen::connect(atlas, h);
+    std::printf("main roads       %.4g thousand km\n", network.main_road_km / 1e3);
+    std::printf("motorways        %.4g thousand km\n", network.motorway_km / 1e3);
+    std::printf("railways         %.4g thousand km\n", network.railway_km / 1e3);
+    std::printf("all links        %zu between cells\n\n", network.legs.size());
     for (const worldgen::Place& c : places.cities(12))
         std::printf("%-18s %11.0f  %7.2f %8.2f\n", c.name.c_str(), c.population, c.latitude_deg,
                     c.longitude_deg);
@@ -245,8 +251,12 @@ int run(int argc, char** argv) {
         if (a.options.count("period") != 0)
             people.emplace(terrain, worldgen::settle(atlas, chosen_period(a)));
         worldgen::Places* settled = people ? &*people : nullptr;
+        std::optional<worldgen::Ways> ways;
+        if (people)
+            ways.emplace(*people, worldgen::connect(atlas, people->habitation()));
+        worldgen::Ways* built = ways ? &*ways : nullptr;
         if (a.command == "map") {
-            worldgen::write_png(worldgen::render_map(terrain, drawn, checked, settled),
+            worldgen::write_png(worldgen::render_map(terrain, drawn, checked, settled, built),
                                 a.need("out"));
             return 0;
         }
@@ -260,7 +270,8 @@ int run(int argc, char** argv) {
         text = across.c_str();
         view.half_width = 0.5 * number("across", text) / atlas.spec.planet.radius_km;
         view.width = view.height = checked;
-        worldgen::write_png(worldgen::render_view(terrain, drawn, view, settled), a.need("out"));
+        worldgen::write_png(worldgen::render_view(terrain, drawn, view, settled, built),
+                            a.need("out"));
     }
     return 0;
 }

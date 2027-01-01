@@ -23,6 +23,7 @@ add_library(worldgen STATIC
     src/habitation.cpp
     src/insolation.cpp
     src/map_image.cpp
+    src/network.cpp
     src/periods.cpp
     src/places.cpp
     src/plates.cpp
@@ -32,6 +33,8 @@ add_library(worldgen STATIC
     src/spec_io.cpp
     src/terrain.cpp
     src/town_picture.cpp
+    src/way_picture.cpp
+    src/ways.cpp
 )
 target_include_directories(worldgen
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -55,6 +58,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/climate_test.cpp
         tests/geology_test.cpp
         tests/habitation_test.cpp
+        tests/network_test.cpp
         tests/planet_test.cpp
         tests/spec_test.cpp
         tests/terrain_test.cpp

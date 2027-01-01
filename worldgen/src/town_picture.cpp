@@ -140,7 +140,7 @@ Cover TownPicture::at(const Vec3& point, const GroundPoint& ground, double pixel
     if (ground.water != Water::none)
         return out;
     const Period& period = people_->period;
-    const std::vector<uint32_t>& near = squares_[square(column, row)];
+    const std::vector<uint32_t>& near = squares_.at(column, row);
 
     // Fields lie around the villages, on ground that is not too steep.
     const double share =

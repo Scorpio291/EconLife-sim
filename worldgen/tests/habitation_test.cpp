@@ -250,8 +250,10 @@ TEST_CASE("worldgen: the list of periods is read strictly", "[worldgen][people]"
     const std::string header =
         "key,name,year,cropped_share,net_yield,km2_per_worker,land_haul_km,river_haul_km,"
         "sea_haul_km,walk_km,commute_km,town_density,street_order,mine_depth_m,ore_per_miner,"
+        "main_road_km,motorway_km,railway_km,bridge_m,"
         "sought\n";
-    const std::string fine = "elves,Elves,1,0.05,52,0.0135,450,4000,12000,1.2,4,16000,0,100,30,";
+    const std::string fine =
+        "elves,Elves,1,0.05,52,0.0135,450,4000,12000,1.2,4,16000,0,100,30,0,0,0,20,";
     REQUIRE(periods_from_csv(header + fine + "salt|mithril\n").at(0).sought.size() == 2);
     REQUIRE_THROWS_AS(periods_from_csv(""), WorldGenError);
     REQUIRE_THROWS_AS(periods_from_csv(fine + "salt\n"), WorldGenError);  // no header

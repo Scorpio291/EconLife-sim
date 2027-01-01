@@ -69,7 +69,7 @@ dd{margin:0;font-weight:600;text-align:right}
 <h2>This planet</h2><dl id="facts"></dl>
 <h2 id="recenth" hidden>Recent seeds</h2><div id="recent"></div>
 <p class="note">The generator itself runs here on your device. Zoom in and it works out smaller valleys, streams and woods for the part you look at, until the view is 1 km wide. The same seed and settings give the same planet; the finest map has seven times as many cells, which moves coasts and rivers and can open or close a strait.</p>
-<p class="note">Rock decides where resources lie, and nothing else. People come afterwards: they farm the best land, and towns grow where the spare food can be carried. There are no roads or railways yet.</p>
+<p class="note">Rock decides where resources lie, and nothing else. People come afterwards: they farm the best land, and towns grow where the spare food can be carried. Roads join the towns that people travel between most, and go round hills and bad ground.</p>
 </aside></main>
 <script>
 {
@@ -81,6 +81,7 @@ const layers=[
  {id:'precipitation',name:'Rain',key:[['#e1d296','250 mm a year'],['#aacd8c','600 mm'],['#50aa8c','1,200 mm'],['#286eaa','2,500 mm'],['#322878','5,000 mm or more']]},
  {id:'rocks',name:'Rock',key:[['#c4807a','Shield: ancient granite'],['#8c70a4','Folded: mountain belts, new and old'],['#ce5234','Volcanic'],['#d6ba74','Sandstone and shale'],['#80b2c4','Limestone'],['#465468','Sea floor']]},
  {id:'people',name:'People',key:[['#3a5454','1 in 3 km²'],['#607e54','3 on each km²'],['#ceba5c','20'],['#e88036','100'],['#c8283c','1,000'],['#faebf5','10,000 or more']]},
+ {id:'roads',name:'Roads',key:[['#ff7048','Motorway'],['#fad66e','Main road'],['#80ccff','Railway'],['#92968a','Lane']]},
  {id:'plates',name:'Plates',key:[['#8fd3ff','Each colour is one moving plate; land is brighter']]},
  {id:'boundaries',name:'Boundaries',key:[['#f05a3c','Plates part'],['#fad246','Plates slide past'],['#aa50dc','Continents collide'],['#3cc878','Upper plate, the other dives under'],['#2882e6','Lower plate, diving']]},
  {id:'crust_age',name:'Sea floor age',key:[['#be2828','New, at a ridge'],['#f0e678','90 million years'],['#28468c','200 million years'],['#aaaaa6','Continent']]}];
@@ -324,14 +325,16 @@ function make(){
 }
 function peopled(p){
  cities=p.cities.map(place);local=[];picked=null;tell();
- $('lived').textContent=period&&!p.people?'Nothing grows here to live on.':period?`${num(p.people/1e6,p.people<1e8?1:0)} million people. ${num(100*p.farmers/p.people)}% are in farming families, and ${num(100*p.towns/p.people)}% live in the ${num(p.count)} towns of over 10,000.`:'Nobody lives here.';
+ $('lived').textContent=period&&!p.people?'Nothing grows here to live on.':period?`${num(p.people/1e6,p.people<1e8?1:0)} million people. ${num(100*p.farmers/p.people)}% are in farming families, and ${num(100*p.towns/p.people)}% live in the ${num(p.count)} towns of over 10,000. They have built ${[[p.motorways,'of motorway'],[p.roads-p.motorways,p.motorways>=1?'of other main roads':'of main road'],[p.rails,'of railway']].filter(x=>x[0]>=1).map(x=>num(Math.round(x[0]/1e3)*1e3)+' km '+x[1]).reduce((t,x,i,l)=>t+(i?i===l.length-1?' and ':', ':'')+x,'')||'no main roads'}.`:'Nobody lives here.';
  $('towns').replaceChildren(...cities.slice(0,4).map(c=>{const b=go(c),n=document.createElement('span');b.textContent=c.name;n.textContent=heads(c.people);b.append(n);return b}));
  mark();
 }
 const ages=()=>{$('periods').innerHTML=periods.map(([k,n])=>`<button type="button" data-period="${k}" aria-pressed="${k===period}">${n}</button>`).join('')};
 $('periods').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.dataset.period===period)return;
- if(!b.dataset.period&&layers[layer].id==='people'){layer=0;menu()}
+ if(!b.dataset.period&&needy()){layer=0;menu()}
  live(b.dataset.period);$('periods').querySelector(`[data-period="${period}"]`).focus()});
+// These maps show nothing where nobody lives.
+const needy=()=>['people','roads'].includes(layers[layer].id);
 function live(p){
  period=p;ages();
  if(!ready||better)return make();
@@ -357,7 +360,7 @@ function menu(){
  $('layers').innerHTML=layers.map((l,i)=>`<button type="button" id="layer-${i}" aria-pressed="${i===layer}">${l.name}</button>`).join('');
  $('key').innerHTML=layers[layer].key.map(k=>`<div><i style="background:${k[0]}"></i>${k[1]}</div>`).join('');
 }
-$('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];if(layers[layer].id==='people'&&!period){menu();$(b.id).focus();return live('medieval')}menu();$(b.id).focus();patch=null;if(ready)paint()});
+$('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];if(needy()&&!period){menu();$(b.id).focus();return live('medieval')}menu();$(b.id).focus();patch=null;if(ready)paint()});
 window.claude?.hot?.snapshot(()=>({seed,set,layer,recent,chosen,period}));
 const start=d=>{if(d&&d.seed){set={...set,...d.set};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[];period=d.period??period}dial();ages();menu();if(d&&d.seed)plant(d.seed);else roll()};
 const turn=(x,y)=>{lon=(lon-x)%(2*Math.PI);lat=Math.max(-1.55,Math.min(1.55,lat+y));draw();look()};
