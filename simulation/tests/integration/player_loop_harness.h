@@ -301,6 +301,88 @@ inline PlayerRun run(const RunConfig& cfg) {
 }
 
 // ---------------------------------------------------------------------------
+// affordable_going_concern — the firm the scripted player would buy, or null.
+//
+// The single definition of "there is a business for sale here": local, legal,
+// trading, and within the player's cash. Both the purchase script and the
+// choice of world use it, so they cannot disagree.
+// ---------------------------------------------------------------------------
+inline const NPCBusiness* affordable_going_concern(const WorldState& w,
+                                                   float offer_multiple = 7.0f) {
+    if (!w.player)
+        return nullptr;
+    const NPCBusiness* best = nullptr;
+    float best_price = 0.0f;
+    for (const auto& biz : w.npc_businesses) {
+        if (biz.owner_id == w.player->id)
+            continue;
+        if (biz.province_id != w.player->current_province_id)
+            continue;
+        if (biz.revenue_per_tick <= 0.0f)
+            continue;
+        if (biz.criminal_sector)
+            continue;  // the MVP career path is the legitimate one
+        const float price = biz.revenue_per_tick * 30.0f * offer_multiple;
+        if (price > w.player->wealth)
+            continue;  // cash purchase only, so the loop is not confounded
+                       // by debt service
+        if (best == nullptr || price < best_price) {
+            best = &biz;
+            best_price = price;
+        }
+    }
+    return best;
+}
+
+// Unfilled stations across a firm's plants: the room it has to grow by hiring.
+inline uint32_t free_stations(const WorldState& w, const NPCBusiness& biz) {
+    uint32_t free = 0;
+    for (const auto& f : w.facilities) {
+        if (f.business_id == biz.id && f.max_workers > f.worker_count)
+            free += f.max_workers - f.worker_count;
+    }
+    return free;
+}
+
+// Does world `seed` have a business the player could buy at `at_tick`? With
+// `needs_free_stations`, the one they would buy must also be short-staffed.
+inline bool has_business_for_sale(uint64_t seed, uint32_t npcs, uint32_t provinces,
+                                  uint32_t at_tick, bool needs_free_stations = false) {
+    std::unique_ptr<GameSession> session = make_session(seed, npcs, provinces);
+    ThreadPool pool(1);
+    for (uint32_t t = 0; t < at_tick; ++t)
+        session->orchestrator.execute_tick(session->world, pool);
+    const NPCBusiness* firm = affordable_going_concern(session->world);
+    return firm != nullptr && (!needs_free_stations || free_stations(session->world, *firm) > 0);
+}
+
+// ---------------------------------------------------------------------------
+// first_world_with_business_for_sale — the world the business career plays in.
+//
+// The career ratchets test what happens AFTER a purchase, so their stated
+// precondition is that something is for sale. About half of all generated
+// worlds do not meet it (measured over seeds 1-60: 28 worlds before the
+// per-stage random streams, 33 after), so naming one seed only tests whether
+// that seed happens to qualify, and any change to generation re-rolls it.
+// The rule is therefore stated instead: seeds are tried in order and the first
+// that meets the precondition is used. It looks only at the purchase, never at
+// how the career turns out. How often worlds fail the precondition is a finding
+// of its own, held by a separate ratchet in player_loop_test.cpp.
+//
+// Returns 0 when no seed in the range qualifies.
+// ---------------------------------------------------------------------------
+inline uint64_t first_world_with_business_for_sale(uint64_t from_seed, uint64_t max_tries,
+                                                   uint32_t npcs, uint32_t provinces,
+                                                   uint32_t at_tick,
+                                                   bool needs_free_stations = false) {
+    for (uint64_t seed = from_seed; seed < from_seed + max_tries; ++seed) {
+        if (has_business_for_sale(seed, npcs, provinces, at_tick, needs_free_stations))
+            return seed;
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
 // Convenience: the standard MVP play session. The player buys the cheapest
 // going concern in their province that they can pay cash for, then runs it.
 //
@@ -321,26 +403,7 @@ inline ActionScript buy_a_business_at_tick(uint32_t at_tick, float offer_multipl
     return [at_tick, offer_multiple](WorldState& w, uint32_t tick) {
         if (tick != at_tick || !w.player)
             return;
-        const NPCBusiness* best = nullptr;
-        float best_price = 0.0f;
-        for (const auto& biz : w.npc_businesses) {
-            if (biz.owner_id == w.player->id)
-                continue;
-            if (biz.province_id != w.player->current_province_id)
-                continue;
-            if (biz.revenue_per_tick <= 0.0f)
-                continue;
-            if (biz.criminal_sector)
-                continue;  // the MVP career path is the legitimate one
-            const float price = biz.revenue_per_tick * 30.0f * offer_multiple;
-            if (price > w.player->wealth)
-                continue;  // cash purchase only, so the loop is not confounded
-                           // by debt service
-            if (best == nullptr || price < best_price) {
-                best = &biz;
-                best_price = price;
-            }
-        }
+        const NPCBusiness* best = affordable_going_concern(w, offer_multiple);
         if (best == nullptr)
             return;
         AcquireBusinessAction a{};

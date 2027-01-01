@@ -12,8 +12,10 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <queue>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -22,6 +24,7 @@
 #include "core/world_gen/nation_generator.h"
 #include "core/world_gen/premarket_genesis.h"
 #include "core/world_gen/settlement_generator.h"
+#include "core/world_gen/worldgen_streams.h"
 #include "core/world_state/apply_deltas.h"  // rebuild_npc_indices
 
 namespace econlife {
@@ -48,127 +51,244 @@ static const char* province_name_suffixes[] = {
 // Scenario file loading
 // ===========================================================================
 
-bool WorldGeneratorConfig::load_from_json(const std::string& path, WorldGeneratorConfig& out) {
+namespace {
+
+using Json = nlohmann::json;
+
+// Collects every problem in a scenario file, so an author sees them all at once.
+class ScenarioReader {
+   public:
+    void fail(const std::string& setting, const std::string& reason) {
+        errors_.push_back(setting + ": " + reason);
+    }
+    bool ok() const { return errors_.empty(); }
+    std::string message() const {
+        std::string out;
+        for (const auto& e : errors_) {
+            if (!out.empty())
+                out += "\n";
+            out += e;
+        }
+        return out;
+    }
+
+    void read_u64(const std::string& name, const Json& v, uint64_t& out) {
+        if (!v.is_number_unsigned())
+            return fail(name, "must be a non-negative integer");
+        out = v.get<uint64_t>();
+    }
+    void read_count(const std::string& name, const Json& v, uint32_t& out) {
+        if (!v.is_number_unsigned() || v.get<uint64_t>() == 0 ||
+            v.get<uint64_t>() > std::numeric_limits<uint32_t>::max())
+            return fail(name, "must be a positive integer");
+        out = v.get<uint32_t>();
+    }
+    void read_float(const std::string& name, const Json& v, float& out) {
+        if (!v.is_number() || !std::isfinite(v.get<float>()))
+            return fail(name, "must be a number");
+        out = v.get<float>();
+    }
+    void read_scale(const std::string& name, const Json& v, float& out) {
+        if (!v.is_number() || !std::isfinite(v.get<float>()) || v.get<float>() < 0.0f)
+            return fail(name, "must be a number of 0 or more");
+        out = v.get<float>();
+    }
+    void read_string(const std::string& name, const Json& v, std::string& out) {
+        if (!v.is_string())
+            return fail(name, "must be a string");
+        out = v.get<std::string>();
+    }
+
+   private:
+    std::vector<std::string> errors_;
+};
+
+// Settings the WorldGen spec documents but no generation stage reads. Accepting one
+// would tell the author their world has a property it does not have.
+struct UnsupportedSetting {
+    const char* key;
+    const char* reason;
+};
+constexpr UnsupportedSetting kUnsupportedSettings[] = {
+    {"landmass_fraction", "the generator makes land provinces only; there is no ocean to size"},
+    {"climate_model", "there is only one climate model"},
+    {"prevailing_wind_direction", "wind follows from latitude, not from a setting"},
+    {"archipelago_probability", "islands are detected from the terrain, never placed"},
+    {"mountain_coverage_target", "terrain roughness is not steered towards a target"},
+    {"glaciation_intensity", "no stage models ice extent"},
+    {"raster_resolution_override", "there is no raster; the generator works per province"},
+};
+
+void read_world_generation(const Json& wg, WorldGeneratorConfig& out, ScenarioReader& r) {
+    for (const auto& [key, value] : wg.items()) {
+        const std::string name = "world_generation." + key;
+        if (key == "mode") {
+            std::string mode;
+            r.read_string(name, value, mode);
+            if (value.is_string() && mode != "procedural")
+                r.fail(name, "only \"procedural\" is supported");
+        } else if (key == "seed") {
+            r.read_u64(name, value, out.seed);
+        } else if (key == "province_count") {
+            r.read_count(name, value, out.province_count);
+        } else if (key == "tectonic_plate_count") {
+            r.read_count(name, value, out.tectonic_plate_count);
+        } else if (key == "resource_abundance_scale") {
+            r.read_scale(name, value, out.resource_abundance_scale);
+        } else if (key == "quantity_scale_factor") {
+            r.read_scale(name, value, out.quantity_scale_factor);
+        } else if (key == "planetary_body") {
+            r.read_string(name, value, out.planetary_body_ref);
+        } else if (key == "commentary_depth") {
+            if (value == "none")
+                out.commentary_depth = CommentaryDepth::none;
+            else if (value == "minimal")
+                out.commentary_depth = CommentaryDepth::minimal;
+            else if (value == "full")
+                out.commentary_depth = CommentaryDepth::full;
+            else
+                r.fail(name, "must be \"none\", \"minimal\" or \"full\"");
+        } else {
+            const auto* known =
+                std::find_if(std::begin(kUnsupportedSettings), std::end(kUnsupportedSettings),
+                             [&](const UnsupportedSetting& u) { return key == u.key; });
+            if (known != std::end(kUnsupportedSettings))
+                r.fail(name, std::string("not supported: ") + known->reason);
+            else
+                r.fail(name, "unknown setting");
+        }
+    }
+}
+
+// The generation stages hard-code Earth's physics and read no planetary parameter. A
+// body is therefore accepted only where it states what the generator already assumes.
+struct PlanetaryField {
+    const char* key;
+    float PlanetaryParameters::*member;
+};
+constexpr PlanetaryField kPlanetaryFields[] = {
+    {"radius_km", &PlanetaryParameters::radius_km},
+    {"surface_gravity_ms2", &PlanetaryParameters::surface_gravity_ms2},
+    {"surface_pressure_kpa", &PlanetaryParameters::surface_pressure_kpa},
+    {"atmospheric_density_kgm3", &PlanetaryParameters::atmospheric_density_kgm3},
+    {"axial_tilt_degrees", &PlanetaryParameters::axial_tilt_degrees},
+    {"rotation_period_hours", &PlanetaryParameters::rotation_period_hours},
+    {"solar_distance_au", &PlanetaryParameters::solar_distance_au},
+    {"magnetic_field_strength", &PlanetaryParameters::magnetic_field_strength},
+    {"planet_age_gyr", &PlanetaryParameters::planet_age_gyr},
+    {"crustal_thickness_km", &PlanetaryParameters::crustal_thickness_km},
+};
+
+void read_planetary_body(const Json& body, const std::string& id, PlanetaryParameters& out,
+                         ScenarioReader& r) {
+    const PlanetaryParameters earth{};
+    for (const auto& [key, value] : body.items()) {
+        const std::string name = "planetary_bodies[" + id + "]." + key;
+        if (key == "id")
+            continue;
+        if (key == "body_name") {
+            r.read_string(name, value, out.body_name);
+            continue;
+        }
+        if (key == "body_type") {
+            if (value != "Terrestrial")
+                r.fail(name, "only \"Terrestrial\" is supported");
+            continue;
+        }
+        const auto* field = std::find_if(std::begin(kPlanetaryFields), std::end(kPlanetaryFields),
+                                         [&](const PlanetaryField& f) { return key == f.key; });
+        if (field == std::end(kPlanetaryFields)) {
+            r.fail(name, "unknown setting");
+            continue;
+        }
+        float parsed = earth.*(field->member);
+        r.read_float(name, value, parsed);
+        if (parsed != earth.*(field->member)) {
+            std::ostringstream reason;
+            reason << "not supported: no generation stage reads it, so only Earth's value ("
+                   << earth.*(field->member) << ") is accepted";
+            r.fail(name, reason.str());
+        }
+        out.*(field->member) = parsed;
+    }
+}
+
+}  // namespace
+
+void WorldGeneratorConfig::derive_planetary_fields(PlanetaryParameters& pp) {
+    pp.escape_velocity_kms =
+        std::sqrt(2.0f * pp.surface_gravity_ms2 * pp.radius_km * 1000.0f) / 1000.0f;
+    pp.solar_constant_wm2 = 1361.0f / (pp.solar_distance_au * pp.solar_distance_au);
+
+    // Derive hydrology mode from pressure.
+    if (pp.surface_pressure_kpa > 10.0f) {
+        pp.hydrology_mode = HydrologyMode::Active;
+    } else if (pp.surface_pressure_kpa > 0.001f) {
+        pp.hydrology_mode = HydrologyMode::PalaeoActive;
+    } else {
+        pp.hydrology_mode = HydrologyMode::None;
+    }
+}
+
+bool WorldGeneratorConfig::load_from_json(const std::string& path, WorldGeneratorConfig& out,
+                                          std::string* error) {
+    const auto reject = [&](const std::string& message) {
+        if (error)
+            *error = message;
+        else
+            std::cerr << "[scenario] " << path << " was not loaded:\n" << message << "\n";
+        return false;
+    };
+
     std::ifstream file(path);
     if (!file.is_open())
-        return false;
+        return reject("could not open the file");
 
-    using json = nlohmann::json;
-    json root;
-    try {
-        file >> root;
-    } catch (...) {
-        return false;
-    }
+    const Json root = Json::parse(file, nullptr, /*allow_exceptions=*/false);
+    if (root.is_discarded() || !root.is_object())
+        return reject("not a valid JSON object");
 
-    // --- world_generation section ---
-    if (root.contains("world_generation")) {
-        const auto& wg = root["world_generation"];
-        if (wg.contains("seed"))
-            out.seed = wg["seed"].get<uint64_t>();
-        if (wg.contains("province_count"))
-            out.province_count = wg["province_count"].get<uint32_t>();
-        if (wg.contains("tectonic_plate_count"))
-            out.tectonic_plate_count = wg["tectonic_plate_count"].get<uint32_t>();
-        if (wg.contains("landmass_fraction"))
-            out.landmass_fraction = wg["landmass_fraction"].get<float>();
-        if (wg.contains("climate_model"))
-            out.climate_model = wg["climate_model"].get<std::string>();
-        if (wg.contains("prevailing_wind_direction"))
-            out.prevailing_wind_direction = wg["prevailing_wind_direction"].get<std::string>();
-        if (wg.contains("resource_abundance_scale"))
-            out.resource_abundance_scale = wg["resource_abundance_scale"].get<float>();
-        if (wg.contains("archipelago_probability"))
-            out.archipelago_probability = wg["archipelago_probability"].get<float>();
-        if (wg.contains("mountain_coverage_target"))
-            out.mountain_coverage_target = wg["mountain_coverage_target"].get<float>();
-        if (wg.contains("glaciation_intensity"))
-            out.glaciation_intensity = wg["glaciation_intensity"].get<float>();
-        if (wg.contains("quantity_scale_factor"))
-            out.quantity_scale_factor = wg["quantity_scale_factor"].get<float>();
-        if (wg.contains("raster_resolution_override")) {
-            if (wg["raster_resolution_override"].is_null()) {
-                out.raster_resolution_override = -1;
-            } else {
-                out.raster_resolution_override = wg["raster_resolution_override"].get<int32_t>();
-            }
-        }
-        if (wg.contains("commentary_depth")) {
-            std::string depth = wg["commentary_depth"].get<std::string>();
-            if (depth == "none")
-                out.commentary_depth = CommentaryDepth::none;
-            else if (depth == "minimal")
-                out.commentary_depth = CommentaryDepth::minimal;
+    // Work on a copy: a rejected file must not leave half its settings behind.
+    WorldGeneratorConfig loaded = out;
+    ScenarioReader reader;
+
+    for (const auto& [key, value] : root.items()) {
+        if (key == "world_generation") {
+            if (value.is_object())
+                read_world_generation(value, loaded, reader);
             else
-                out.commentary_depth = CommentaryDepth::full;
+                reader.fail(key, "must be an object");
+        } else if (key == "planetary_bodies") {
+            if (!value.is_array())
+                reader.fail(key, "must be an array");
+        } else {
+            reader.fail(key, "unknown section");
         }
-        if (wg.contains("planetary_body"))
-            out.planetary_body_ref = wg["planetary_body"].get<std::string>();
     }
 
-    // --- planetary_bodies section ---
+    bool body_found = false;
     if (root.contains("planetary_bodies") && root["planetary_bodies"].is_array()) {
         for (const auto& body : root["planetary_bodies"]) {
-            std::string body_id;
-            if (body.contains("id"))
-                body_id = body["id"].get<std::string>();
-            // Match the referenced planetary body.
-            if (body_id != out.planetary_body_ref)
+            if (!body.is_object() || !body.contains("id") || !body["id"].is_string()) {
+                reader.fail("planetary_bodies", "every entry needs a string \"id\"");
                 continue;
-
-            auto& pp = out.planetary_params;
-            if (body.contains("body_name"))
-                pp.body_name = body["body_name"].get<std::string>();
-            if (body.contains("body_type")) {
-                std::string bt = body["body_type"].get<std::string>();
-                if (bt == "IcyMoon")
-                    pp.body_type = BodyType::IcyMoon;
-                else if (bt == "Asteroid")
-                    pp.body_type = BodyType::Asteroid;
-                else if (bt == "SpaceStation")
-                    pp.body_type = BodyType::SpaceStation;
-                else
-                    pp.body_type = BodyType::Terrestrial;
             }
-            if (body.contains("radius_km"))
-                pp.radius_km = body["radius_km"].get<float>();
-            if (body.contains("surface_gravity_ms2"))
-                pp.surface_gravity_ms2 = body["surface_gravity_ms2"].get<float>();
-            if (body.contains("surface_pressure_kpa"))
-                pp.surface_pressure_kpa = body["surface_pressure_kpa"].get<float>();
-            if (body.contains("atmospheric_density_kgm3"))
-                pp.atmospheric_density_kgm3 = body["atmospheric_density_kgm3"].get<float>();
-            if (body.contains("axial_tilt_degrees"))
-                pp.axial_tilt_degrees = body["axial_tilt_degrees"].get<float>();
-            if (body.contains("rotation_period_hours"))
-                pp.rotation_period_hours = body["rotation_period_hours"].get<float>();
-            if (body.contains("solar_distance_au"))
-                pp.solar_distance_au = body["solar_distance_au"].get<float>();
-            if (body.contains("magnetic_field_strength"))
-                pp.magnetic_field_strength = body["magnetic_field_strength"].get<float>();
-            if (body.contains("planet_age_gyr"))
-                pp.planet_age_gyr = body["planet_age_gyr"].get<float>();
-            if (body.contains("crustal_thickness_km"))
-                pp.crustal_thickness_km = body["crustal_thickness_km"].get<float>();
-
-            // Derive computed fields.
-            pp.escape_velocity_kms =
-                std::sqrt(2.0f * pp.surface_gravity_ms2 * pp.radius_km * 1000.0f) / 1000.0f;
-            pp.solar_constant_wm2 = 1361.0f / (pp.solar_distance_au * pp.solar_distance_au);
-
-            // Derive hydrology mode from pressure/gravity.
-            if (pp.surface_pressure_kpa > 10.0f) {
-                pp.hydrology_mode = HydrologyMode::Active;
-            } else if (pp.surface_pressure_kpa > 0.001f) {
-                pp.hydrology_mode = HydrologyMode::PalaeoActive;
-            } else {
-                pp.hydrology_mode = HydrologyMode::None;
-            }
-
-            break;  // Found the referenced body.
+            if (body_found || body["id"] != loaded.planetary_body_ref)
+                continue;  // Only the body the world refers to is used.
+            body_found = true;
+            read_planetary_body(body, loaded.planetary_body_ref, loaded.planetary_params, reader);
+            derive_planetary_fields(loaded.planetary_params);
         }
     }
+    if (!body_found && loaded.planetary_body_ref != WorldGeneratorConfig{}.planetary_body_ref)
+        reader.fail(
+            "world_generation.planetary_body",
+            "no entry in planetary_bodies has the id \"" + loaded.planetary_body_ref + "\"");
 
+    if (!reader.ok())
+        return reject(reader.message());
+
+    out = std::move(loaded);
     return true;
 }
 
@@ -176,21 +296,20 @@ bool WorldGeneratorConfig::load_from_json(const std::string& path, WorldGenerato
 // WorldGenerator::generate — main entry point
 // ===========================================================================
 
-// RNG-fork salts that isolate the goods/production layer from the world-gen
-// stream. Markets and facility/recipe assignment fork their own deterministic
-// streams from these so that editing the goods/recipe catalog can never advance
-// the shared stream and reshape resources, population, or nations. Arbitrary fixed
-// constants; only their stability matters (changing them re-rolls those layers).
-static constexpr uint32_t kGoodsLayerRngSalt = 0x600D0001u;
-static constexpr uint32_t kProductionLayerRngSalt = 0x600D0002u;
-static constexpr uint32_t kPremarketGenesisRngSalt = 0x600D0003u;
 // Founding population in the pre-market commons regimes is a small fraction of the
 // modern-scale provincial population, so a dawn world starts within the land's
 // subsistence carrying capacity. Tuned against the society-evolution harness.
 static constexpr float kCommonsFoundingPopulationScale = 0.004f;
 
 WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
-    DeterministicRNG rng(config.seed);
+    // One independent stream per stage (see worldgen_streams.h). There is deliberately
+    // no shared stream here: a stage that draws more or less must not move any other.
+    const auto stream = [seed = config.seed](WorldGenStage stage) {
+        return worldgen_stage_rng(seed, stage);
+    };
+
+    // The three deposit multipliers stack; every deposit stage reads the product.
+    config.resource_richness *= config.resource_abundance_scale * config.quantity_scale_factor;
 
     WorldState world{};
     world.current_tick = 0;
@@ -236,7 +355,8 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     }
 
     // Step 2: Provinces with varied geography
-    create_provinces(world, rng, config);
+    DeterministicRNG provinces_rng = stream(WorldGenStage::provinces);
+    create_provinces(world, provinces_rng, config);
 
     // Step 3: Province links (adjacency graph)
     create_province_links(world);
@@ -245,21 +365,24 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     // Runs after province geography is set so lat/lng/elevation are available.
     // Assigns tectonic_context, rock_type, geology_type, tectonic_stress, plate_age,
     // and seeds tectonic-context-specific resource deposits.
-    generate_plates(world, rng, config);
+    DeterministicRNG plates_rng = stream(WorldGenStage::plates);
+    generate_plates(world, plates_rng, config);
 
     // Step 3b2: Stage 4 — Atmosphere (WorldGen v0.18).
     // Derives temperature/precipitation from latitude + altitude + Hadley cells,
     // computes rain shadow, monsoon, ocean currents, ENSO susceptibility,
     // continentality, geographic vulnerability, and re-derives Köppen zones.
     // Runs after generate_plates() and create_province_links().
-    simulate_atmosphere(world, rng, config);
+    DeterministicRNG atmosphere_rng = stream(WorldGenStage::atmosphere);
+    simulate_atmosphere(world, atmosphere_rng, config);
 
     // Step 3b3: Stage 3 — Hydrology (WorldGen v0.18).
     // Computes drainage basins, river networks, snowpack, snowmelt propagation,
     // groundwater, springs, alluvial fans, deltas, endorheic basins, port capacity.
     // Runs after simulate_atmosphere() (reads precipitation for snowpack/groundwater)
     // and generate_plates() (reads geology_type for groundwater).
-    calculate_hydrology(world, rng, config);
+    DeterministicRNG hydrology_rng = stream(WorldGenStage::hydrology);
+    calculate_hydrology(world, hydrology_rng, config);
 
     // Step 3b4: Stage 4a — Province geography refinement (WorldGen v0.18).
     // Scales elevation from terrain_roughness. Temperature lapse rate is now
@@ -277,13 +400,15 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     // Refines forest_coverage, drought/flood vulnerability from KoppenZone.
     // Runs after generate_plates() (geology_type available) and apply_archetype()
     // (KoppenZone and baseline agricultural_productivity set).
-    derive_soils_and_biomes(world, rng, config);
+    DeterministicRNG soils_rng = stream(WorldGenStage::soils_and_biomes);
+    derive_soils_and_biomes(world, soils_rng, config);
 
     // Step 3e: Stage 7 — Special terrain features (WorldGen v0.18).
     // Sets has_permafrost, has_fjord. Locks CrudeOil/NaturalGas accessibility for
     // permafrost provinces. Applies fjord transit cost to Maritime links.
     // Runs after derive_soils_and_biomes() (permafrost reduces ag_productivity further).
-    detect_special_features(world, rng, config);
+    DeterministicRNG features_rng = stream(WorldGenStage::special_features);
+    detect_special_features(world, features_rng, config);
 
     // The world's physical hazards — read by modules for per-setting effects.
     world.hazard_settings = config.hazard_settings;
@@ -322,17 +447,18 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     if (!config.goods_directory.empty()) {
         catalog_owned->load_from_directory(config.goods_directory);
     }
-    // Markets are the GOODS layer: they read the generated world but must NOT
-    // advance the world-gen RNG stream, so adding/editing goods can never reshape
-    // resources, population, or nations. Draw from an independent forked stream.
+    // Markets are the GOODS layer: they read the generated world and draw from their
+    // own stream, so adding/editing goods can never reshape resources, population, or
+    // nations.
     // (Dependency direction is strictly world gen -> resources; goods/production is
     // a separate, decoupled layer.)
-    DeterministicRNG markets_rng = rng.fork(kGoodsLayerRngSalt);
+    DeterministicRNG markets_rng = stream(WorldGenStage::markets);
     create_markets(world, markets_rng, *catalog_owned, config);
     world.goods_catalog = std::move(catalog_owned);
 
     // Step 5: NPC population (the founding population — emerges/grows during history)
-    SettlementGenerator::create_npcs(world, rng, config);
+    DeterministicRNG npcs_rng = stream(WorldGenStage::npcs);
+    SettlementGenerator::create_npcs(world, npcs_rng, config);
 
     // Step 6: Businesses — SKIPPED in founding-seed mode (the economy emerges by
     // running history forward) and in the pre-market (commons) regimes, where the
@@ -343,7 +469,8 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     const std::string start_regime = start_era_def ? start_era_def->economic_regime : std::string();
     const bool market_regime = is_market_regime(start_regime);
     if (!config.founding_seed_mode && market_regime) {
-        SettlementGenerator::create_businesses(world, rng, config);
+        DeterministicRNG businesses_rng = stream(WorldGenStage::businesses);
+        SettlementGenerator::create_businesses(world, businesses_rng, config);
     }
 
     // Step 7: Facilities (assign recipes to businesses)
@@ -369,9 +496,9 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
 
     if (recipe_catalog.size() > 0 && facility_type_catalog.size() > 0) {
         // Facility/recipe assignment is the PRODUCTION layer: like markets, it reads
-        // the world but must not advance the world-gen stream, so adding/editing
-        // recipes never reshapes resources/population. Independent forked stream.
-        DeterministicRNG facilities_rng = rng.fork(kProductionLayerRngSalt);
+        // the world and draws from its own stream, so adding/editing recipes never
+        // reshapes resources/population.
+        DeterministicRNG facilities_rng = stream(WorldGenStage::facilities);
         FacilityGenerator::create_facilities(world, facilities_rng, recipe_catalog,
                                              facility_type_catalog, config);
     }
@@ -383,12 +510,14 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     // Applies radiogenic decay to Uranium, Geothermal; helium accumulation on
     // NaturalGas; cobalt fraction on Copper; peat on Histosol provinces.
     // Runs after soils/biomes (needs soil_type) and after all deposit seeding.
-    apply_age_modifiers(world, rng, config);
+    DeterministicRNG age_rng = stream(WorldGenStage::age_modifiers);
+    apply_age_modifiers(world, age_rng, config);
 
     // Step 3f2: Stage 8 — Deterministic resource seeding (WorldGen v0.18).
     // Sand, aggregate, solar potential, wind potential — derived from geology,
     // climate, and geography rather than tectonic probability table.
-    seed_deterministic_resources(world, rng, config);
+    DeterministicRNG resources_rng = stream(WorldGenStage::deterministic_resources);
+    seed_deterministic_resources(world, resources_rng, config);
 
     // Step 3g: Stage 4b — Economic geography seeding (WorldGen v0.18).
     // Derives trade_openness for all province archetypes (fixes the bug where only
@@ -400,17 +529,20 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     // Step 7b: Stage 9 — Population attractiveness (WorldGen v0.18).
     // Adjusts total_population from geology/climate attractiveness score (bounded ±40%).
     // Runs after detect_special_features() so permafrost and island flags are set.
-    SettlementGenerator::seed_population_attractiveness(world, rng, config);
+    DeterministicRNG attractiveness_rng = stream(WorldGenStage::population_attractiveness);
+    SettlementGenerator::seed_population_attractiveness(world, attractiveness_rng, config);
 
     // Step 7b2: Stage 9.5 — Nation formation (WorldGen v0.18).
     // Replaces the single placeholder nation with physics-derived multi-nation assignment.
     // Seeds nation territories via Voronoi growth, language families, border changes.
     // Runs after seed_population_attractiveness() (reads settlement_attractiveness).
-    NationGenerator::form_nations(world, rng, config);
+    DeterministicRNG nations_rng = stream(WorldGenStage::nations);
+    NationGenerator::form_nations(world, nations_rng, config);
 
     // Step 7b3: Stage 9.6 — Nomadic population (WorldGen v0.18).
     // Seeds pastoral_carrying_capacity and nomadic_population_fraction from climate.
-    NationGenerator::seed_nomadic_population(world, rng, config);
+    DeterministicRNG nomads_rng = stream(WorldGenStage::nomads);
+    NationGenerator::seed_nomadic_population(world, nomads_rng, config);
 
     // Step 7b4: Stage 9.7 — Nation capital seeding (WorldGen v0.18).
     // Selects highest settlement_attractiveness province per nation as capital.
@@ -423,14 +555,17 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     //   "full"    → complete history, features, pre-game events
     if (config.commentary_depth != CommentaryDepth::none) {
         // Stage 10.1 — Named feature detection.
-        detect_named_features(world, rng, config);
+        DeterministicRNG named_rng = stream(WorldGenStage::named_features);
+        detect_named_features(world, named_rng, config);
 
         if (config.commentary_depth == CommentaryDepth::full) {
             // Stage 10.2 — Province history generation (full only).
-            generate_province_histories(world, rng, config);
+            DeterministicRNG histories_rng = stream(WorldGenStage::province_histories);
+            generate_province_histories(world, histories_rng, config);
 
             // Stage 10.3 — Pre-game event extraction (full only).
-            seed_pre_game_events(world, rng, config);
+            DeterministicRNG events_rng = stream(WorldGenStage::pre_game_events);
+            seed_pre_game_events(world, events_rng, config);
         } else {
             // Minimal: classify archetype and current_character only.
             for (auto& prov : world.provinces) {
@@ -446,10 +581,12 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
         }
 
         // Stage 10.4 — Loading commentary (always for non-none).
-        generate_loading_commentary(world, rng, config);
+        DeterministicRNG loading_rng = stream(WorldGenStage::loading_commentary);
+        generate_loading_commentary(world, loading_rng, config);
 
         // Stage 10 legacy — Province lore strings.
-        generate_commentary(world, rng);
+        DeterministicRNG lore_rng = stream(WorldGenStage::province_lore);
+        generate_commentary(world, lore_rng);
     }
 
     // Step 8: Technology — load catalog and seed initial holdings.
@@ -460,7 +597,8 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
         tech_catalog.load_nodes_csv(nodes_path);
         tech_catalog.load_ceilings_csv(ceilings_path);
     }
-    FacilityGenerator::seed_technology(world, rng, tech_catalog, config);
+    DeterministicRNG technology_rng = stream(WorldGenStage::technology);
+    FacilityGenerator::seed_technology(world, technology_rng, tech_catalog, config);
 
     // Precompute per-era aggregated tech-tree effects so runtime modules (knowledge,
     // subsistence, population) can apply them without the catalog. As the world
@@ -507,7 +645,7 @@ WorldState WorldGenerator::generate(WorldGeneratorConfig config) {
     const bool premarket_regime = is_manorial_regime(start_regime);
     if (!config.founding_seed_mode && premarket_regime && recipe_catalog.size() > 0 &&
         facility_type_catalog.size() > 0) {
-        DeterministicRNG premarket_rng = rng.fork(kPremarketGenesisRngSalt);
+        DeterministicRNG premarket_rng = stream(WorldGenStage::premarket_genesis);
         PremarketGenesis::materialize(world, recipe_catalog, facility_type_catalog, config,
                                       config.starting_era, premarket_rng);
     }
@@ -1205,9 +1343,12 @@ void WorldGenerator::generate_plates(WorldState& world, DeterministicRNG& rng,
     if (world.provinces.empty())
         return;
 
-    // Plate count: 3 for V1 (6 provinces → ~2 per plate); scale for larger worlds.
+    // Plate count: as configured, or by default 3 for V1 (6 provinces → ~2 per plate),
+    // scaled for larger worlds.
     const uint32_t plate_count =
-        std::max(2u, std::min(5u, static_cast<uint32_t>(world.provinces.size()) / 2u));
+        config.tectonic_plate_count > 0
+            ? config.tectonic_plate_count
+            : std::max(2u, std::min(5u, static_cast<uint32_t>(world.provinces.size()) / 2u));
 
     struct TectonicPlate {
         float center_lat;
@@ -1516,7 +1657,7 @@ void WorldGenerator::seed_tectonic_deposits(Province& province, DeterministicRNG
 // ===========================================================================
 
 void WorldGenerator::apply_age_modifiers(WorldState& world, DeterministicRNG& rng,
-                                         const WorldGeneratorConfig& /*config*/) {
+                                         const WorldGeneratorConfig& config) {
     // -----------------------------------------------------------------------
     // Radiogenic decay formulas from design spec §8.2.
     // Uses plate_age as proxy for geological age (per-province).
@@ -1602,7 +1743,7 @@ void WorldGenerator::apply_age_modifiers(WorldState& world, DeterministicRNG& rn
                 ResourceDeposit peat{};
                 peat.id = next_deposit_id++;
                 peat.type = ResourceType::Coal;
-                peat.quantity = 200.0f + rng.next_float() * 800.0f;
+                peat.quantity = config.resource_richness * (200.0f + rng.next_float() * 800.0f);
                 peat.quality = 0.15f + rng.next_float() * 0.15f;  // low-grade (peat, not coal)
                 peat.depth = 0.05f + rng.next_float() * 0.10f;    // very shallow
                 peat.accessibility = 0.70f + rng.next_float() * 0.20f;  // easy surface extraction
@@ -1628,7 +1769,8 @@ void WorldGenerator::apply_age_modifiers(WorldState& world, DeterministicRNG& rn
                 ResourceDeposit pgm{};
                 pgm.id = next_deposit_id++;
                 pgm.type = ResourceType::PlatinumGroupMetals;
-                pgm.quantity = prov.impact_mineral_signal * (200.0f + rng.next_float() * 600.0f);
+                pgm.quantity = config.resource_richness * prov.impact_mineral_signal *
+                               (200.0f + rng.next_float() * 600.0f);
                 pgm.quality = 0.40f + prov.impact_mineral_signal * 0.40f;
                 pgm.depth = 0.20f + rng.next_float() * 0.30f;
                 pgm.accessibility = 0.30f + rng.next_float() * 0.30f;  // hard to extract
@@ -2784,7 +2926,7 @@ void WorldGenerator::calculate_hydrology(WorldState& world, DeterministicRNG& rn
             ResourceDeposit deposit{};
             deposit.id = next_deposit_id++;
             deposit.type = ResourceType::Lithium;
-            deposit.quantity = 500.0f + rng.next_float() * 1500.0f;
+            deposit.quantity = config.resource_richness * (500.0f + rng.next_float() * 1500.0f);
             deposit.quality = 0.5f + rng.next_float() * 0.3f;
             deposit.depth = 0.1f + rng.next_float() * 0.3f;  // shallow brine
             deposit.accessibility = 0.5f + rng.next_float() * 0.3f;
@@ -3482,9 +3624,12 @@ void WorldGenerator::detect_special_features(WorldState& world, DeterministicRNG
                 if (has_glacial_neighbor ||
                     (prov.climate.continentality > 0.40f && abs_lat > 38.0f)) {
                     prov.has_loess = true;
-                    // Loess is extremely fertile — ag_productivity bonus.
+                    // Loess is extremely fertile — ag_productivity bonus. Frozen ground
+                    // holds back this soil like any other; without the factor the bonus
+                    // would escape the permafrost reduction applied earlier in this stage.
+                    const float usable = prov.has_permafrost ? t.permafrost_ag_factor : 1.0f;
                     prov.agricultural_productivity =
-                        std::min(1.0f, prov.agricultural_productivity + 0.15f);
+                        std::min(1.0f, prov.agricultural_productivity + 0.15f * usable);
                 }
             }
         }
