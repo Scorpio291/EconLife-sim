@@ -17,9 +17,12 @@ For every cell of the planet, and then for the ground beneath it:
 | Relief | Crust thickness and height, with mountains, rifts, trenches, island arcs, hot-spot chains, plateaus and sediment | `src/relief.cpp` |
 | Sea level | Solved to leave the requested share of land | `src/relief.cpp` |
 | Sunlight | Yearly mean from star, distance and tilt | `src/insolation.cpp` |
-| Temperature | Yearly mean from sunlight, latitude and height | `src/climate.cpp` |
-| Rain | Moist air followed around the planet by wind belts, wrung out by mountains | `src/climate.cpp` |
-| Rivers | Where water runs, how much, and the valleys it cuts | `src/rivers.cpp` |
+| Seasons | Warmth by month: land follows the sun quickly, the sea slowly | `src/seasons.cpp` |
+| Winds | By month, from pressure belts that follow the sun and from warm and cold land | `src/seasons.cpp` |
+| Ocean currents | Warm ones along the western shores of oceans, cold water drawn up along the eastern | `src/seasons.cpp` |
+| Rain | By month: water leaves sea and soil, travels with the wind, and falls where air is full or rises | `src/rain.cpp` |
+| Climate zones | Köppen's, from warmth and rain by month | `src/climate.cpp` |
+| Rivers | Where water runs, its flow by month, and the valleys it cuts | `src/rivers.cpp` |
 | Lakes | Hollows filled to the brim, or salt lakes where the air takes more than flows in | `src/rivers.cpp` |
 | Rock | Kind and age of the rock, depth of layered rock, and what shaped the ground | `src/geology.cpp` |
 | Deposits | Ore, coal, oil, gas, salt and more, each with place, tonnage, grade and depth | `src/geology.cpp` |
@@ -35,7 +38,7 @@ Then, as often as you like, on the same planet:
 | Routes | The way over the real ground, with bridges, and lanes to every village | `src/ways.cpp` |
 | Close up | Fields, streets, blocks, houses and parks, only as a picture | `src/town_picture.cpp` |
 
-Not here yet: seasons, ice sheets that move, and soils.
+Not here yet: ice sheets that move, and soils.
 
 ## Use
 
@@ -253,6 +256,32 @@ Without either option EconLife still uses its own, older generator.
 - A new column goes in `for_each_column` in `src/atlas_io.cpp`. Saving, loading,
   hashing and CSV follow from it.
 
+## How close to Earth
+
+The climate model was run on Earth's own map and compared, month by month, with the
+ERA5 reanalysis for 1990 to 2019. The numbers in `seasons.cpp` and `rain.cpp` that have
+no source of their own were fitted to that. `tests/earth_test.cpp` keeps a coarse map of
+Earth and checks the result.
+
+| | Model on Earth's map | Earth |
+|---|---|---|
+| Rain on land, without Antarctica | 780 mm a year | 880 |
+| How well places agree on yearly land rain (correlation of logarithms) | 0.73 | 1 |
+| Error of a month's warmth, root mean square | 4.9 K | |
+| Share of land that drains inland | 0.23 | 0.18 to 0.20 |
+| Amazon forest, Congo, Borneo | 1,900, 1,200, 2,800 mm | 2,700, 1,700, 3,100 |
+| Sahara, Australia's middle | 60, 300 mm | 13, 270 |
+| India, northern China | 640, 530 mm | 1,160, 550 |
+
+It is wrong in places: Arabia and Somalia come out far too wet, Bengal and the American
+Midwest too dry. Summers on land near 60 degrees are too cool, so tundra reaches too far
+towards the equator. Coasts beside cold currents are not as dry as the Atacama.
+
+Six new planets with Earth's settings (seeds 1 to 6, resolution 4) get 810 to 980 mm of
+rain on land. Desert and steppe cover 17 to 35% of the land, 5 to 25% drains inland, and
+the largest river carries 43,000 to 131,000 m3/s. The Amazon carries about 209,000, the
+Congo 41,000.
+
 ## Known limits
 
 - Each period stands alone. Nobody migrates, and a town does not remember that it was
@@ -276,8 +305,8 @@ Without either option EconLife still uses its own, older generator.
   a planet turns is not a setting yet.
 - Different resolutions of one seed are not the same planet in every detail: a
   finer grid can open or close a strait.
-- Rain on land averages about 650 to 900 mm a year with Earth's settings, close to
-  Earth. The wind speed and drying distance in `climate.cpp` were chosen for that.
+- The climate is held against Earth's own; see "How close to Earth". It is a model of
+  the average year. There are no weather, droughts, El Niño or ice ages.
 - The continents have not drifted: rock laid down long ago is placed by today's
   coasts and mountains. Coal and limestone don't show where the tropics once were.
 - A finer grid of one seed moves some deposits, because it moves some coasts and

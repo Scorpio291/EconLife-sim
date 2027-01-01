@@ -15,7 +15,7 @@
 
 namespace worldgen {
 
-inline constexpr uint32_t kAtlasSchemaVersion = 3;
+inline constexpr uint32_t kAtlasSchemaVersion = 4;
 
 // Stored values: append new ones at the end, never renumber.
 enum class CrustType : uint8_t { oceanic = 0, continental = 1 };
@@ -35,6 +35,28 @@ enum class Boundary : uint8_t {
     subduction_upper = 4,  // the other plate dives under this one
     subduction_lower = 5,  // this plate dives under the other one
 };
+
+// Climate by warmth, rain and the season it falls in: the classes of Koppen and
+// Geiger, joined where a game would hardly tell them apart. Their letters follow.
+enum class ClimateZone : uint8_t {
+    sea = 0,
+    rainforest = 1,         // Af
+    monsoon_forest = 2,     // Am
+    savanna = 3,            // Aw, As
+    hot_desert = 4,         // BWh
+    cold_desert = 5,        // BWk
+    hot_steppe = 6,         // BSh
+    cold_steppe = 7,        // BSk
+    mediterranean = 8,      // Cs: dry summers
+    humid_subtropical = 9,  // Cfa, Cwa: hot summers
+    oceanic = 10,           // Cfb, Cfc, Cwb, Cwc: mild all year
+    continental = 11,       // Da, Db: cold winters, warm summers
+    subarctic = 12,         // Dc, Dd: cold winters, short summers
+    tundra = 13,            // ET
+    ice = 14,               // EF
+};
+inline constexpr std::size_t kClimateZones = 15;
+const char* climate_zone_name(ClimateZone zone);
 
 // Stands for "no cell" in PhysicalLayer::downstream.
 inline constexpr uint32_t kNowhere = 0xFFFFFFFFu;
@@ -62,13 +84,20 @@ struct PhysicalLayer {
     std::vector<float> elevation_m;          // relative to sea level
     std::vector<float> insolation_wm2;       // annual mean at the top of the atmosphere
     std::vector<float> temperature_c;        // yearly mean at the ground
-    std::vector<float> precipitation_mm;     // a year, rain and snow
+    std::vector<float> coldest_month_c;      // mean of the coldest and the warmest month
+    std::vector<float> warmest_month_c;
+    std::vector<float> precipitation_mm;  // a year, rain and snow
+    std::vector<float> driest_month_mm;   // in the months with the least and the most
+    std::vector<float> wettest_month_mm;
+    std::vector<uint8_t> climate_zone;  // ClimateZone
     // Height of standing or sea water; the same as elevation_m on dry land.
     std::vector<float> water_level_m;
     // Where water leaves the cell: a position in these columns, or kNowhere in
     // the ocean and at the lowest point of a basin without an outlet.
     std::vector<uint32_t> downstream;
     std::vector<float> discharge_m3s;  // yearly mean flow out of the cell
+    std::vector<float> low_flow_m3s;   // the same in the months with the least and the most;
+    std::vector<float> high_flow_m3s;  // a river whose low flow is 0 dries up every year
     std::vector<uint8_t> rock;         // Rock at the surface
     std::vector<float> rock_age_myr;   // since it was laid down, cooled or squeezed
     std::vector<float> sediment_km;    // depth of layered rock
@@ -101,6 +130,7 @@ struct PlanetSummary {
     double mean_land_precipitation_mm = 0.0;
     double lake_area_km2 = 0.0;
     double largest_river_m3s = 0.0;
+    double inland_drainage_fraction = 0.0;  // of the land, from where no water reaches the sea
 };
 
 struct WorldAtlas {

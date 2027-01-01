@@ -92,3 +92,67 @@ TEST_CASE("worldgen: water runs down to the sea or to a lake without an outlet",
         REQUIRE(to_sea < rain);
     }
 }
+
+TEST_CASE("worldgen: months surround the year, and rivers have their seasons", "[worldgen]") {
+    const WorldAtlas atlas = generate(planet(2));
+    const PhysicalLayer& p = atlas.physical;
+    double seasonal = 0.0, rivers = 0.0;
+    for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
+        CAPTURE(i);
+        REQUIRE(p.coldest_month_c[i] <= p.temperature_c[i] + 0.01f);
+        REQUIRE(p.temperature_c[i] <= p.warmest_month_c[i] + 0.01f);
+        REQUIRE(p.driest_month_mm[i] * 12.0f <= p.precipitation_mm[i] * 1.001f);
+        REQUIRE(p.precipitation_mm[i] <= p.wettest_month_mm[i] * 12.0f * 1.001f);
+        REQUIRE(p.low_flow_m3s[i] <= p.discharge_m3s[i] * 1.001f);
+        REQUIRE(p.discharge_m3s[i] <= p.high_flow_m3s[i] * 1.001f);
+        REQUIRE((p.climate_zone[i] == static_cast<uint8_t>(ClimateZone::sea)) == is_ocean(p, i));
+        if (p.discharge_m3s[i] > 500.0f) {
+            rivers += 1.0;
+            seasonal += p.high_flow_m3s[i] > 2.0f * p.low_flow_m3s[i] ? 1.0 : 0.0;
+        }
+    }
+    REQUIRE(rivers > 0.0);
+    REQUIRE(seasonal > 0.5 * rivers);
+}
+
+TEST_CASE("worldgen: without a tilt there are no seasons", "[worldgen]") {
+    WorldSpec upright = planet(1);
+    upright.base_resolution = 2;
+    upright.planet.axial_tilt_degrees = 0.0;
+    const PhysicalLayer p = generate(upright).physical;
+    for (std::size_t i = 0; i < p.cell.size(); ++i) {
+        CAPTURE(i);
+        REQUIRE(p.warmest_month_c[i] - p.coldest_month_c[i] < 0.5f);
+    }
+}
+
+TEST_CASE("worldgen: most planets have deserts, rainforest and land that drains inland",
+          "[worldgen]") {
+    // Earth: a third of the land is desert or steppe, a fifth drains inland. Another map
+    // may lack one of them, so this asks for the whole of six planets.
+    double land = 0.0, dry = 0.0, jungle = 0.0, inland = 0.0;
+    for (uint64_t seed = 1; seed <= 6; ++seed) {
+        const WorldAtlas atlas = generate(planet(seed));
+        const PhysicalLayer& p = atlas.physical;
+        double own = 0.0;
+        for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
+            if (is_ocean(p, i))
+                continue;
+            own += p.area_km2[i];
+            const auto zone = static_cast<ClimateZone>(p.climate_zone[i]);
+            dry += zone == ClimateZone::hot_desert || zone == ClimateZone::cold_desert ||
+                           zone == ClimateZone::hot_steppe || zone == ClimateZone::cold_steppe
+                       ? p.area_km2[i]
+                       : 0.0;
+            jungle += zone == ClimateZone::rainforest ? p.area_km2[i] : 0.0;
+        }
+        land += own;
+        inland += atlas.summary.inland_drainage_fraction * own;
+    }
+    CAPTURE(dry / land, jungle / land, inland / land);
+    REQUIRE(dry / land > 0.1);
+    REQUIRE(dry / land < 0.6);
+    REQUIRE(jungle / land > 0.02);
+    REQUIRE(inland / land > 0.03);
+    REQUIRE(inland / land < 0.5);
+}

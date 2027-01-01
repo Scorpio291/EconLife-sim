@@ -29,9 +29,11 @@ add_library(worldgen STATIC
     src/periods.cpp
     src/places.cpp
     src/plates.cpp
+    src/rain.cpp
     src/random.cpp
     src/relief.cpp
     src/rivers.cpp
+    src/seasons.cpp
     src/spec_io.cpp
     src/terrain.cpp
     src/town_picture.cpp
@@ -58,6 +60,7 @@ if(ECONLIFE_BUILD_TESTS)
     add_executable(worldgen_tests
         tests/atlas_test.cpp
         tests/climate_test.cpp
+        tests/earth_test.cpp
         tests/geology_test.cpp
         tests/habitation_test.cpp
         tests/magic_test.cpp
@@ -67,6 +70,10 @@ if(ECONLIFE_BUILD_TESTS)
         tests/terrain_test.cpp
     )
     target_link_libraries(worldgen_tests PRIVATE Catch2::Catch2WithMain worldgen)
+    # earth_test.cpp runs single stages.
+    target_include_directories(worldgen_tests PRIVATE src)
+    target_compile_definitions(worldgen_tests PRIVATE
+        WORLDGEN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     econlife_set_warnings(worldgen_tests)
     econlife_maybe_werror(worldgen_tests)
     econlife_relax_test_warnings(worldgen_tests)

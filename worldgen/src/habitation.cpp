@@ -45,7 +45,8 @@ double land_quality(const WorldAtlas& atlas, const Grid& grid, uint32_t i) {
         p.water_level_m[i] > p.elevation_m[i])
         return 0.0;
     const auto t = static_cast<double>(p.temperature_c[i]);
-    const Growth lush = growth(t, static_cast<double>(p.precipitation_mm[i]));
+    const Growth lush = growth(growing_warmth(t, static_cast<double>(p.warmest_month_c[i])),
+                               static_cast<double>(p.precipitation_mm[i]));
     double rain = std::clamp((lush.rain - 0.25) / 0.35, 0.0, 1.0);
     // A large river waters a strip of dry land, as the Nile does.
     const auto flow = static_cast<double>(p.discharge_m3s[i]);
@@ -77,8 +78,9 @@ double natural_forest(const WorldAtlas& atlas, uint32_t i) {
     if (atlas.spec.life.land_plants_myr_ago <= 0.0 || is_ocean(p, i) ||
         p.water_level_m[i] > p.elevation_m[i])
         return 0.0;
-    const Growth lush =
-        growth(static_cast<double>(p.temperature_c[i]), static_cast<double>(p.precipitation_mm[i]));
+    const Growth lush = growth(growing_warmth(static_cast<double>(p.temperature_c[i]),
+                                              static_cast<double>(p.warmest_month_c[i])),
+                               static_cast<double>(p.precipitation_mm[i]));
     return std::clamp((lush.rain - 0.35) / 0.25, 0.0, 1.0) *
            std::clamp((lush.warmth - 0.10) / 0.08, 0.0, 1.0);
 }

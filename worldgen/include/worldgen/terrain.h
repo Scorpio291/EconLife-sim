@@ -23,8 +23,9 @@ struct GroundPoint {
     double elevation_m = 0.0;    // of the ground or the bed, relative to sea level
     double water_level_m = 0.0;  // where there is water
     Water water = Water::none;
-    uint32_t cell = 0;  // position in the atlas columns
-    double temperature_c = 0.0;
+    uint32_t cell = 0;             // position in the atlas columns
+    double temperature_c = 0.0;    // yearly mean
+    double warmest_month_c = 0.0;  // mean of that month
     double precipitation_mm = 0.0;
     double slope = 0.0;     // metres a metre, over some tens of metres
     double near_sea = 0.0;  // 1 at the coast, 0 from about a cell inland
@@ -33,6 +34,7 @@ struct GroundPoint {
     double river_distance_km = 0.0;
     double river_width_km = 0.0;
     double river_discharge_m3s = 0.0;
+    double river_low_flow = 1.0;  // in its lowest month, as a share of that; 0 is a dry bed
 };
 
 class Terrain {

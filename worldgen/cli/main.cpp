@@ -38,7 +38,8 @@ constexpr const char* kUsage =
     "\n"
     "map, view and people also take magic: --magic on, or a game's own RULES:\n"
     "        --magic-fields FILE.csv --magic-zones FILE.csv\n"
-    "layers: natural, elevation, temperature, precipitation, rocks, people, roads, magic,\n"
+    "layers: natural, elevation, temperature, precipitation, climate, rocks, people, roads, "
+    "magic,\n"
     "        plates, boundaries, crust_age, insolation\n";
 
 struct Arguments {
@@ -256,6 +257,7 @@ void print_info(const worldgen::WorldAtlas& atlas) {
     std::printf("rain on land     %.0f mm a year\n", s.mean_land_precipitation_mm);
     std::printf("lakes            %.4g million km2\n", s.lake_area_km2 / 1e6);
     std::printf("largest river    %.0f m3/s\n", s.largest_river_m3s);
+    std::printf("inland drainage  %.0f%% of the land\n", 100.0 * s.inland_drainage_fraction);
     std::printf("content hash     %016llx\n",
                 static_cast<unsigned long long>(worldgen::content_hash(atlas)));
     print_resources(atlas);

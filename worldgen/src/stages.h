@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "climate.h"
 #include "grid.h"
 #include "worldgen/world_atlas.h"
 #include "worldgen/world_spec.h"
@@ -37,12 +38,15 @@ Traces build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
 // Fills insolation and the solar constant.
 void build_insolation(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
 
-// Fills temperature and precipitation. Reads elevation and insolation.
-void build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
+// Fills the climate columns. Reads elevation and insolation.
+Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
 
-// Lets rain run off: lowers elevation where rivers cut, fills hollows, and fills
-// water_level, downstream and discharge.
-void build_rivers(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
+// Lowers elevation where rivers cut and fills hollows with what they carry.
+void cut_valleys(const Grid& grid, const Climate& climate, WorldAtlas& atlas);
+
+// Lets rain run off through the year: fills water_level, downstream and the flow
+// of rivers.
+void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas);
 
 // Fills rock, rock_age, sediment and setting.
 void build_geology(const WorldSpec& spec, const Grid& grid, const Traces& traces,

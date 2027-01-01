@@ -80,6 +80,7 @@ const layers=[
  {id:'elevation',name:'Height',key:[['#0e2654','Deep sea, about 6 km'],['#2c629c','2.5 km deep, as at ocean ridges'],['#96c8de','Shallow sea'],['#709862','Low land'],['#b28c60','2 km high'],['#fafafc','Over 6 km']]},
  {id:'temperature',name:'Temperature',key:[['#466ec8','-20 °C, yearly mean'],['#96c8eb','-5 °C'],['#c8e1be','5 °C'],['#f5d778','15 °C'],['#eb823c','25 °C']]},
  {id:'precipitation',name:'Rain',key:[['#e1d296','250 mm a year'],['#aacd8c','600 mm'],['#50aa8c','1,200 mm'],['#286eaa','2,500 mm'],['#322878','5,000 mm or more']]},
+ {id:'climate',name:'Climate',key:[['#125c3e','Rainforest'],['#2c8054','Monsoon forest'],['#92b04e','Savanna'],['#de7c4c','Hot desert'],['#e0b28c','Cold desert'],['#e2a83e','Hot steppe'],['#e2d080','Cold steppe'],['#c65c84','Dry summer, mild winter'],['#68b06c','Hot, humid summer'],['#54a8a4','Mild and rainy all year'],['#6e8ece','Cold, snowy winter'],['#5c64a6','Long winter, short summer'],['#aaaeba','Tundra'],['#ecf2f8','Ice']]},
  {id:'rocks',name:'Rock',key:[['#c4807a','Shield: ancient granite'],['#8c70a4','Folded: mountain belts, new and old'],['#ce5234','Volcanic'],['#d6ba74','Sandstone and shale'],['#80b2c4','Limestone'],['#465468','Sea floor']]},
  {id:'people',name:'People',key:[['#3a5454','1 in 3 km²'],['#607e54','3 on each km²'],['#ceba5c','20'],['#e88036','100'],['#c8283c','1,000'],['#faebf5','10,000 or more']]},
  {id:'roads',name:'Roads',key:[['#ff7048','Motorway'],['#fad66e','Main road'],['#80ccff','Railway'],['#92968a','Lane']]},
@@ -296,7 +297,7 @@ function show(m){
  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.generateMipmap(gl.TEXTURE_2D);draw();
 }
 function facts(f){
- $('facts').replaceChildren(...[['Land',num(f.land*100)+'%'],['Surface',num(f.surface/1e6)+' million km²'],['Plates',f.plates],['Highest cell',num(f.highest)+' m'],['Deepest cell',num(-f.deepest)+' m down'],['Average land height',num(f.mean_land)+' m'],['Average temperature',num(f.warmth,1)+' °C'],['Rain on land',num(f.rain)+' mm a year'],['Largest river',num(f.river)+' m³/s'],['Deposits',num(f.deposits)]]
+ $('facts').replaceChildren(...[['Land',num(f.land*100)+'%'],['Surface',num(f.surface/1e6)+' million km²'],['Plates',f.plates],['Highest cell',num(f.highest)+' m'],['Deepest cell',num(-f.deepest)+' m down'],['Average land height',num(f.mean_land)+' m'],['Average temperature',num(f.warmth,1)+' °C'],['Rain on land',num(f.rain)+' mm a year'],['Largest river',num(f.river)+' m³/s'],['Land that drains inland',num(f.inland*100)+'%'],['Deposits',num(f.deposits)]]
  .flatMap(([a,b])=>[['dt',a],['dd',b]]).map(([t,x])=>{const e=document.createElement(t);e.textContent=x;return e}));
 }
 // The finest map takes a minute or more, so a second worker makes it while the
