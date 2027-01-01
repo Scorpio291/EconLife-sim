@@ -245,7 +245,7 @@ const tileSize=n=>{const km=planetKm()*Math.PI/2/256/2**n;return km<1?num(Math.r
 $('clear').addEventListener('click',async()=>{await store.clear();make()});
 function improve(){
  if(!finest||finer||!planet?.opened)return;
- background('Making the finest map. This takes a minute or more; you can look around meanwhile.');
+ background('Making the finest map. This takes a few minutes, and then it is stored too. You can look around meanwhile.');
  finer=true;const mine=seed;
  planet.replace(asked(5),hands()).then(ok=>{if(ok)background('This is the finest map.');else if(mine===seed)finer=false},()=>{finer=false;background('The finest map did not fit on this device.')});
 }

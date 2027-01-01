@@ -5,7 +5,11 @@ const ready = createGenerator();
 const folder = '/planet';
 let g, canvas, pen;
 
-const run = (name, types = [], values = [], result = 'number') => g.ccall(name, result, types, values);
+// Numbers are counts and addresses; above 2 GB an address would come back negative.
+const run = (name, types = [], values = [], result = 'number') => {
+  const r = g.ccall(name, result, types, values);
+  return result === 'number' ? r >>> 0 : r;
+};
 const text = () => run('wg_text', [], [], 'string');
 const must = ok => { if (!ok) throw new Error(text()); return ok };
 
