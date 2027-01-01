@@ -1,44 +1,103 @@
-// Runs the generator off the page's own thread. The page stops this worker and
-// starts another when a new planet is asked for before the last one is done.
+// Runs the generator off the page's own thread. One worker makes a planet and hands it
+// over as files; the others open those files and draw tiles of it.
 importScripts('generator.js');
 const ready = createGenerator();
-onmessage = async ({data}) => {
-  let g;
-  try {
-    g = await ready;
-    if (data.spec) {
-      if (!g.ccall('wg_generate', 'number', ['string'], [data.spec]))
-        throw new Error(g.ccall('wg_text', 'string'));
-      if (!data.helper) {
-        const summary = JSON.parse(g.ccall('wg_text', 'string'));
-        const from = g.ccall('wg_deposits', 'number') / 4;
-        const deposits = new Float32Array(g.HEAPU8.buffer).slice(from, from + summary.deposits * 6);
-        const types = g.ccall('wg_deposit_types', 'string');
-        postMessage({id: data.id, final: data.final, summary, deposits, types}, [deposits.buffer]);
-      }
-    }
-    if (data.period !== undefined) {
-      const zones = JSON.parse(g.ccall('wg_enchant', 'string', ['number'], [data.magic ? 1 : 0]));
-      if (!g.ccall('wg_settle', 'number', ['string'], [data.period])) throw new Error(g.ccall('wg_text', 'string'));
-      if (!data.helper && !data.quiet) postMessage({id: data.id, final: data.final, zones, people: JSON.parse(g.ccall('wg_text', 'string')) || {cities: []}});
-      if (!data.layer && !data.helper) return;
-    }
-    if (data.helper) return postMessage({id: data.id, helper: true});
-    if (data.view) {
-      const v = data.view;
-      const from = g.ccall('wg_view', 'number', ['string', 'number', 'number', 'number', 'number', 'number', 'number', 'number'],
-        [data.layer, v.lat, v.lon, v.half, v.w, v.h, v.top, v.rows]);
-      if (!from) throw new Error(g.ccall('wg_text', 'string'));
-      const rgb = g.HEAPU8.slice(from, from + v.w * v.rows * 3);
-      // Villages are looked up only when the view is small enough to show them.
-      const places = v.coarse && v.villages && JSON.parse(g.ccall('wg_places', 'string', ['number', 'number', 'number'], [v.lat, v.lon, v.half]));
-      return postMessage({id: data.id, layer: data.layer, view: v, shot: data.shot, rgb, places}, [rgb.buffer]);
-    }
-    const at = g.ccall('wg_map', 'number', ['string', 'number'], [data.layer, data.width]);
-    if (!at) throw new Error(g.ccall('wg_text', 'string'));
-    const rgb = g.HEAPU8.slice(at, at + data.width * data.width / 2 * 3);
-    postMessage({id: data.id, final: data.final, layer: data.layer, width: data.width, rgb}, [rgb.buffer]);
-  } catch (e) {
-    postMessage({id: data.id, error: String(e && e.message || e)});
+const folder = '/planet';
+let g, canvas, pen;
+
+const run = (name, types = [], values = [], result = 'number') => g.ccall(name, result, types, values);
+const text = () => run('wg_text', [], [], 'string');
+const must = ok => { if (!ok) throw new Error(text()); return ok };
+
+function summary() {
+  const planet = JSON.parse(text());
+  const from = run('wg_deposits') / 4;
+  return {
+    summary: planet,
+    deposits: new Float32Array(g.HEAPU8.buffer).slice(from, from + planet.deposits * 6),
+    types: run('wg_deposit_types', [], [], 'string')
+  };
+}
+
+// The planet's files, taken out of the module's memory.
+function take(at = folder, out = {}) {
+  for (const name of g.FS.readdir(at)) {
+    if (name === '.' || name === '..') continue;
+    const path = at + '/' + name;
+    if (g.FS.isDir(g.FS.stat(path).mode)) { take(path, out); continue }
+    out[path] = new Blob([g.FS.readFile(path)]);
+    g.FS.unlink(path);
   }
+  return out;
+}
+async function put(files) {
+  for (const [path, blob] of Object.entries(files)) {
+    g.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+    g.FS.writeFile(path, new Uint8Array(await blob.arrayBuffer()), {canOwn: true});
+  }
+}
+
+// People and magic: from stored bytes, or worked out here if there are none.
+function inhabit({period, magic, bytes}) {
+  const zones = JSON.parse(run('wg_enchant', ['number'], [magic ? 1 : 0], 'string'));
+  if (bytes && period) {
+    const to = run('wg_people_bytes', ['number'], [bytes.length]); // may move HEAPU8
+    g.HEAPU8.set(bytes, to);
+    must(run('wg_open_people', ['string'], [period]));
+  } else must(run('wg_settle', ['string'], [period]));
+  const people = JSON.parse(text()) || {cities: []};
+  if (!bytes) {
+    const size = run('wg_save_people'), from = run('wg_people_bytes', ['number'], [0]);
+    bytes = g.HEAPU8.slice(from, from + size);
+  }
+  return {zones, people, bytes};
+}
+
+async function tile({layer, face, level, x, y, width, land}) {
+  if (land && !run('wg_land', ['number', 'number', 'number'], [land.lat, land.lon, level])) return {skip: true};
+  const from = must(run('wg_tile', ['string', 'number', 'number', 'number', 'number', 'number'], [layer, face, level, x, y, width]));
+  const pixels = new ImageData(new Uint8ClampedArray(g.HEAPU8.slice(from, from + width * width * 4).buffer), width);
+  if (typeof OffscreenCanvas === 'undefined') return {pixels};
+  canvas ??= new OffscreenCanvas(width, width);
+  pen ??= canvas.getContext('2d');
+  if (!pen) return {pixels};
+  pen.putImageData(pixels, 0, 0);
+  return {blob: await canvas.convertToBlob({type: 'image/webp', quality: .92})};
+}
+
+const jobs = {
+  // A quick look at the planet on a coarse grid, before the real one is done.
+  sketch({spec, layer, width}) {
+    must(run('wg_generate', ['string'], [spec]));
+    const from = must(run('wg_map', ['string', 'number'], [layer, width]));
+    return {width, rgb: g.HEAPU8.slice(from, from + width * width / 2 * 3)};
+  },
+  make({spec}) {
+    must(run('wg_generate', ['string'], [spec]));
+    const about = summary();
+    must(run('wg_save'));
+    return {...about, files: take()};
+  },
+  async open({files}) {
+    await put(files);
+    try { must(run('wg_open')); return summary() } finally { take() }
+  },
+  inhabit,
+  tile,
+  places({lat, lon, half}) {
+    return {list: JSON.parse(run('wg_places', ['number', 'number', 'number'], [lat, lon, half], 'string'))};
+  }
+};
+
+// One job after the other, in the order they came.
+let last = Promise.resolve();
+onmessage = ({data}) => {
+  last = last.then(async () => {
+    try {
+      g ??= await ready;
+      postMessage({id: data.id, ...await jobs[data.job](data)});
+    } catch (e) {
+      postMessage({id: data.id, error: String(e && e.message || e)});
+    }
+  });
 };

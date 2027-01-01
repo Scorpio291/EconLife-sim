@@ -206,6 +206,23 @@ Zones don't move or change with time, and the same ones are there in every perio
 settings. `viewer/build.sh` builds it with Emscripten; see the top of that file.
 It is a tool for looking at planets, not part of any game.
 
+A planet is made once. The page keeps its atlas and people as files in the browser
+(IndexedDB, `viewer/store.js`), so it opens in about a second the next time. The map
+is drawn from square tiles (`render_tile` in `include/worldgen/map_image.h`,
+`viewer/globe.js`), and a tile is also kept once it is made. Tiles are made by several
+workers in this order:
+
+1. what is in view, or what a zoom or a flight will end at, coarse before fine;
+2. the ground around the view, and one step in and out;
+3. the largest towns and magic zones, at the distance their buttons fly to;
+4. the whole planet down to about 2.4 km a pixel, then its land down to 600 m.
+
+Moving never waits for a tile: until it is there, a coarser one is shown in its place.
+The finest tiles are 0.6 m a pixel. They are made only around where someone looks,
+because a whole planet of them would be about a thousand million million pixels. The
+four most recently used planets are kept (two on phones), and a planet made by another
+build of the generator is dropped. Any other program can keep tiles the same way.
+
 ## Settings
 
 | Setting | Default | Effect |

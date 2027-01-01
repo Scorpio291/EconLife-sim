@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include "worldgen/generator.h"
@@ -126,4 +127,57 @@ TEST_CASE("worldgen: a view shows the ground below it", "[worldgen]") {
     view.half_width = 1.0;
     view.latitude_deg = std::numeric_limits<double>::quiet_NaN();
     REQUIRE_THROWS_AS(render_view(terrain, MapLayer::elevation, view), WorldGenError);
+}
+
+TEST_CASE("worldgen: map tiles lie where they say and fit together", "[worldgen]") {
+    const WorldAtlas atlas = planet(5);
+    const Terrain terrain(atlas);
+    constexpr double pi = 3.14159265358979323846;
+    // The sides as map_image.h gives them: out, right and up.
+    constexpr double sides[6][3][3] = {
+        {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}},   {{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}},
+        {{-1, 0, 0}, {0, -1, 0}, {0, 0, 1}}, {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}},
+        {{0, 0, 1}, {0, 1, 0}, {-1, 0, 0}},  {{0, 0, -1}, {0, 1, 0}, {1, 0, 0}}};
+    for (uint32_t face = 0; face < 6; ++face) {
+        for (const auto& [x, y] : {std::pair{1u, 6u}, {5u, 2u}}) {
+            const Tile tile{face, 3, x, y, 17};
+            const double a = std::tan(((x + 0.5) / 8.0 - 0.5) * pi / 2);
+            const double b = std::tan((0.5 - (y + 0.5) / 8.0) * pi / 2);
+            double d[3];
+            for (int k = 0; k < 3; ++k)
+                d[k] = (sides[face][0][k] + a * sides[face][1][k] + b * sides[face][2][k]) /
+                       std::sqrt(1 + a * a + b * b);
+            View view;
+            view.latitude_deg = std::asin(d[2]) * 180.0 / pi;
+            view.longitude_deg = std::atan2(d[1], d[0]) * 180.0 / pi;
+            view.width = view.height = 17;
+            view.half_width = 0.1;
+            // The pixel in the middle is the same place in both.
+            const size_t middle = (8 * 17 + 8) * 3;
+            const MapImage square = render_tile(terrain, MapLayer::plates, tile);
+            const MapImage above = render_view(terrain, MapLayer::plates, view);
+            for (size_t k = middle; k < middle + 3; ++k)
+                REQUIRE(square.rgb[k] == above.rgb[k]);
+        }
+    }
+
+    // Four tiles make the tile above them at twice the size, seams and all.
+    for (const MapLayer layer : {MapLayer::natural, MapLayer::elevation}) {
+        const MapImage whole = render_tile(terrain, layer, {2, 4, 9, 5, 64});
+        for (uint32_t quarter = 0; quarter < 4; ++quarter) {
+            const uint32_t right = quarter % 2, down = quarter / 2;
+            const MapImage part = render_tile(terrain, layer, {2, 5, 18 + right, 10 + down, 32});
+            for (uint32_t row = 0; row < 32; ++row) {
+                const auto from = whole.rgb.begin() + ((row + 32 * down) * 64 + 32 * right) * 3;
+                REQUIRE(std::equal(from, from + 32 * 3, part.rgb.begin() + row * 32 * 3));
+            }
+        }
+    }
+
+    const MapLayer layer = MapLayer::elevation;
+    REQUIRE_THROWS_AS(render_tile(terrain, layer, {6, 0, 0, 0, 32}), WorldGenError);
+    REQUIRE_THROWS_AS(render_tile(terrain, layer, {0, 2, 4, 0, 32}), WorldGenError);
+    REQUIRE_THROWS_AS(render_tile(terrain, layer, {0, 2, 0, 4, 32}), WorldGenError);
+    REQUIRE_THROWS_AS(render_tile(terrain, layer, {0, 21, 0, 0, 32}), WorldGenError);
+    REQUIRE_THROWS_AS(render_tile(terrain, layer, {0, 0, 0, 0, 0}), WorldGenError);
 }
