@@ -102,7 +102,8 @@ TEST_CASE("worldgen: the ground has no steps between cells", "[worldgen]") {
 TEST_CASE("worldgen: valleys have no steps, whatever was asked before", "[worldgen]") {
     const WorldAtlas atlas = planet(9);
     const Terrain terrain(atlas), again(atlas);
-    // Points 10 m apart with every detail there is. Nothing is steeper than two in one.
+    // Points 10 m apart with every detail there is. Cliffs are fine, breaks are not: between
+    // two points ever closer together a cliff rises ever less, and a break as much as before.
     const double step = 0.01 / atlas.spec.planet.radius_km * 180.0 / 3.14159265;
     for (double start = -56.0; start < 60.0; start += 13.0) {
         for (const double lng : {20.0, 110.0, -70.0}) {
@@ -111,7 +112,23 @@ TEST_CASE("worldgen: valleys have no steps, whatever was asked before", "[worldg
                 const GroundPoint now = terrain.at(start + k * step, lng, 0.01, before.cell);
                 if (now.water == Water::none && before.water == Water::none) {
                     CAPTURE(start, lng, k);
-                    REQUIRE(std::abs(now.elevation_m - before.elevation_m) < 20.0);
+                    if (std::abs(now.elevation_m - before.elevation_m) > 5.0) {
+                        double low = start + (k - 1) * step, high = start + k * step;
+                        double at_low = before.elevation_m, at_high = now.elevation_m;
+                        for (int half = 0; half < 10; ++half) {
+                            const double middle = 0.5 * (low + high);
+                            const double there =
+                                terrain.at(middle, lng, 0.01, before.cell).elevation_m;
+                            if (std::abs(there - at_low) > std::abs(at_high - there)) {
+                                high = middle;
+                                at_high = there;
+                            } else {
+                                low = middle;
+                                at_low = there;
+                            }
+                        }
+                        REQUIRE(std::abs(at_high - at_low) < 0.5);  // over one centimetre
+                    }
                 }
                 before = now;
             }

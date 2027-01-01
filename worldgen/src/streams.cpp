@@ -28,7 +28,8 @@ constexpr double kUneven = 1.2;
 // How far up the land that a stream drains is counted.
 constexpr int kStepsUp = 3;
 
-// The sides of a valley steeper than this slide into it.
+// How steep the sides of one size of valley may become. Valleys of several sizes add up to
+// cliffs, as in real mountains.
 constexpr double kSteepest = 0.7;
 
 constexpr std::size_t kKeptPoints = 8192, kKeptHomes = 2048;
@@ -277,33 +278,52 @@ class Finder {
         return cells;
     }
 
-    Bed bed(H3Index cell) {
-        if (const Bed* const known = kept_.beds.find(cell))
-            return *known;
+    // How deep a stream would cut here if it ran nowhere.
+    Bed cut(H3Index cell) {
         const Point here = point(cell);
         Bed out;
         out.cell = cell;
         out.cells = drained(cell, kStepsUp);
         if (here.above_m <= 0.0) {
             out.height_m = here.height_m - here.above_m;  // at the level of the water there
-        } else {
-            // The more land a stream drains, the wider the country it has shaped: depth follows
-            // the width of its basin just as the height of hills follows their width.
-            const double sides = kSteepest * level_.reach_km * 1000.0;
-            const double wanted = here.relief_m * level_.relief * kHeadwater *
-                                  hill_height(level_.apart_km * std::sqrt(out.cells)) /
-                                  hill_height(level_.apart_km);
-            const double depth = wanted / std::hypot(1.0, wanted / sides);
-            // No stream cuts below the water it runs to.
-            const double room = here.above_m;
-            out.height_m = here.height_m + room * std::expm1(-depth / room);
+            return out;
         }
-        // Water does not run uphill: a bed lies no lower than the next one down. The way ends at
-        // the latest where it meets a coarser stream or the sea, as every point is lower.
-        const H3Index down = here.joined ? 0 : link(cell).down;
-        if (down != 0)
-            out.height_m = std::max(out.height_m, bed(down).height_m);
-        return kept_.beds.keep(std::move(out));
+        // The more land a stream drains, the wider the country it has shaped: depth follows
+        // the width of its basin just as the height of hills follows their width.
+        const double sides = kSteepest * level_.reach_km * 1000.0;
+        const double wanted = here.relief_m * level_.relief * kHeadwater *
+                              hill_height(level_.apart_km * std::sqrt(out.cells)) /
+                              hill_height(level_.apart_km);
+        const double depth = wanted / std::hypot(1.0, wanted / sides);
+        // No stream cuts below the water it runs to.
+        const double room = here.above_m;
+        out.height_m = here.height_m + room * std::expm1(-depth / room);
+        return out;
+    }
+
+    // Water does not run uphill: a bed lies no lower than the next one down. So the way down
+    // comes first, to where the stream ends, meets a coarser one or is known. It ends, as
+    // every point lies lower than the one before.
+    Bed bed(H3Index cell) {
+        if (const Bed* const known = kept_.beds.find(cell))
+            return *known;
+        std::vector<Bed> way;
+        double next_m = -1.0e9;
+        for (H3Index c = cell; c != 0;) {
+            if (const Bed* const known = kept_.beds.find(c)) {
+                next_m = known->height_m;
+                break;
+            }
+            way.push_back(cut(c));
+            const Link here = link(c);
+            c = here.joined ? 0 : here.down;
+        }
+        for (std::size_t k = way.size(); k-- > 0;) {
+            way[k].height_m = std::max(way[k].height_m, next_m);
+            next_m = way[k].height_m;
+            kept_.beds.keep(Bed(way[k]));
+        }
+        return way.front();
     }
 
     KeptLevel& kept_;
