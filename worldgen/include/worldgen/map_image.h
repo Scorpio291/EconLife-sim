@@ -65,6 +65,26 @@ struct View {
 };
 MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view,
                      const Layers& on = {});
+
+// A square of the planet, for a map that is made once, kept and put together again. The
+// planet is wrapped in a cube; level 0 is a whole side of it and each level halves the
+// squares. Tiles of one level fit together without a seam. Sides 0 to 3 lie around the
+// equator from 0 E towards the east, 4 is the north and 5 the south. In tile coordinates
+// s and t from 0 to 1, rightwards and down over the whole side, u = tan((s - 0.5) * pi / 2)
+// and v = tan((0.5 - t) * pi / 2), the direction out + u * right + v * up is:
+//   side  out  right  up        side  out  right  up
+//   0     +x   +y     +z        3     -y   +x     +z
+//   1     +y   -x     +z        4     +z   +y     -x
+//   2     -x   -y     +z        5     -z   +y     +x
+struct Tile {
+    uint32_t face = 0;
+    uint32_t level = 0;
+    uint32_t x = 0;
+    uint32_t y = 0;
+    uint32_t width = 256;  // pixels, and as many rows
+};
+MapImage render_tile(const Terrain& terrain, MapLayer layer, const Tile& tile,
+                     const Layers& on = {});
 void write_png(const MapImage& image, const std::string& file);
 
 }  // namespace worldgen
