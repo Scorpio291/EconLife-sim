@@ -39,8 +39,8 @@ constexpr double kBedLeaksMmDay = 100.0;
 // Half of what runs off goes through the ground first and takes three months
 // (Beck and others 2013 find 0.3 to 0.8 of rivers' flow to come that way).
 constexpr double kThroughGround = 0.5;
-constexpr double kGroundMonths = 3.0;
-constexpr double kRiverKmPerMonth = 0.8 * 86.4 * kDaysPerMonth;  // 0.8 m/s
+constexpr double kGroundDays = 3.0 * kDaysPerMonth;
+constexpr double kRiverKmPerDay = 0.8 * 86.4;  // 0.8 m/s
 constexpr double kLakeSwingM = 1.0;  // a lake this much above its rim empties at the flow it had
 
 struct Drainage {
@@ -369,7 +369,7 @@ void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas) {
                                      to_m3s
                                : (1.0 - kThroughGround) * runoff;
         }
-        pass_store(slow, kGroundMonths);
+        pass_store(slow, kGroundDays / climate.month_days);
         double mean = 0.0;
         for (std::size_t m = 0; m < slow.size(); ++m) {
             flow[i][m] += slow[m];
@@ -382,7 +382,7 @@ void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas) {
         // spills, its level makes up for that.
         if (lake && (rim || ends))
             pass_store(flow[i], rim && mean > 0.0 ? lake_km2[i] * 1.0e6 * kLakeSwingM /
-                                                        (mean * 86400.0 * kDaysPerMonth)
+                                                        (mean * 86400.0 * climate.month_days)
                                                   : 0.0);
         if (ends)
             continue;
@@ -396,7 +396,7 @@ void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas) {
                 on[m] = after_crossing(on[m], km, dries + supply.leaks[i]);
             }
         }
-        const double late = std::min(1.0, km / kRiverKmPerMonth);
+        const double late = std::min(1.0, km / (kRiverKmPerDay * climate.month_days));
         for (std::size_t m = 0; m < on.size(); ++m)
             flow[to][m] += (1.0 - late) * on[m] + late * on[(m + kMonths - 1) % kMonths];
     }

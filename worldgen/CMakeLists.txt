@@ -41,6 +41,7 @@ add_library(worldgen STATIC
     src/map_image.cpp
     src/meanders.cpp
     src/network.cpp
+    src/origin.cpp
     src/periods.cpp
     src/places.cpp
     src/plates.cpp
@@ -77,6 +78,7 @@ if(ECONLIFE_BUILD_TESTS)
     # Links the generator alone, which is itself the proof that it stands alone.
     add_executable(worldgen_tests
         tests/made_test.cpp
+        tests/origin_test.cpp
         tests/atlas_test.cpp
         tests/air_test.cpp
         tests/climate_test.cpp

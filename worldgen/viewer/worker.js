@@ -70,6 +70,11 @@ async function tile({layer, face, level, x, y, width, land}) {
 }
 
 const jobs = {
+  // What follows from a planet's causes, without making it.
+  follow({spec}) {
+    must(run('wg_follow', ['string'], [spec]));
+    return JSON.parse(text());
+  },
   // A quick look at the planet on a coarse grid, before the real one is done.
   sketch({spec, layer, width}) {
     must(run('wg_generate', ['string'], [spec]));

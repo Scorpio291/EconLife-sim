@@ -55,7 +55,8 @@ double whirl(const PlanetSpec& planet) {
 }  // namespace
 
 double spin_of(const PlanetSpec& planet) {
-    return (1.0 / planet.day_hours + 1.0 / kYearH) / (1.0 / kEarthDayH + 1.0 / kYearH);
+    return (1.0 / planet.day_hours + 1.0 / (24.0 * planet.year_days)) /
+           (1.0 / kEarthDayH + 1.0 / kYearH);
 }
 
 double lapse_k_per_km(const PlanetSpec& planet) {

@@ -419,11 +419,13 @@ build of the generator is dropped. Any other program can keep tiles the same way
 |---|---|---|
 | `seed` | 1 | Which planet |
 | `base_resolution` | 3 | H3 resolution, 2 to 5. 3 has 41,162 cells and 4 has 288,122 |
+| `origin` | none | What made the planet: see below. The `planet` numbers then follow from it, and only need to be given to overrule one |
 | `planet.radius_km` | 6371 | Size, and so the number of mountain ranges that fit |
 | `planet.surface_gravity_ms2` | 9.81 | Lower gravity carries higher mountains |
 | `planet.axial_tilt_degrees` | 23.44 | How sunlight is shared between equator and poles |
-| `planet.day_hours` | 24 | From noon to noon, 6 to 240. Sets how many belts of wind there are, and how cold the poles get |
+| `planet.day_hours` | 24 | From noon to noon, 4 to 240. Sets how many belts of wind there are, and how cold the poles get |
 | `planet.air_bar` | 1 | Weight of the air on the ground, 0.25 to 4. More or less nitrogen; carbon dioxide stays as on Earth |
+| `planet.year_days` | 365.25 | In Earth's days. A short year leaves less time for summer and winter |
 | `planet.solar_distance_au` | 1 | Sunlight, by the inverse square |
 | `planet.star_luminosity_solar` | 1 | Sunlight |
 | `planet.impact_rate` | 1 | How often comets and asteroids fall, next to Earth. 0 = never |
@@ -435,6 +437,38 @@ build of the generator is dropped. Any other program can keep tiles the same way
 | `resources.richness` | 1 | Scales every tonnage. Never adds or moves a deposit |
 
 A setting that no step reads is an error, never ignored.
+
+### What made the planet
+
+Size, gravity, air, day and year are not free of each other. Give a planet an `origin`, and
+`follow()` in `include/worldgen/origin.h` works them out:
+
+| Cause | Default | What follows |
+|---|---|---|
+| `origin.mass_earths` | 1 | Radius as mass to the power 1/3.7 ([Zeng and others 2016](https://arxiv.org/abs/1512.08827)), gravity from both, and air as gravity squared: gases come with the rock, and weigh more ([Kopparapu and others 2014](https://arxiv.org/abs/1404.5292)) |
+| `origin.sun_mass`, `origin.second_sun_mass` | 1, 0 | Light as mass to the power 3.75, and how long a star burns. Two suns circle each other close together |
+| `origin.distance_au` | 1 | Sunlight, the year by Kepler's law, and how hard the suns brake the planet |
+| `origin.moons` | one, like ours | List of `mass` (the Moon = 1) and `born_at_km` (0 = as near as a moon can gather). They brake the planet, and its lost spin lifts them |
+| `origin.age_gyr` | 4.5 | How long they have done so |
+| `origin.birth_day_hours` | 4.8826 | The day after the last great impact. Fitted so that Earth's is 24 hours now |
+| `origin.air_share` | 1 | Gases for its mass, next to Earth. Chance, as the last |
+
+Seas do most of the braking: tides lag 1/34 behind in all on Earth
+([Barnes 2017](https://arxiv.org/abs/1708.02981)) but 1/280 in its rock
+([Ray and others 2001](https://ntrs.nasa.gov/citations/20000072440)). The rest goes with
+the share of sea, so `surface.land_fraction` changes the day. The lag and the first day are
+chosen so that the Moon and the day come out as they are now. Nothing was fitted to the time
+between, and old layers of mud left by tides check it ([Daher and others
+2021](https://web.stanford.edu/~fringer/publications/daher-etal-jgr-earth-2021.pdf)): days of
+21.9 ± 0.4 hours 650 million years ago and 18.8 ± 1.1 hours 2,450 million years ago, against
+22.4 and 18.0 here.
+
+Some planets are refused, with the reason: too light to keep its air so near the sun
+([Zahnle and Catling 2017](https://arxiv.org/abs/1702.03386)), so near that the seas boil
+away, older than its sun can burn, or braked to a day too long for a map of months.
+
+Left out: the colour of other suns, suns that grow brighter with age, tides in the moon itself,
+moons that change the tilt, and seas whose shape fits the tide better at one time than at another.
 
 ## World files
 

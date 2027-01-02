@@ -246,7 +246,7 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
         }
 
         // Soil and snow.
-        const double days = kDaysPerMonth / kSteps;
+        const double days = seasons.month_days / kSteps;
         for (std::size_t i = 0; i < n; ++i) {
             const double rain =
                 static_cast<double>(full[i]) *
@@ -284,7 +284,7 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
             }
             water.soil_mm[i] = static_cast<float>(soil);
             water.snow_mm[i] = static_cast<float>(snow);
-            water.runoff[m][i] = static_cast<float>(away / kDaysPerMonth);
+            water.runoff[m][i] = static_cast<float>(away / seasons.month_days);
             water.dry[m][i] = static_cast<float>(1.0 - quenched);
         }
         if (m + 1 == kMonths) {
