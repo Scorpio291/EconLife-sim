@@ -180,8 +180,9 @@ double Growth::length_km(std::size_t b) const {
         for (std::size_t i = 0; i < last; ++i)
             sum += std::hypot(x(branch.way[i + 1]) - x(branch.way[i]),
                               y(branch.way[i + 1]) - y(branch.way[i]));
-        last = branch.leaves;
         k = branch.parent;
+        if (k >= 0)
+            last = std::min(branch.leaves, branches_[at(k)].way.size() - 1);
     }
     return sum * km_;
 }
@@ -269,7 +270,8 @@ std::vector<uint8_t> Growth::in_use() const {
                 used[at(here->way[i])] = 1;
             if (here->parent < 0)
                 break;
-            last = here->leaves + 1;
+            // (Waves may have cut the other one back.)
+            last = std::min(here->leaves + 1, branches_[at(here->parent)].way.size());
         }
     }
     return used;
@@ -377,6 +379,7 @@ void Growth::break_out(std::size_t b) {
                 break;
             i = branches_[k].leaves;
             k = static_cast<std::size_t>(branches_[k].parent);
+            i = std::min(i, branches_[k].way.size() - 1);
             continue;
         }
         left -= km_ * std::hypot(x(branches_[k].way[i]) - x(branches_[k].way[i - 1]),
