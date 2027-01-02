@@ -12,6 +12,8 @@ namespace worldgen {
 namespace {
 
 constexpr double kSecondsPerYear = 3.156e7;
+}  // namespace
+
 // Cells on land, each after the one its water runs to.
 std::vector<uint32_t> from_the_mouths_up(const PhysicalLayer& p) {
     const std::size_t n = p.cell.size();
@@ -30,8 +32,6 @@ std::vector<uint32_t> from_the_mouths_up(const PhysicalLayer& p) {
     }
     return order;
 }
-
-}  // namespace
 
 // Layered rock cuts a few times faster than crystalline rock (Stock and Montgomery 1999
 // find far wider ranges). Scarps of the Colorado Plateau wear back by 0.5 to several mm a

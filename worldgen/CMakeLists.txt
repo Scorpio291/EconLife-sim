@@ -43,6 +43,7 @@ add_library(worldgen STATIC
     src/random.cpp
     src/relief.cpp
     src/gorges.cpp
+    src/ice.cpp
     src/rivers.cpp
     src/seasons.cpp
     src/spec_io.cpp
@@ -75,6 +76,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/earth_test.cpp
         tests/geology_test.cpp
         tests/gorge_test.cpp
+        tests/ice_test.cpp
         tests/habitation_test.cpp
         tests/magic_test.cpp
         tests/network_test.cpp

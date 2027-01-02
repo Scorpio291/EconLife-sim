@@ -128,7 +128,8 @@ TEST_CASE("worldgen: a gorge lies as deep in the ground as its river has cut", "
     int seen = 0;
     double ratio = 0.0;
     for (std::size_t i = 0; i < atlas.cell_count() && seen < 40; ++i) {
-        if (p.gorge_depth_m[i] < 300.0F || p.discharge_m3s[i] < 200.0F)
+        // Where ice has dug deeper than the river, its trough has taken the gorge away.
+        if (p.gorge_depth_m[i] < 300.0F || p.discharge_m3s[i] < 200.0F || p.trough_bed_m[i] > 0.0F)
             continue;
         // Look for the water near the middle of the cell.
         const auto lat = static_cast<double>(p.latitude_deg[i]);
@@ -164,6 +165,9 @@ TEST_CASE("worldgen: layered rock makes cliffs and benches", "[worldgen]") {
     spec.base_resolution = 4;
     WorldAtlas layered = generate(spec);
     PhysicalLayer& p = layered.physical;
+    // Without the troughs of ice, whose smooth walls have no layers.
+    for (std::vector<float>* column : {&p.trough_depth_m, &p.trough_bed_m, &p.trough_water_m})
+        std::fill(column->begin(), column->end(), 0.0F);
     // The same dry land twice: once of layers, once of rock without any.
     std::vector<std::size_t> dry;
     for (std::size_t i = 0; i < layered.cell_count(); ++i) {

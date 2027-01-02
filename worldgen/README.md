@@ -38,7 +38,7 @@ Then, as often as you like, on the same planet:
 | Routes | The way over the real ground, with bridges, and lanes to every village | `src/ways.cpp` |
 | Close up | Fields, streets, blocks, houses and parks, only as a picture | `src/town_picture.cpp` |
 
-Not here yet: ice sheets that move, and soils.
+Not here yet: soils.
 
 ## Use
 
@@ -67,6 +67,7 @@ a smooth surface through the atlas cells and adds what is smaller than a cell:
 - valleys along the atlas's own rivers, with width and depth from their flow;
 - fractal hills;
 - gorges, where a river has cut down through land that was rising (see below);
+- troughs that ice has carved, with fjords and long lakes in them (see below);
 - small valleys, down to about a hundred metres wide, that branch, join and run into those
   rivers, with brooks in the larger ones (`src/streams.h`).
 
@@ -105,6 +106,37 @@ Real valleys were used as a check, not as a model to copy: seven gorges, from th
 Grand Canyon and Colca, are 200 to 1700 m deep and 6 to 12 km from rim to rim.
 
 Lakes do not yet empty when a river cuts through their rim.
+
+### Ice ages, fjords and long lakes
+
+No fjord is placed. `src/ice.cpp` follows nine ice ages of 100,000 years, as Earth has had
+them, and ice carves what its own weight and the weather lead it to:
+
+- **A colder climate.** The climate is worked out once more, 6.1 K colder and with the axis
+  leaning 1.2 degrees less (Tierney and others 2020), and then again with the ice in place,
+  which is high and white. The sea falls by 130 m.
+- **Ice that flows.** Snow that outlasts the summer piles up and flows by Glen's law, half of
+  it by sliding. It melts where it gets warm and breaks up in deep water, and the ground
+  sinks under it.
+- **Ice that carves.** Sliding ice wears its bed by 1e-4 m a year times its speed, in m a year,
+  to the power 0.65 (Cook and others 2020), divided by 3.5, as today's shrinking glaciers wear
+  that much faster than over a whole ice age (Koppes 2007). Ice frozen to the ground wears
+  nothing. Weak rock gives more.
+- **Water that stands.** Ice can dig below the sea and below the ground farther down, as long
+  as its bed climbs no more than 1.45 times as steeply as its surface falls (Hooke 1991). The
+  sea and the rivers then fill the trough: a fjord, or a long lake.
+
+A lesser glacier carves less, so its trough ends high on the wall of the larger one. The atlas
+keeps the thickest ice (`ice_age_ice_m`) and, along the cell's river, the trough and its water
+(`trough_depth_m`, `trough_bed_m`, `trough_water_m`).
+
+On Earth's own map, at resolution 3, Antarctica gets 30 million km3 of ice (27 today) and the
+whole planet 80, where estimates for the last ice age are 75 to 82. Eastern Siberia gets too
+much ice, southern Canada and Scandinavia too little, and the Alps none, as a cell is wider
+than they are. Fjords come out some hundreds of metres deep, and a few 3,000 to 4,000 m, where
+Earth's deepest are about 2,000 and the deepest trough under Antarctica's ice 3,500.
+
+Not here yet: what the ice leaves behind, such as moraines, and land that still rises after it.
 
 The `natural` map colours the ground by climate and slope. Its woods and trees are
 part of the picture and are not stored either.
@@ -329,8 +361,8 @@ Sahel and the American Midwest too dry. With ERA5's own winds and warmth the rai
 out nearly right everywhere, so the fault lies in the winds: where one place differs from
 another at the same latitude, the model catches little of it. Siberia's winters are not
 cold enough (-15 C for Yakutsk in January, where Earth has -37), and Norway's are too
-cold. Land at the poles without mountains can be free of ice, because ice sheets do not
-grow in height here.
+cold. Land at the poles without mountains can be free of ice, because today's
+climate does not know of ice left from an ice age.
 
 Six new planets with Earth's settings (seeds 1 to 6, resolution 4) get 840 to 990 mm of
 rain on land. Desert and steppe cover 16 to 35% of the land, 9 to 24% drains inland, and
@@ -361,7 +393,8 @@ Congo 41,000.
 - Different resolutions of one seed are not the same planet in every detail: a
   finer grid can open or close a strait.
 - The climate is held against Earth's own; see "How close to Earth". It is a model of
-  the average year. There are no weather, droughts, El Niño or ice ages.
+  the average year. There are no weather, droughts or El Niño.
+- Ice ages have shaped the ground, but every period has today's climate and sea level.
 - The continents have not drifted: rock laid down long ago is placed by today's
   coasts and mountains. Coal and limestone don't show where the tropics once were.
 - A finer grid of one seed moves some deposits, because it moves some coasts and

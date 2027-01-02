@@ -60,7 +60,8 @@ Traces build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
 void build_insolation(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
 
 // Fills the climate columns. Reads elevation and insolation.
-Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
+Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas,
+                      double cooler_k = 0.0);
 
 // Lowers elevation where rivers cut and fills hollows with what they carry.
 void cut_valleys(const Grid& grid, const Climate& climate, WorldAtlas& atlas);
@@ -73,8 +74,15 @@ void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas);
 void build_geology(const WorldSpec& spec, const Grid& grid, const Traces& traces,
                    WorldAtlas& atlas);
 
+// Cells, each after the one its water runs to.
+std::vector<uint32_t> from_the_mouths_up(const PhysicalLayer& layer);
+
 // Lets rivers cut down through land that has risen of late: fills the gorge columns.
 void cut_gorges(const Grid& grid, const Traces& traces, WorldAtlas& atlas);
+
+// Follows the ice ages and what ice has carved: fills the ice and trough columns. Takes the
+// climate of today.
+void carve_ice(const WorldSpec& spec, const Grid& grid, const Climate& warm, WorldAtlas& atlas);
 
 // Whether a type can form in a cell: the only rule for where deposits may lie.
 bool can_form(const DepositType& type, const WorldSpec& spec, const PhysicalLayer& layer,

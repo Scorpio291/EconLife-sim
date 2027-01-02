@@ -15,7 +15,7 @@
 
 namespace worldgen {
 
-inline constexpr uint32_t kAtlasSchemaVersion = 5;
+inline constexpr uint32_t kAtlasSchemaVersion = 6;
 
 // Stored values: append new ones at the end, never renumber.
 enum class CrustType : uint8_t { oceanic = 0, continental = 1 };
@@ -106,6 +106,14 @@ struct PhysicalLayer {
     // rim on either side. Cuts too old to show as such are part of elevation_m.
     std::vector<float> gorge_depth_m;
     std::vector<float> gorge_side_km;
+    // Mean thickness of the ice at the height of an ice age.
+    std::vector<float> ice_age_ice_m;
+    // The trough that ice has carved along the cell's river, below water_level_m: how deep a
+    // parabola of its width would be, how deep its bed lies, and the height of the water
+    // where it leaves the cell, in a lake or an arm of the sea if that is above the bed.
+    std::vector<float> trough_depth_m;
+    std::vector<float> trough_bed_m;
+    std::vector<float> trough_water_m;
 };
 
 // Entry i of every column describes one deposit.

@@ -22,6 +22,26 @@ WorldAtlas planet(uint64_t seed, int resolution = 3) {
     return generate(spec);
 }
 
+// The height difference over a break between two points, if there is one: between points ever
+// closer together a slope rises ever less, and a break as much as before.
+double break_between(const Terrain& terrain, double low, double high, double lng, double spacing_km,
+                     uint32_t near) {
+    double at_low = terrain.at(low, lng, spacing_km, near).elevation_m;
+    double at_high = terrain.at(high, lng, spacing_km, near).elevation_m;
+    for (int half = 0; half < 14; ++half) {
+        const double middle = 0.5 * (low + high);
+        const double there = terrain.at(middle, lng, spacing_km, near).elevation_m;
+        if (std::abs(there - at_low) > std::abs(at_high - there)) {
+            high = middle;
+            at_high = there;
+        } else {
+            low = middle;
+            at_low = there;
+        }
+    }
+    return std::abs(at_high - at_low);
+}
+
 // Root mean square height difference over a distance, on lines across the planet.
 double swing(const Terrain& terrain, double apart_km, double spacing_km) {
     const double step = apart_km / terrain.atlas().spec.planet.radius_km * 180.0 / 3.14159265;
@@ -86,14 +106,17 @@ TEST_CASE("worldgen: zooming in keeps the planet and adds smaller hills", "[worl
 TEST_CASE("worldgen: the ground has no steps between cells", "[worldgen]") {
     const WorldAtlas atlas = planet(9);
     const Terrain terrain(atlas);
-    // Without detail, over points 100 m apart, height moves by a few metres only.
+    // Without detail, over points 100 m apart, height moves by a few metres only, or by a
+    // slope: ice leaves walls steeper than that. (A river has banks.)
     const double none = 10.0 * terrain.cell_spacing_km();
     const double step = 0.1 / atlas.spec.planet.radius_km * 180.0 / 3.14159265;
     for (double start = -70.0; start < 70.0; start += 9.0) {
-        double before = terrain.at(start, 20.0, none).elevation_m;
+        GroundPoint before = terrain.at(start, 20.0, none);
         for (int k = 1; k <= 4000; ++k) {
-            const double now = terrain.at(start + k * step, 20.0, none).elevation_m;
-            REQUIRE(std::abs(now - before) < 25.0);
+            const GroundPoint now = terrain.at(start + k * step, 20.0, none);
+            if (now.water == before.water && std::abs(now.elevation_m - before.elevation_m) > 25.0)
+                REQUIRE(break_between(terrain, start + (k - 1) * step, start + k * step, 20.0, none,
+                                      before.cell) < 0.5);
             before = now;
         }
     }
@@ -113,21 +136,8 @@ TEST_CASE("worldgen: valleys have no steps, whatever was asked before", "[worldg
                 if (now.water == Water::none && before.water == Water::none) {
                     CAPTURE(start, lng, k);
                     if (std::abs(now.elevation_m - before.elevation_m) > 5.0) {
-                        double low = start + (k - 1) * step, high = start + k * step;
-                        double at_low = before.elevation_m, at_high = now.elevation_m;
-                        for (int half = 0; half < 10; ++half) {
-                            const double middle = 0.5 * (low + high);
-                            const double there =
-                                terrain.at(middle, lng, 0.01, before.cell).elevation_m;
-                            if (std::abs(there - at_low) > std::abs(at_high - there)) {
-                                high = middle;
-                                at_high = there;
-                            } else {
-                                low = middle;
-                                at_low = there;
-                            }
-                        }
-                        REQUIRE(std::abs(at_high - at_low) < 0.5);  // over one centimetre
+                        REQUIRE(break_between(terrain, start + (k - 1) * step, start + k * step,
+                                              lng, 0.01, before.cell) < 0.5);
                     }
                 }
                 before = now;
