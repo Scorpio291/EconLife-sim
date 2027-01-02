@@ -21,7 +21,7 @@ constexpr int kSteps = 6000, kLooks = 5;      // looks for cuts once in so many 
 constexpr double kCutsAt = 1.3;  // widths between two bends when the river cuts through
 constexpr double kLongestLoop = 100.0;
 constexpr double kSharpest = 1.5;  // the least radius of a bend, in widths (Hickin and Nanson)
-constexpr int kEvens = 300;
+constexpr int kEvens = 2000;
 constexpr double kPlugs = 1.6;        // an oxbow lake is filled up this near to the river
 constexpr int kSiltsUp = 900;         // steps
 constexpr std::size_t kShortest = 8;  // points of an oxbow lake worth showing
@@ -231,18 +231,27 @@ Meanders::Meanders(const MeanderLayer& layer) {
         return static_cast<double>(layer.x[static_cast<std::size_t>(i - around * count)]) +
                static_cast<double>(around) * kMeanderLength;
     };
-    // The middle of the bends around: a mean along the river, weighted like a hill.
-    constexpr std::ptrdiff_t kAround = 90;
-    for (std::size_t i = 0; i < n; ++i) {
-        double sum = 0.0, weight = 0.0;
-        for (std::ptrdiff_t k = -kAround; k <= kAround; ++k) {
-            const double t = static_cast<double>(k) / (kAround + 1);
-            const double w = (1.0 - t * t) * (1.0 - t * t);
-            sum += w * x_of(static_cast<std::ptrdiff_t>(i) + k);
-            weight += w;
+    // The middle of the bends around: a mean along the river, weighted like a hill. It must never
+    // run back up the valley, or a river with little room, whose bends lie close to it, would turn
+    // on the spot there. So where loops are long, the mean takes in more of the river.
+    for (std::ptrdiff_t around = 90;; around *= 2) {
+        river_.clear();
+        bool back = false;
+        for (std::size_t i = 0; i < n; ++i) {
+            double sum = 0.0, weight = 0.0;
+            for (std::ptrdiff_t k = -around; k <= around; ++k) {
+                const double t = static_cast<double>(k) / static_cast<double>(around + 1);
+                const double w = (1.0 - t * t) * (1.0 - t * t);
+                sum += w * x_of(static_cast<std::ptrdiff_t>(i) + k);
+                weight += w;
+            }
+            const double middle = sum / weight;
+            back = back || (i > 0 && middle < river_.back().middle);
+            river_.push_back({middle, x_of(static_cast<std::ptrdiff_t>(i)) - middle,
+                              static_cast<double>(layer.y[i])});
         }
-        const double middle = sum / weight, out_s = x_of(static_cast<std::ptrdiff_t>(i)) - middle;
-        river_.push_back({middle, out_s, static_cast<double>(layer.y[i])});
+        if (!back || 4 * around > static_cast<std::ptrdiff_t>(n))
+            break;
     }
     shape_bends();
     // By whole widths from the first point's middle: the first point that has come as far.
@@ -367,7 +376,7 @@ Meanders::Offset Meanders::placed(std::ptrdiff_t i, double wound) const {
 bool Meanders::lost(std::ptrdiff_t i, double wound) const {
     const auto n = static_cast<std::ptrdiff_t>(river_.size());
     const int cut_off = river_[static_cast<std::size_t>(((i % n) + n) % n)].cut_off;
-    return cut_off > 0 && cut_off >= wound * kGrown;
+    return cut_off > 0 && cut_off > wound * kGrown;
 }
 
 Meanders::Offset Meanders::from_river(double s, double d, double wound) const {
@@ -409,6 +418,28 @@ Meanders::Offset Meanders::at(double s, double wound) const {
     while (lost(i, wound))
         ++i;
     return placed(i, wound);
+}
+
+double Meanders::sharpest(double wound) const {
+    std::vector<Spot> way;
+    for (std::ptrdiff_t i = 0; i < 2 * static_cast<std::ptrdiff_t>(river_.size()); ++i) {
+        if (lost(i, wound))
+            continue;
+        const Offset p = placed(i, wound);
+        // Bends that are only just cut off leave their ends closer together than others.
+        if (way.empty() || size_of({p.s - way.back().x, p.d - way.back().y}) > 0.5 * kApart)
+            way.push_back({p.s, p.d});
+    }
+    double least = 1.0e9;
+    for (std::size_t i = 2; i + 2 < way.size(); ++i) {
+        const Spot a{way[i].x - way[i - 2].x, way[i].y - way[i - 2].y};
+        const Spot b{way[i + 2].x - way[i].x, way[i + 2].y - way[i].y};
+        const double turns = 2.0 * std::abs(a.x * b.y - a.y * b.x);
+        const double all = size_of(a) * size_of(b) * size_of({a.x + b.x, a.y + b.y});
+        // Back the way that it came is the sharpest of all.
+        least = std::min(least, a.x * b.x + a.y * b.y <= 0.0 ? 0.0 : all / std::max(1e-12, turns));
+    }
+    return least;
 }
 
 Meanders::Offset Meanders::bend(double s, double wound, double side) const {

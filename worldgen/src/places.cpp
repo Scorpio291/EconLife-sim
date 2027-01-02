@@ -68,7 +68,7 @@ Vec3 choose_site(const Terrain& terrain, uint32_t cell, uint64_t index, int trie
     const double apart = std::sqrt(p.area_km2[cell] / static_cast<double>(index + 1));
     Vec3 best = centre;
     double best_score = -1.0e9;
-    const int most = (magic != nullptr ? 60 : 6) * tries;
+    const int most = 60 * tries;
     for (int k = 0, tried = 0; k < most && tried < tries; ++k) {
         const uint64_t draw = index * 1000 + static_cast<uint64_t>(k);
         const double r = reach * std::sqrt(random_unit(seed, Stage::places, home, 2 * draw));
@@ -82,9 +82,11 @@ Vec3 choose_site(const Terrain& terrain, uint32_t cell, uint64_t index, int trie
             magic != nullptr ? std::min(1.0, magic->at(at.x, at.y, at.z, cell).food_yield) : 1.0;
         if (food <= 0.0)
             continue;
-        ++tried;
-        double score = site_score(terrain.at_direction(at.x, at.y, at.z, kLookKm, cell)) +
-                       2.0 * std::log(food);
+        const GroundPoint ground = terrain.at_direction(at.x, at.y, at.z, kLookKm, cell);
+        // Where most of a cell is water, people look longer for land.
+        if (ground.water == Water::none)
+            ++tried;
+        double score = site_score(ground) + 2.0 * std::log(food);
         double nearest = apart;
         for (const Vec3& other : taken) {
             const Vec3 line = other - at;

@@ -59,6 +59,10 @@ constexpr double kStepsOverKm = 1.0;  // the sides of valleys wider than this ha
 
 // Rivers bend at every size, by this share of the length of each bend.
 constexpr double kRiversBend = 0.125;
+// A wide river cuts off the bends that are too small for it. Those as long as this many of its
+// widths are half as strong: as long as the windings it makes of its own, some eleven widths
+// (Leopold and Wolman 1960).
+constexpr double kBendWidths = 11.0;
 constexpr int kRiverPieces = 8;
 // The head of a trough, as a share of the way through its first cell: some ten kilometres, as
 // far as the peaks reach that feed a glacier from both sides.
@@ -85,6 +89,8 @@ constexpr double kUnevenRim = 0.06, kUnevenHills = 1.5;
 // A crater wipes out the valleys of streams less than half its width apart: those it has now have
 // run since it was made.
 constexpr double kStreamsInCrater = 2.0;
+// Over this height above a wide lake, mud beside a trough comes to its full height.
+constexpr double kBanksGrowM = 10.0;
 constexpr double kDropOffM = 60.0;  // a river's floor ends over this much depth of still water
 
 // The rim of a gorge lies at most this share of a cell away, since a river runs up to half
@@ -709,26 +715,53 @@ struct Terrain::Bent {
     }
 };
 
-Terrain::Bent Terrain::bent(const Vec3& point, double spacing_km) const {
+Terrain::Bent Terrain::bent(const Vec3& point, double spacing_km, uint32_t near_cell) const {
     const double radius = atlas_->spec.planet.radius_km;
     const uint64_t seed = atlas_->spec.seed;
     Bent here;
     here.at = point;
     here.grows = {Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0}, Vec3{0.0, 0.0, 1.0}};
     double wave = 0.8 * spacing_km_;
+    // How wide the rivers around are, and how fast that changes along the planet.
+    double weight = 0.0, width_km = 0.0;
+    Vec3 weight_grows, width_grows;
+    for (const uint32_t c : around_[near_cell]) {
+        if (c == kNoCell)
+            continue;
+        const Vec3 step = point - vec(center_[c]);
+        const double reach = static_cast<double>(reach_[c]);
+        const double t = 1.0 - dot(step, step) / (reach * reach);
+        if (t <= 0.0)
+            continue;
+        const double wide =
+            carries(c) ? river_width_km(static_cast<double>(atlas_->physical.discharge_m3s[c]))
+                       : 0.0;
+        const Vec3 grows = step * (-4.0 * t / (reach * reach));
+        weight += t * t;
+        width_km += t * t * wide;
+        weight_grows = weight_grows + grows;
+        width_grows = width_grows + grows * wide;
+    }
+    width_km /= weight;
+    width_grows = (width_grows - weight_grows * width_km) * (1.0 / weight);
     // Each size of bend bends the map that the larger ones have bent. No size is strong enough
     // to fold the map over itself, and so neither are all of them together.
     for (uint64_t o = 0; o < 7 && wave > 4.0 * spacing_km; ++o) {
         const Vec3 q = here.at * (radius / wave);
         const std::array<Vec3, 3> before = here.grows;
         std::array<double, 3> moved{};
+        const double wide = kBendWidths * width_km / wave;
+        const double strong = kRiversBend / (1.0 + wide * wide);
+        const Vec3 strong_grows =
+            width_grows * (-2.0 * strong * wide / (1.0 + wide * wide) * kBendWidths / wave);
         for (uint64_t axis = 0; axis < 3; ++axis) {
             const NoiseSlope noise = octave_noise_slope(seed, Stage::river_course, 3 * o + axis, q);
-            moved[axis] = noise.value * kRiversBend * wave / radius;
-            here.grows[axis] =
-                here.grows[axis] + (before[0] * noise.slope.x + before[1] * noise.slope.y +
-                                    before[2] * noise.slope.z) *
-                                       kRiversBend;
+            moved[axis] = noise.value * strong * wave / radius;
+            here.grows[axis] = here.grows[axis] +
+                               (before[0] * noise.slope.x + before[1] * noise.slope.y +
+                                before[2] * noise.slope.z) *
+                                   strong +
+                               strong_grows * (noise.value * wave / radius);
         }
         here.at = here.at + Vec3{moved[0], moved[1], moved[2]};
         wave *= 0.5;
@@ -927,7 +960,13 @@ Vec3 Terrain::river_course(uint32_t cell, uint32_t from, double along) const {
 }
 
 Vec3 Terrain::on_course_map(const Vec3& point, double spacing_km) const {
-    return bent(point, spacing_km).at;
+    const double degrees = 180.0 / kPi;
+    return bent(point, spacing_km,
+                nearest_cell(point.x, point.y, point.z,
+                             static_cast<uint32_t>(atlas_->index_at(
+                                 std::asin(std::clamp(point.z, -1.0, 1.0)) * degrees,
+                                 std::atan2(point.y, point.x) * degrees))))
+        .at;
 }
 
 Vec3 Terrain::off_course_map(const Vec3& place, double spacing_km) const {
@@ -939,6 +978,9 @@ Vec3 Terrain::off_course_map(const Vec3& place, double spacing_km) const {
         normalized(cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}));
     const Vec3 other = cross(up, side);
     Vec3 best = up;
+    const double degrees = 180.0 / kPi;
+    auto cell = static_cast<uint32_t>(
+        atlas_->index_at(std::asin(up.z) * degrees, std::atan2(up.y, up.x) * degrees));
     for (double wide = 0.25 * spacing_km_ / radius;; wide *= 0.4) {
         constexpr int kHalf = 3;
         const Vec3 middle = best;
@@ -947,7 +989,8 @@ Vec3 Terrain::off_course_map(const Vec3& place, double spacing_km) const {
             for (int a = -kHalf; a <= kHalf; ++a) {
                 const Vec3 point =
                     normalized(middle + side * (wide * a / kHalf) + other * (wide * b / kHalf));
-                const Vec3 straight = on_course_map(point, spacing_km) - place;
+                cell = nearest_cell(point.x, point.y, point.z, cell);
+                const Vec3 straight = bent(point, spacing_km, cell).at - place;
                 const double far = length(straight - up * dot(straight, up));
                 if (far < least) {
                     least = far;
@@ -1112,7 +1155,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     Bent map;
     double nearest = 1.0e9;
     if (any || by_delta)
-        map = bent(point, bends_km);
+        map = bent(point, bends_km, cell);
     const Vec3& here = map.at;
     if (any) {
         // Ice digs wider where the rock is weak.
@@ -1152,7 +1195,35 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             const double distance = radius * length(gap);
             // The river itself winds from side to side of its valley floor.
             const double scale_km = river_width_km(way.even_flow(best_t));
-            const double wound = way.wound(best_t);
+            const double flow = way.flow(best_t);
+            const double width = river_width_km(flow);
+            // Ice gathers on the way down from a spring, so a trough has a head.
+            const double gathered = way.spring ? smooth(best_t / kTroughHead) : 1.0;
+            const double deep = gathered * along(way.trough, best_t);
+            const double half_km = std::min(kWidestGorge * spacing_km_,
+                                            deep / (2000.0 * along(way.form, best_t)) * wider) +
+                                   1e-6;
+            // Where ice has been, the bed can lie lower than farther down, under a lake or an
+            // arm of the sea.
+            const double depth = along(way.gorge, best_t);
+            const double ground =
+                along(way.level, best_t) - std::max(depth, gathered * along(way.bed, best_t));
+            const bool ice = way.bed[0] + way.bed[1] + way.bed[2] > 0.0 || way.beyond > ground;
+            const double water =
+                ice ? std::max(
+                          {ground, way.beyond, highest_bed(way.level, way.gorge, way.bed, best_t)})
+                    : ground;
+            // Between the walls of a trough there is only so much room for its bends, on the floor
+            // or on the water that stands there.
+            double wound = way.wound(best_t);
+            if (wound > 0.0 && deep > 0.0) {
+                const double rim = along(way.level, best_t);
+                const double stands = std::max(water, rim - gathered * along(way.bed, best_t));
+                const double room_km =
+                    half_km * std::sqrt(std::clamp(1.0 - (rim - stands) / deep, 0.0, 1.0));
+                const double free = room_km / std::hypot(room_km, wound * kMeanderReach * scale_km);
+                wound *= 1.0 + smooth(deep / kNotchM) * (free - 1.0);
+            }
             const Vec3 ahead = normalized(flat(way.ahead(best_t)));
             const Vec3 left = cross(point, ahead);
             Vec3 outwards = gap;
@@ -1183,31 +1254,13 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             const double stretched = std::max(0.3, length(away));
             away = away * (1.0 / stretched);
             const double river_km = radius * on_map / stretched;
-            const double flow = way.flow(best_t);
-            const double width = river_width_km(flow);
             const double floor_km =
                 std::min(kWidestFloor * spacing_km_, scale_km * along(way.floor, best_t));
-            // Ice gathers on the way down from a spring, so a trough has a head.
-            const double gathered = way.spring ? smooth(best_t / kTroughHead) : 1.0;
-            const double deep = gathered * along(way.trough, best_t);
-            const double half_km = std::min(kWidestGorge * spacing_km_,
-                                            deep / (2000.0 * along(way.form, best_t)) * wider) +
-                                   1e-6;
             double sides_km = std::min(0.27 * spacing_km_, 1.0 + 0.9 * std::pow(flow, 0.25));
             // A large glacier has worn away the gentle sides that the river had made.
             const double gone = deep * deep / (deep * deep + kWornSidesM * kWornSidesM);
             sides_km += gone * (std::min(sides_km, 0.5 * half_km) - sides_km) + floor_km;
             const double inside = 1.0 - smooth((distance - floor_km) / sides_km);
-            // Where ice has been, the bed can lie lower than farther down, under a lake or an
-            // arm of the sea.
-            const double depth = along(way.gorge, best_t);
-            const double ground =
-                along(way.level, best_t) - std::max(depth, gathered * along(way.bed, best_t));
-            const bool ice = way.bed[0] + way.bed[1] + way.bed[2] > 0.0 || way.beyond > ground;
-            const double water =
-                ice ? std::max(
-                          {ground, way.beyond, highest_bed(way.level, way.gorge, way.bed, best_t)})
-                    : ground;
             const double out_km = std::max(0.0, river_km - 0.5 * width - kGorgeBankKm);
             const double shown = 1.0 - smooth(2.0 * out_km / (kWidestGorge * spacing_km_) - 1.0);
             if (inside > 0.0) {
@@ -1357,11 +1410,15 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     // No ground beside the water lies below it, or the water would stand there as well: hollows
     // that the hills leave are full of what came down. By the open coast they are bays.
     const double unfilled = height;
+    // Nor is the floor of a wide lake filled where a trough leads into it.
+    const double fills =
+        (1.0 - open) *
+        (lake > 0.0 ? std::clamp((unfilled - waterline) / kBanksGrowM, 0.0, 1.0) : 1.0);
     for (const Flood& f : floods) {
         if (unfilled < f.water + kDropOffM) {
             const double filled =
                 f.water + kDropOffM * std::exp((unfilled - f.water) / kDropOffM - 1.0);
-            height = std::max(height, unfilled + (filled - unfilled) * f.near * (1.0 - open));
+            height = std::max(height, unfilled + (filled - unfilled) * f.near * fills);
         }
     }
     const bool dug = trough_m < height;

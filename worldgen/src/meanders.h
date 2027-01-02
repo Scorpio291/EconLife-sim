@@ -40,6 +40,8 @@ class Meanders {
     Offset at(double s, double wound) const;
     // The tip of the nearest bend to the left (side 1) or right (-1).
     Offset bend(double s, double wound, double side) const;
+    // The least radius of a bend, in widths of the river.
+    double sharpest(double wound) const;
     // How far inside an oxbow lake, or 0. Leaves out those narrower than `least`.
     double in_oxbow(double s, double d, double wound, double least) const;
 

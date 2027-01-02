@@ -40,7 +40,6 @@ constexpr double kCrustStrengthPa = 1.7e8;
 // India met Asia about 50 Myr ago, the high Andes are about 25 Myr old.
 constexpr double kCollisionMyr = 40.0;
 constexpr double kSubductionMyr = 25.0;
-constexpr double kRiftMyr = 10.0;
 
 constexpr double kBlendKm = 120.0;
 
@@ -50,7 +49,6 @@ constexpr double kCordilleraHalfWidthKm = 180.0;
 // Most of the plate motion at a subduction zone goes into the mantle. The part
 // taken up by squeezing the plate above is around a tenth.
 constexpr double kUpperPlateShortening = 0.12;
-constexpr double kRiftHalfWidthKm = 130.0;
 // Plains sink beside a mountain belt, as the Ganges and Po plains did.
 constexpr double kForelandDepthKm = 0.5;
 
@@ -350,7 +348,21 @@ Traces build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) 
     };
     const std::vector<double> collision_speed = boundary_speed(collision);
     const std::vector<double> upper_speed = boundary_speed(upper);
-    const std::vector<double> rift_speed = boundary_speed(rift);
+    // How far the plates have moved apart at each rift, as far as the crust can follow.
+    std::vector<double> parted_km(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        const uint32_t at = rift.source[i];
+        if (at == kNoCell)
+            continue;
+        uint16_t other = layer.plate[at];
+        for (uint32_t e = grid.first_neighbor[at]; e < grid.first_neighbor[at + 1]; ++e)
+            if (layer.plate[grid.neighbor[e]] != layer.plate[at])
+                other = layer.plate[grid.neighbor[e]];
+        const double km = -static_cast<double>(layer.closing_rate_cm_per_year[at]) *
+                          kKmPerMyrPerCmPerYear * moving_myr(seed, layer.plate[at], other);
+        parted_km[i] = std::clamp(km, 0.0, kBreaksAfterKm);
+    }
+    parted_km = spread(grid, std::move(parted_km), kBlendKm);
 
     const auto octaves = [&](double wavelength_km, int most) {
         return visible_octaves(wavelength_km, grid.spacing_km, most);
@@ -446,11 +458,9 @@ Traces build_relief(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) 
             traces.foreland[i] = edge;
             double thinned = 0.0;
             if (rift.source[i] != kNoCell) {
-                const double half_width = kRiftHalfWidthKm * width;
-                const double stretch =
-                    1.0 + rift_speed[i] * kRiftMyr / (2.0 * half_width) *
-                              bell(rift.distance[i] + 0.6 * wander_km, half_width);
-                traces.stretched[i] = 1.0 - 1.0 / stretch;
+                const double half_width = 0.5 * kRiftWidthKm * width;
+                traces.stretched[i] = parted_km[i] / kRiftWidthKm *
+                                      bell(rift.distance[i] + 0.6 * wander_km, half_width);
                 thinned = thickness * traces.stretched[i];
             }
             h = (thickness - thinned) * kContinentalFloat + raised - kForelandDepthKm * edge;
