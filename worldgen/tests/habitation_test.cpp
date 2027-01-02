@@ -8,6 +8,7 @@
 #include <numeric>
 #include <string>
 
+#include "made.h"
 #include "worldgen/generator.h"
 #include "worldgen/map_image.h"
 #include "worldgen/network.h"
@@ -53,7 +54,7 @@ std::vector<uint32_t> busiest(const Habitation& h, std::size_t most) {
 
 TEST_CASE("worldgen: people live within what the land can feed", "[worldgen][people]") {
     for (uint64_t seed = 1; seed <= 3; ++seed) {
-        const WorldAtlas atlas = generate(planet(seed));
+        const WorldAtlas atlas = made(planet(seed));
         const uint64_t before = content_hash(atlas);
         double earlier = 0.0;
         for (const Period& period : default_periods()) {
@@ -103,7 +104,7 @@ TEST_CASE("worldgen: an Earth-like planet holds about as many people as Earth",
         {"medieval", 396.0}, {"early_modern", 640.0}, {"industrial", 1656.0}};
     std::map<std::string, double> mean;
     for (uint64_t seed = 1; seed <= 3; ++seed) {
-        const WorldAtlas atlas = generate(planet(seed));
+        const WorldAtlas atlas = made(planet(seed));
         for (const auto& [key, unused] : earth)
             mean[key] += in(atlas, key.c_str()).population / 3.0e6;
     }
@@ -115,7 +116,7 @@ TEST_CASE("worldgen: an Earth-like planet holds about as many people as Earth",
 }
 
 TEST_CASE("worldgen: towns grow with their reach, up to an hour across", "[worldgen][people]") {
-    const WorldAtlas atlas = generate(planet(1));
+    const WorldAtlas atlas = made(planet(1));
     Period period = period_named(default_periods(), "medieval");
     const auto largest = [&](const Period& with) {
         const Habitation h = settle(atlas, with);
@@ -136,7 +137,7 @@ TEST_CASE("worldgen: towns grow with their reach, up to an hour across", "[world
 }
 
 TEST_CASE("worldgen: places keep their sites and names through time", "[worldgen][people]") {
-    const WorldAtlas atlas = generate(planet(2));
+    const WorldAtlas atlas = made(planet(2));
     const Terrain terrain(atlas);
     Places early(terrain, in(atlas, "medieval")), late(terrain, in(atlas, "early_modern"));
     std::size_t kept = 0, moved = 0;
@@ -158,7 +159,7 @@ TEST_CASE("worldgen: places keep their sites and names through time", "[worldgen
 }
 
 TEST_CASE("worldgen: single places add up to the people of their cell", "[worldgen][people]") {
-    const WorldAtlas atlas = generate(planet(3));
+    const WorldAtlas atlas = made(planet(3));
     const Terrain terrain(atlas);
     Places people(terrain, in(atlas, "classical"));
     const Habitation& h = people.habitation();
@@ -192,7 +193,7 @@ TEST_CASE("worldgen: single places add up to the people of their cell", "[worldg
 }
 
 TEST_CASE("worldgen: a period mines only what it seeks and can reach", "[worldgen][people]") {
-    const WorldAtlas atlas = generate(planet(1));
+    const WorldAtlas atlas = made(planet(1));
     const Terrain terrain(atlas);
     std::map<std::string, std::size_t> mines;
     for (const char* key : {"bronze_age", "industrial"}) {
@@ -233,7 +234,7 @@ TEST_CASE("worldgen: nobody lives where nothing grows", "[worldgen][people]") {
 }
 
 TEST_CASE("worldgen: a period without farming has no people", "[worldgen][people]") {
-    const WorldAtlas atlas = generate(planet(1));
+    const WorldAtlas atlas = made(planet(1));
     Period wild = period_named(default_periods(), "medieval");
     wild.cropped_share = 0.0;
     const Habitation h = settle(atlas, wild);
@@ -247,7 +248,7 @@ TEST_CASE("worldgen: a period without farming has no people", "[worldgen][people
 
 TEST_CASE("worldgen: a picture of a town made in strips is the same picture",
           "[worldgen][people]") {
-    const WorldAtlas atlas = generate(planet(1));
+    const WorldAtlas atlas = made(planet(1));
     const Terrain terrain(atlas);
     Places people(terrain, in(atlas, "medieval"));
     const Place town = people.cities(1).at(0);

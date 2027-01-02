@@ -30,6 +30,11 @@ inline constexpr double kGorgeStepMyr = 1.0;
 // rate for hard rock is 2e-6 of slope times the root of that area, a year.
 inline constexpr double kCutPerYear = 2.0e-6;
 
+// Rivers too small to follow from cell to cell are left to the small valleys.
+inline constexpr double kSmallestRiverM3s = 2.0;
+// Real winds vary about the mean of a month by so much, in m/s.
+inline constexpr double kGustMs = 7.0;
+
 struct RockStrength {
     double cut;             // how fast a river cuts it, against hard rock
     double back_mm_a_year;  // how fast its walls wear back
@@ -83,6 +88,10 @@ void cut_gorges(const Grid& grid, const Traces& traces, WorldAtlas& atlas);
 // Follows the ice ages and what ice has carved: fills the ice and trough columns. Takes the
 // climate of today.
 void carve_ice(const WorldSpec& spec, const Grid& grid, const Climate& warm, WorldAtlas& atlas);
+
+// Lets rivers build land where they reach the sea. Everything else about the ground has to
+// be there already.
+void build_deltas(const Climate& climate, WorldAtlas& atlas);
 
 // Whether a type can form in a cell: the only rule for where deposits may lie.
 bool can_form(const DepositType& type, const WorldSpec& spec, const PhysicalLayer& layer,

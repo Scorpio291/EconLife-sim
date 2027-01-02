@@ -7,6 +7,7 @@
 
 #include "balance.h"
 #include "climate.h"
+#include "stages.h"
 #include "sunlight.h"
 
 namespace worldgen {
@@ -65,7 +66,6 @@ constexpr double kLongitudeReach = 31.5;  // degrees to each side
 constexpr double kSeaDensity = 1025.0;
 constexpr double kSeaHeat = 4.1e6;       // J per m3 and K
 constexpr double kWindGrip = 1.3e-3;     // drag coefficient of wind on water
-constexpr double kGust = 7.0;            // m/s: real winds vary about their mean
 constexpr double kStormyK = 5.46;        // K in 1,000 km, times the sine of the latitude
 constexpr double kWestEdgeKm = 130.0;    // width of the swift currents along western shores
 constexpr double kWarmShare = 0.3;       // of a current lies above the cold deep water
@@ -324,7 +324,7 @@ std::vector<double> ocean_currents(const Frame& f, const Ground& ground, const W
     const std::size_t n = grid.size();
     std::vector<double> pull_east(n), pull_north(n);
     for (std::size_t i = 0; i < n; ++i) {
-        const double speed = std::hypot(wind.east[i], wind.north[i], kGust);
+        const double speed = std::hypot(wind.east[i], wind.north[i], kGustMs);
         pull_east[i] = kAirDensity * kWindGrip * speed * wind.east[i] / kSeaDensity;
         pull_north[i] = kAirDensity * kWindGrip * speed * wind.north[i] / kSeaDensity;
     }

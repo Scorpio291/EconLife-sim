@@ -116,7 +116,7 @@ double wood_share(const GroundPoint& g) {
            (1.0 - step(0.6, 1.0, g.slope));
 }
 
-constexpr double kBeachKm = 0.3;  // a wide one
+constexpr double kBeachKm = 0.3, kBeachM = 4.0;  // a wide one, and how high it gets
 
 Color ground_color(const Pixel& px) {
     const GroundPoint& g = px.ground;
@@ -167,12 +167,14 @@ Color ground_color(const Pixel& px) {
     // Waves throw up sand, but not in the mouth of a stream, where silt settles.
     const double off_stream =
         g.stream_discharge_m3s > 0.0
-            ? step(0.0, kBeachKm, g.stream_distance_km - 0.5 * g.stream_width_km)
+            ? step(0.0, 3.0 * kBeachKm, g.stream_distance_km - 0.5 * g.stream_width_km)
             : 1.0;
-    if (g.elevation_m < 4.0 && g.elevation_m > -5.0)  // beach
+    // On flat land the same few metres of height reach much farther in than the waves do.
+    const double shore_km = kBeachM / 1000.0 / std::max(1.0e-9, g.slope);
+    if (g.elevation_m < kBeachM && g.elevation_m > -5.0)  // beach
         c = mixed(c, {214, 200, 160},
-                  0.8 * (1.0 - step(1.5, 4.0, g.elevation_m)) * step(0.3, 0.6, g.near_sea) *
-                      std::min(1.0, kBeachKm / px.km) * off_stream);
+                  0.8 * (1.0 - step(1.5, kBeachM, g.elevation_m)) * step(0.3, 0.6, g.near_sea) *
+                      std::min(1.0, kBeachKm / std::max(px.km, shore_km)) * off_stream);
     // Snow stays where even the warmest month hardly melts it, less on steep faces.
     const double cold =
         0.5 - g.warmest_month_c + 2.5 * px.broad + px.patches - 4.0 * step(0.5, 1.2, hidden);

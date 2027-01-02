@@ -3,6 +3,7 @@
 #include <fstream>
 #include <string>
 
+#include "made.h"
 #include "worldgen/generator.h"
 #include "worldgen/map_image.h"
 
@@ -11,11 +12,15 @@ namespace fs = std::filesystem;
 
 namespace {
 
-WorldAtlas small_atlas() {
+WorldSpec small_spec() {
     WorldSpec spec;
     spec.seed = 11;
     spec.base_resolution = 2;
-    return generate(spec);
+    return spec;
+}
+
+WorldAtlas small_atlas() {
+    return made(small_spec());
 }
 
 // Each case has a folder of its own, because ctest runs cases at the same time.
@@ -37,7 +42,7 @@ struct Folder {
 
 TEST_CASE("worldgen: an atlas survives saving and loading unchanged", "[worldgen]") {
     const Folder folder("round_trip");
-    const WorldAtlas saved = small_atlas();
+    const WorldAtlas saved = generate(small_spec());
     save_atlas(saved, folder.path.string());
     const WorldAtlas loaded = load_atlas(folder.path.string());
 
@@ -51,6 +56,9 @@ TEST_CASE("worldgen: an atlas survives saving and loading unchanged", "[worldgen
     REQUIRE(loaded.deposits.ore_tonnes == saved.deposits.ore_tonnes);
     REQUIRE(loaded.deposits.size() > 0);
     REQUIRE(loaded.deposit_types.size() == saved.deposit_types.size());
+    REQUIRE(loaded.deltas.size() > 0);
+    REQUIRE(loaded.deltas.height_m == saved.deltas.height_m);
+    REQUIRE(loaded.deltas.flow_m3s == saved.deltas.flow_m3s);
     REQUIRE(loaded.summary.ocean_volume_km3 == saved.summary.ocean_volume_km3);
 }
 

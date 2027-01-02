@@ -54,8 +54,6 @@ constexpr double kSoilRainMm = 700.0;
 constexpr double kRubbleM = 120.0;
 constexpr double kStepsOverKm = 1.0;  // the sides of valleys wider than this have steps
 
-// Rivers too small to follow from cell to cell are left to the small valleys.
-constexpr double kSmallestRiverM3s = 2.0;
 constexpr int kRiverPieces = 5;
 constexpr double kDropOffM = 60.0;  // a river's floor ends over this much depth of still water
 
@@ -67,6 +65,11 @@ constexpr double kWornSidesM = 300.0;
 constexpr double kFloodFallsM = 400.0;
 constexpr double kFloodShowsM = 10.0;  // water shallower than this fills up less beside it
 constexpr double kGorgeBankKm = 0.02;
+// The land of a delta shows where this much of the cells around a point is built, and the
+// banks of its channels stand this high over the water.
+constexpr double kDeltaShows = 0.25;
+constexpr double kDeltaBankM = 0.7;
+constexpr double kDeltaBeachKm = 0.6;
 
 Vec3 vec(const std::array<float, 3>& a) {
     return {static_cast<double>(a[0]), static_cast<double>(a[1]), static_cast<double>(a[2])};
@@ -107,6 +110,14 @@ Stepped step_slope(const std::vector<double>& layers, double height_m) {
     }
     return {height_m, 1.0};
 }
+
+struct Terrain::Built {
+    double share = 0.0, height_m = 0.0;  // of the land, 0 to 1
+    double shore_km = 0.0;               // about how far inland
+    // The nearest channel, if its bank is near: how far its middle is.
+    double distance_km = 1.0e9, width_km = 0.0, flow_m3s = 0.0, level_m = 0.0;
+    uint32_t cell = 0;  // of its river
+};
 
 struct Terrain::Shaped {
     GroundPoint ground;
@@ -216,6 +227,72 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
         roughness_m_[i] =
             static_cast<float>(std::hypot(kPlainsRoughnessM, std::sqrt(height_square / count)));
     }
+    const DeltaLayer& d = atlas.deltas;
+    std::vector<std::vector<uint32_t>> reached(d.size() > 0 ? n : 0);
+    first_channel_.assign(d.height_m.size() + 1, 0);
+    std::vector<std::pair<uint32_t, uint32_t>> beside;  // a point and a channel near it
+    for (std::size_t k = 0; k < d.size(); ++k) {
+        const double lat = d.latitude_deg[k] * kPi / 180.0, lng = d.longitude_deg[k] * kPi / 180.0;
+        const double to = d.seaward_deg[k] * kPi / 180.0;
+        const Vec3 origin{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng),
+                          std::sin(lat)};
+        const Vec3 north{-std::sin(lat) * std::cos(lng), -std::sin(lat) * std::sin(lng),
+                         std::cos(lat)};
+        const Vec3 ahead =
+            north * std::cos(to) + Vec3{-std::sin(lng), std::cos(lng), 0.0} * std::sin(to);
+        const Vec3 left = cross(origin, ahead);
+        flats_.push_back({{origin.x, origin.y, origin.z},
+                          {ahead.x, ahead.y, ahead.z},
+                          {left.x, left.y, left.z}});
+        // All cells that it may reach, from its own outwards.
+        const double grain = static_cast<double>(d.spacing_km[k]);
+        const double reach =
+            grain *
+                (2.0 +
+                 std::hypot(std::max(std::abs(d.left[k]), std::abs(d.left[k] + d.wide[k])),
+                            std::max(std::abs(d.bottom[k]), std::abs(d.bottom[k] + d.tall[k])))) +
+            1.2 * spacing_km_;
+        std::vector<uint32_t> row{d.cell[k]};
+        reached[d.cell[k]].push_back(static_cast<uint32_t>(k));
+        for (std::size_t i = 0; i < row.size(); ++i) {
+            for (const uint32_t c : around_[row[i]]) {
+                if (c == kNoCell || (!reached[c].empty() && reached[c].back() == k) ||
+                    radius * length(vec(center_[c]) - origin) > reach)
+                    continue;
+                reached[c].push_back(static_cast<uint32_t>(k));
+                row.push_back(c);
+            }
+        }
+        const uint32_t last =
+            k + 1 < d.size() ? d.first_channel[k + 1] : static_cast<uint32_t>(d.flow_m3s.size());
+        for (uint32_t c = d.first_channel[k]; c < last; ++c) {
+            const auto range = [&](float a, float b, int from, int count) {
+                const double low = static_cast<double>(std::min(a, b)) / grain - from;
+                const double high = static_cast<double>(std::max(a, b)) / grain - from;
+                return std::pair(std::max(0, static_cast<int>(std::floor(low)) - 1),
+                                 std::min(count - 1, static_cast<int>(std::ceil(high)) + 1));
+            };
+            const auto [x0, x1] = range(d.from_x_km[c], d.to_x_km[c], d.left[k], d.wide[k]);
+            const auto [y0, y1] = range(d.from_y_km[c], d.to_y_km[c], d.bottom[k], d.tall[k]);
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x)
+                    beside.emplace_back(
+                        d.first_ground[k] + static_cast<uint32_t>(y * d.wide[k] + x), c);
+        }
+    }
+    std::sort(beside.begin(), beside.end());
+    for (const auto& [point, c] : beside) {
+        ++first_channel_[point + 1];
+        channel_.push_back(c);
+    }
+    for (std::size_t i = 1; i < first_channel_.size(); ++i)
+        first_channel_[i] += first_channel_[i - 1];
+    first_delta_.assign(n + 1, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!reached.empty())
+            delta_.insert(delta_.end(), reached[i].begin(), reached[i].end());
+        first_delta_[i + 1] = static_cast<uint32_t>(delta_.size());
+    }
     // No stream cuts below the place where its water ends: the sea, or the bottom of a
     // basin without a way out.
     lowest_m_.assign(n, 0.0F);
@@ -288,6 +365,156 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
     return shape({x, y, z}, spacing_km, near_cell, streams_->levels().size()).ground;
 }
 
+GroundPoint Terrain::without_streams(const Vec3& point, double spacing_km,
+                                     uint32_t near_cell) const {
+    return shape(point, spacing_km, near_cell, 0).ground;
+}
+
+Vec3 Terrain::bends(const Vec3& point, double rough, double spacing_km) const {
+    const double radius = atlas_->spec.planet.radius_km;
+    const uint64_t seed = atlas_->spec.seed;
+    Vec3 out;
+    double wave = 0.8 * spacing_km_, swing = 0.10 * spacing_km_;
+    for (uint64_t o = 0; o < 7 && wave > 4.0 * spacing_km; ++o) {
+        const Vec3 q = point * (radius / wave);
+        out = out + Vec3{octave_noise(seed, Stage::river_course, 3 * o, q),
+                         octave_noise(seed, Stage::river_course, 3 * o + 1, q),
+                         octave_noise(seed, Stage::river_course, 3 * o + 2, q)} *
+                        (swing / radius);
+        wave *= 0.5;
+        // On flat land rivers wind; between mountains they have to go straight.
+        swing *= o == 1 ? 0.5 + 0.35 * 150.0 / (rough + 50.0) : 0.5;
+    }
+    return out - point * dot(out, point);  // along the ground
+}
+
+Vec3 Terrain::river_course(uint32_t cell, uint32_t from, double along) const {
+    const PhysicalLayer& p = atlas_->physical;
+    const Vec3 middle = vec(center_[cell]);
+    const uint32_t to = p.downstream[cell];
+    const bool mouth = p.surface[to] == static_cast<uint8_t>(Surface::ocean);
+    const Vec3 a = from == kNowhere ? middle : (vec(center_[from]) + middle) * 0.5;
+    const Vec3 b = mouth ? vec(center_[to]) : (vec(center_[to]) + middle) * 0.5;
+    const double left = 1.0 - along;
+    return a * (left * left) + middle * (2.0 * along * left) + b * (along * along);
+}
+
+Vec3 Terrain::on_course_map(const Vec3& point, double spacing_km, uint32_t near_cell) const {
+    // Weighted as in shape(), or the bends would not be the same.
+    double weight = 0.0, rough = 0.0;
+    for (const uint32_t c : around_[nearest_cell(point.x, point.y, point.z, near_cell)]) {
+        if (c == kNoCell)
+            continue;
+        const Vec3 step = point - vec(center_[c]);
+        const double reach = static_cast<double>(reach_[c]);
+        const double t = std::max(0.0, 1.0 - dot(step, step) / (reach * reach));
+        weight += t * t * t;
+        rough += t * t * t * static_cast<double>(roughness_m_[c]);
+    }
+    return point + bends(point, rough / weight, spacing_km);
+}
+
+Vec3 Terrain::off_course_map(const Vec3& place, double spacing_km, uint32_t near_cell) const {
+    // The map can fold over itself in a sharp bend, where stepwise solutions go astray. So
+    // this looks at a square of points, and then at ever smaller ones around the best.
+    const double radius = atlas_->spec.planet.radius_km;
+    const Vec3 up = normalized(place);
+    const Vec3 side =
+        normalized(cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}));
+    const Vec3 other = cross(up, side);
+    Vec3 best = up;
+    for (double wide = 0.25 * spacing_km_ / radius;; wide *= 0.4) {
+        constexpr int kHalf = 3;
+        const Vec3 middle = best;
+        double least = 1.0e9;
+        for (int b = -kHalf; b <= kHalf; ++b) {
+            for (int a = -kHalf; a <= kHalf; ++a) {
+                const Vec3 point =
+                    normalized(middle + side * (wide * a / kHalf) + other * (wide * b / kHalf));
+                const Vec3 straight = on_course_map(point, spacing_km, near_cell) - place;
+                const double far = length(straight - up * dot(straight, up));
+                if (far < least) {
+                    least = far;
+                    best = point;
+                }
+            }
+        }
+        if (wide * radius < 0.1 * spacing_km)
+            return best;
+    }
+}
+
+Terrain::Built Terrain::built(const Vec3& place, uint32_t cell) const {
+    const DeltaLayer& d = atlas_->deltas;
+    const double radius = atlas_->spec.planet.radius_km;
+    Built out;
+    for (uint32_t k = first_delta_[cell]; k < first_delta_[cell + 1]; ++k) {
+        const uint32_t i = delta_[k];
+        const auto across = [&](const std::array<double, 3>& axis) {
+            return radius * ((place.x - flats_[i].origin[0]) * axis[0] +
+                             (place.y - flats_[i].origin[1]) * axis[1] +
+                             (place.z - flats_[i].origin[2]) * axis[2]);
+        };
+        const double x = across(flats_[i].ahead), y = across(flats_[i].left);
+        const auto grain = static_cast<double>(d.spacing_km[i]);
+        const double u = x / grain - d.left[i], v = y / grain - d.bottom[i];
+        if (u < -1.5 || v < -1.5 || u > d.wide[i] + 0.5 || v > d.tall[i] + 0.5)
+            continue;
+        const int a = static_cast<int>(std::lround(u)), b = static_cast<int>(std::lround(v));
+        // Smooth weights over three cells by three.
+        const auto weights = [](double t) {
+            return std::array<double, 3>{0.5 * (0.5 - t) * (0.5 - t), 0.75 - t * t,
+                                         0.5 * (0.5 + t) * (0.5 + t)};
+        };
+        const std::array<double, 3> wx = weights(u - a), wy = weights(v - b);
+        double share = 0.0, height = 0.0;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (a + dx < 0 || b + dy < 0 || a + dx >= d.wide[i] || b + dy >= d.tall[i])
+                    continue;
+                const double h = static_cast<double>(
+                    d.height_m[d.first_ground[i] +
+                               static_cast<std::size_t>((b + dy) * d.wide[i] + a + dx)]);
+                if (h > 0.0) {
+                    const double w =
+                        wx[static_cast<std::size_t>(dx + 1)] * wy[static_cast<std::size_t>(dy + 1)];
+                    share += w;
+                    height += w * h;
+                }
+            }
+        }
+        if (share > out.share) {
+            out.share = share;
+            out.height_m = height / share;
+            out.shore_km = (share - kDeltaShows) * grain;
+        }
+        if (a < 0 || b < 0 || a >= d.wide[i] || b >= d.tall[i])
+            continue;
+        const std::size_t point = d.first_ground[i] + static_cast<std::size_t>(b * d.wide[i] + a);
+        for (uint32_t e = first_channel_[point]; e < first_channel_[point + 1]; ++e) {
+            const uint32_t c = channel_[e];
+            const auto x0 = static_cast<double>(d.from_x_km[c]),
+                       y0 = static_cast<double>(d.from_y_km[c]);
+            const double dx = static_cast<double>(d.to_x_km[c]) - x0;
+            const double dy = static_cast<double>(d.to_y_km[c]) - y0;
+            const double t = std::clamp(
+                ((x - x0) * dx + (y - y0) * dy) / std::max(1.0e-12, dx * dx + dy * dy), 0.0, 1.0);
+            const double far = std::hypot(x - x0 - t * dx, y - y0 - t * dy);
+            const auto flow = static_cast<double>(d.flow_m3s[c]);
+            const double width = river_width_km(flow);
+            if (far - 0.5 * width < out.distance_km - 0.5 * out.width_km) {
+                out.distance_km = far;
+                out.width_km = width;
+                out.flow_m3s = flow;
+                out.level_m = static_cast<double>(d.from_level_m[c]) * (1.0 - t) +
+                              static_cast<double>(d.to_level_m[c]) * t;
+                out.cell = d.cell[i];
+            }
+        }
+    }
+    return out;
+}
+
 Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t near_cell,
                                std::size_t stream_levels) const {
     Shaped shaped;
@@ -358,20 +585,12 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     bool any = false;
     for (const uint32_t c : around_[cell])
         any = any || (c != kNoCell && carries(c));
+    const bool by_delta = first_delta_[cell] < first_delta_[cell + 1];
+    Vec3 here;
+    double nearest = 1.0e9;
+    if (any || by_delta)
+        here = point + bends(point, rough, spacing_km);
     if (any) {
-        Vec3 bends;
-        double wave = 0.8 * spacing_km_, swing = 0.10 * spacing_km_;
-        for (uint64_t o = 0; o < 7 && wave > 4.0 * spacing_km; ++o) {
-            const Vec3 q = point * (radius / wave);
-            bends = bends + Vec3{octave_noise(seed, Stage::river_course, 3 * o, q),
-                                 octave_noise(seed, Stage::river_course, 3 * o + 1, q),
-                                 octave_noise(seed, Stage::river_course, 3 * o + 2, q)} *
-                                (swing / radius);
-            wave *= 0.5;
-            // On flat land rivers wind; between mountains they have to go straight.
-            swing *= o == 1 ? 0.5 + 0.35 * 150.0 / (rough + 50.0) : 0.5;
-        }
-        const Vec3 here = point + bends;
         // Ice digs wider where the rock is weak.
         double wider = 0.0, patch = 0.5 * spacing_km_;
         for (uint64_t o = 0; o < 4 && patch > 4.0 * spacing_km; ++o) {
@@ -380,7 +599,6 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             patch *= 0.5;
         }
         wider = std::exp(kUnevenTrough * wider);
-        double nearest = 1.0e9;
         const auto between = [](const auto& from_a, const auto& over, const auto& to_b, double t) {
             return from_a * ((1.0 - t) * (1.0 - t)) + over * (2.0 * t * (1.0 - t)) + to_b * (t * t);
         };
@@ -388,6 +606,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         struct Course {
             Vec3 a, over, b;
             std::array<double, 3> level, gorge, side, keeps_up, trough, bed;
+            double ends;    // where a delta goes on from it, as a share of the way
             double beyond;  // the water where it ends
             double flow_a, flow_b;
         };
@@ -419,6 +638,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                 through(keeps_up_of),
                 through(trough_of),
                 through(bed_of),
+                static_cast<double>(p.river_ends[c]),
                 mouth ? 0.0 : static_cast<double>(p.trough_water_m[c]),
                 from == kNoCell ? kSmallestRiverM3s : static_cast<double>(p.discharge_m3s[from]),
                 static_cast<double>(p.discharge_m3s[c])};
@@ -435,6 +655,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                     t = here_t + 0.5 / kRiverPieces;
                 }
             }
+            t = std::min(t, main.ends);
             const Vec3 b = between(main.a, main.over, main.b, t);
             const auto down_to = [&](const auto& of, const std::array<double, 3>& there) {
                 const double first = half(of(from), of(c));
@@ -456,6 +677,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                           down_to(keeps_up_of, main.keeps_up),
                           hangs(trough_of),
                           hangs(bed_of),
+                          1.0,
                           std::max(main.beyond, highest_bed(main.level, main.gorge, main.bed, t)),
                           flow,
                           flow};
@@ -468,8 +690,8 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             double best_square = 1.0e9, best_t = 0.0;
             Vec3 outwards;
             for (int k = 1; k <= kRiverPieces; ++k) {
-                const Vec3 end =
-                    between(way.a, way.over, way.b, static_cast<double>(k) / kRiverPieces);
+                const Vec3 end = between(way.a, way.over, way.b,
+                                         way.ends * static_cast<double>(k) / kRiverPieces);
                 const Vec3 line = end - start;
                 const double part = std::clamp(
                     dot(here - start, line) / std::max(1e-18, dot(line, line)), 0.0, 1.0);
@@ -479,7 +701,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                 if (dot(gap, gap) < best_square) {
                     best_square = dot(gap, gap);
                     outwards = gap;
-                    best_t = (k - 1 + part) / kRiverPieces;
+                    best_t = way.ends * (k - 1 + part) / kRiverPieces;
                 }
                 start = end;
             }
@@ -668,9 +890,41 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         slope = trough_slope;
     }
     river_level = low_water;
+    // A delta's plain lies over the old sea floor, flat but for its channels.
+    double delta_level = 0.0, plain = 0.0, laid = 0.0;
+    bool on_delta = false;
+    if (by_delta) {
+        const Built delta = built(here, cell);
+        plain = smooth((delta.share - kDeltaShows) / kDeltaShows);
+        const double off_km = delta.distance_km - 0.5 * delta.width_km;
+        out.near_sea *= 1.0 - plain * smooth(delta.shore_km / kDeltaBeachKm);
+        // Its channels have built banks for themselves, through old bays as well.
+        const double bank = 1.0 - smooth(off_km / std::max(1e-6, delta.width_km));
+        const double low =
+            delta.height_m + bank * std::max(0.0, delta.level_m + kDeltaBankM - delta.height_m);
+        laid = std::max(plain, bank);
+        if (height < low) {
+            height += (low - height) * laid;
+            slope = slope * (1.0 - laid);
+        }
+        // Over older land the channel has cut down to its level, with gentle sides.
+        if (delta.flow_m3s > 0.0)
+            height = std::min(height, delta.level_m + kDeltaBankM +
+                                          30.0 * std::max(0.0, off_km - delta.width_km));
+        if (off_km < nearest) {
+            nearest = off_km;
+            on_delta = true;
+            delta_level = delta.level_m;
+            out.river_distance_km = delta.distance_km;
+            out.river_width_km = delta.width_km;
+            out.river_discharge_m3s = delta.flow_m3s;
+            out.river_low_flow = static_cast<double>(p.low_flow_m3s[delta.cell]) /
+                                 static_cast<double>(p.discharge_m3s[delta.cell]);
+        }
+    }
 
-    shaped.streams.relief_m = kRidgeToValley * kPart * rough;
-    shaped.streams.late_m = std::max(0.0, late - gorge_cut);
+    shaped.streams.relief_m = kRidgeToValley * kPart * rough * (1.0 - laid);
+    shaped.streams.late_m = std::max(0.0, late - gorge_cut) * (1.0 - laid);
     shaped.streams.late_rise_m = late_rise;
     if (dug) {
         shaped.streams.wall_m_km = length(trough_slope) / radius;
@@ -682,6 +936,10 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     shaped.streams.above_m = height - lowest;
     if (bed_weight > 0.0)
         shaped.streams.above_m = std::min(shaped.streams.above_m, height - river_level);
+    if (laid > 0.0) {
+        double& above = shaped.streams.above_m;
+        above -= laid * std::max(0.0, above);
+    }
     for (const Flood& f : floods) {
         double& above = shaped.streams.above_m;
         above += f.near * (std::min(above, std::max(0.0, height - f.water)) - above);
@@ -690,6 +948,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     const Streams::Ground ground = [this](const Vec3& at, std::size_t level, uint32_t near) {
         return shape(at, streams_->levels()[level].apart_km, near, level).streams;
     };
+    const double as_laid = height;
     bool steps_done = false;
     for (std::size_t l = 0; l < stream_levels; ++l) {
         const StreamLevel& level = streams_->levels()[l];
@@ -716,32 +975,32 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                 slope = slope * (1.0 + stepped * (step.steeper - 1.0));
             }
         }
-        Vec3 here = point;
+        Vec3 place = point;
         double wave = 0.8 * level.apart_km, swing = kStreamBends * level.apart_km;
         // Streams wind at every size; ravines run straighter down their slopes.
         const uint64_t sizes = l < 4 ? 5 - l : 1;
         for (uint64_t o = 0; o < sizes && (o == 0 || wave > 4.0 * spacing_km); ++o) {
             const Vec3 q = point * (radius / wave);
             const uint64_t field = 3 * (8 * l + o);
-            here = here + Vec3{octave_noise(seed, Stage::stream_bends, field, q),
-                               octave_noise(seed, Stage::stream_bends, field + 1, q),
-                               octave_noise(seed, Stage::stream_bends, field + 2, q)} *
-                              (swing / radius);
+            place = place + Vec3{octave_noise(seed, Stage::stream_bends, field, q),
+                                 octave_noise(seed, Stage::stream_bends, field + 1, q),
+                                 octave_noise(seed, Stage::stream_bends, field + 2, q)} *
+                                (swing / radius);
             wave *= 0.5;
             swing *= 0.5;
         }
-        double inside = 0.0, sum = 0.0, bed = 0.0, nearest = 1.0e9;
+        double inside = 0.0, sum = 0.0, bed = 0.0, closest_km = 1.0e9;
         double notch = 0.0, above_notch = 0.0, gorges = 0.0;
         Vec3 beside, notch_slope;
         for (const Stretch& s : streams_->near(point, l, cell, ground)) {
             const Vec3 line = s.to - s.from;
             const double part =
-                std::clamp(dot(here - s.from, line) / std::max(1e-18, dot(line, line)), 0.0, 1.0);
-            const Vec3 straight = here - (s.from + line * part);
+                std::clamp(dot(place - s.from, line) / std::max(1e-18, dot(line, line)), 0.0, 1.0);
+            const Vec3 straight = place - (s.from + line * part);
             const Vec3 gap = straight - point * dot(straight, point);
             const double distance = radius * length(gap);
-            if (distance < nearest) {
-                nearest = distance;
+            if (distance < closest_km) {
+                closest_km = distance;
                 beside = gap;
             }
             const double flow = runoff / weight * (s.from_km2 + (s.to_km2 - s.from_km2) * part);
@@ -774,8 +1033,8 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             gorges += in * in * deep;
             bed += in * in * (s.from_m + (s.to_m - s.from_m) * part);
         }
-        shaped.streams.stream_km = nearest;
-        shaped.streams.by_stream = nearest < 1.0e9;
+        shaped.streams.stream_km = closest_km;
+        shaped.streams.by_stream = closest_km < 1.0e9;
         shaped.streams.stream = point - beside;
         if (inside <= 0.0)
             continue;
@@ -806,18 +1065,20 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         }
         // Over the water of this stream, at the bottom of its gorge if it has one. Beside a
         // gorge the coarser water lies far below, and the nearer this stream is, the less
-        // that counts; elsewhere the two are close and the nearest in height holds.
+        // that counts; elsewhere the two are close and the closest_km in height holds.
         if (lower < 0.0) {
             const double over = height - (bed - shown * gorges) / sum;
             const double gorge = smooth(late / kRubbleM);
             above = (1.0 - gorge) * std::min(above, over) + gorge * (above + cut * (over - above));
         }
-        // The mean of several beds can lie above the walls of the nearest.
+        // The mean of several beds can lie above the walls of the closest_km.
         if (notch > 0.0)
             above = std::max(above, std::min(shaped.streams.above_m - shown * notch, above_notch));
         shaped.streams.above_m = above;
     }
 
+    // A plain at the level of the sea has nothing for them to cut into.
+    height += laid * std::max(0.0, as_laid - height);
     out.elevation_m = height;
     out.slope = length(slope - point * dot(slope, point)) / (radius * 1000.0);
     const double sink = 1.0 - open;
@@ -846,7 +1107,9 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         if (inside > 0.0) {
             out.water = Water::river;
             // (On the floor of a trough as on other valley floors: a metre below it.)
-            out.water_level_m = std::min(height, dug ? trough_m - 1.0 : river_level);
+            out.water_level_m = std::min(height, on_delta ? delta_level
+                                                 : dug    ? trough_m - 1.0
+                                                          : river_level);
             out.elevation_m = out.water_level_m -
                               river_depth_m(out.river_discharge_m3s) * std::min(1.0, 2.0 * inside);
         }

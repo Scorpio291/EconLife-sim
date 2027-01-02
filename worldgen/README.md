@@ -141,6 +141,36 @@ Not here yet: what the ice leaves behind, such as moraines, and land that still 
 The `natural` map colours the ground by climate and slope. Its woods and trees are
 part of the picture and are not stored either.
 
+### River deltas
+
+No delta is placed or drawn. `src/delta_stage.cpp` works out what each river brings to the sea
+and what the sea does to it, and `src/deltas.cpp` lets the land grow from that:
+
+- **Mud and sand** from the flow, the area, height and warmth of the land that the river
+  drains, its rock, its ice and the lakes that hold mud back (Syvitski and Milliman 2007).
+  Planets get 8 to 10 billion tonnes a year, where Earth gets 12 to 19. Half of it is taken
+  to stay near the mouth; that is a round figure.
+- **Time**: the 7,000 years since the sea came to rest at its height.
+- **A mouth that moves out.** The load fills the sea around the mouth, deep water slowly and
+  shallow water fast. The longer way makes the river run less steeply and lifts its bed, until
+  it breaks out and takes a shorter way, about where still water reaches up its bed (Ganti and
+  others 2019). It cannot climb older land that is higher than its floods. In calm water a
+  mouth also splits around its own bar, after ten widths (Jerolmack and Swenson 2007).
+- **Waves**, from the wind and the open water it blows over. They carry away what sticks out
+  more sharply than the river can keep up with (Nienhuis and others 2015), so a delta on a
+  stormy coast is smooth and small, or not there at all.
+
+So a large river in a sheltered sea makes a bird's foot, a steady swell makes an arc, and a
+river in a deep or stormy sea makes little. A planet gets some 240 deltas at resolution 4. The
+largest are 10,000 to 20,000 km2, like the Nile's and the Mississippi's. The atlas keeps them
+in `deltas` (one row each), `delta_ground` (the height of their land) and `delta_channels`
+(their branches with flow and level), and `river_ends` tells where a cell's river comes to one.
+Lesser rivers that come to the land of a larger one run on to its nearest channel.
+
+Not here yet: tides, and the funnels that they make of river mouths, deltas in lakes, and
+land that sinks under its own weight. An arm of the sea that is narrow for its river stays as
+it is. A cell that a delta has covered whole is still `ocean` in the table of cells.
+
 ## Resources
 
 Where a deposit lies follows from the ground alone: what the plates did there, the
@@ -312,7 +342,8 @@ A setting that no step reads is an error, never ignored.
 
 `manifest.json` lists every column with its type, and the meaning of the codes.
 Each column is one little-endian array in `physical/<name>.bin` or
-`deposits/<name>.bin`. `deposit_types.csv` holds the list the world was made with. In `physical/`, entry *i* of every column describes entry *i* of `cell`, which holds H3 indexes in ascending
+`deposits/<name>.bin`, and for deltas in `deltas/`, `delta_ground/` and `delta_channels/`.
+`deposit_types.csv` holds the list the world was made with. In `physical/`, entry *i* of every column describes entry *i* of `cell`, which holds H3 indexes in ascending
 order. The content hash is checked on loading.
 
 ## In a game

@@ -4,6 +4,7 @@
 #include <set>
 #include <vector>
 
+#include "made.h"
 #include "worldgen/generator.h"
 
 using namespace worldgen;
@@ -37,32 +38,51 @@ TEST_CASE("worldgen: cells cover the whole planet", "[worldgen]") {
     REQUIRE_THAT(atlas.summary.surface_area_km2, WithinRel(total, 1e-12));
 }
 
-TEST_CASE("worldgen: the sea leaves the requested share of land", "[worldgen]") {
-    for (uint64_t seed = 1; seed <= 12; ++seed) {
-        for (const double wanted : {0.1, 0.3, 0.6}) {
-            WorldSpec spec = small_planet(seed);
-            spec.surface.land_fraction = wanted;
-            const WorldAtlas atlas = generate(spec);
-            double dry = 0.0;
-            for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
-                const bool ocean =
-                    atlas.physical.surface[i] == static_cast<uint8_t>(Surface::ocean);
-                if (!ocean)
-                    dry += atlas.physical.area_km2[i];
-                if (ocean)
-                    REQUIRE(atlas.physical.elevation_m[i] <= 0.0f);
-            }
-            INFO("seed " << seed << ", wanted " << wanted);
-            const double got = dry / atlas.summary.surface_area_km2;
-            REQUIRE(std::abs(got - wanted) <= 0.02);
-            REQUIRE_THAT(atlas.summary.land_fraction, WithinRel(got, 1e-9));
+namespace {
+// In six tests, as each planet takes a while.
+void check_land(double wanted, uint64_t first) {
+    for (uint64_t seed = first; seed < first + 6; ++seed) {
+        WorldSpec spec = small_planet(seed);
+        spec.surface.land_fraction = wanted;
+        const WorldAtlas atlas = generate(spec);
+        double dry = 0.0;
+        for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
+            const bool ocean = atlas.physical.surface[i] == static_cast<uint8_t>(Surface::ocean);
+            if (!ocean)
+                dry += atlas.physical.area_km2[i];
+            if (ocean)
+                REQUIRE(atlas.physical.elevation_m[i] <= 0.0f);
         }
+        INFO("seed " << seed << ", wanted " << wanted);
+        const double got = dry / atlas.summary.surface_area_km2;
+        REQUIRE(std::abs(got - wanted) <= 0.02);
+        REQUIRE_THAT(atlas.summary.land_fraction, WithinRel(got, 1e-9));
     }
+}
+}  // namespace
+
+TEST_CASE("worldgen: the sea leaves the requested share of land", "[worldgen]") {
+    check_land(0.3, 1);
+}
+TEST_CASE("worldgen: the sea leaves the requested share of land on six more", "[worldgen]") {
+    check_land(0.3, 7);
+}
+TEST_CASE("worldgen: the sea leaves as little land as requested", "[worldgen]") {
+    check_land(0.1, 1);
+}
+TEST_CASE("worldgen: the sea leaves as little land as requested on six more", "[worldgen]") {
+    check_land(0.1, 7);
+}
+TEST_CASE("worldgen: the sea leaves as much land as requested", "[worldgen]") {
+    check_land(0.6, 1);
+}
+TEST_CASE("worldgen: the sea leaves as much land as requested on six more", "[worldgen]") {
+    check_land(0.6, 7);
 }
 
 TEST_CASE("worldgen: boundary types follow the relative motion of the plates", "[worldgen]") {
     for (uint64_t seed = 1; seed <= 6; ++seed) {
-        const WorldAtlas atlas = generate(small_planet(seed));
+        const WorldAtlas atlas = made(small_planet(seed));
         const PhysicalLayer& p = atlas.physical;
         std::set<uint8_t> kinds;
         for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
@@ -84,7 +104,7 @@ TEST_CASE("worldgen: boundary types follow the relative motion of the plates", "
 
 TEST_CASE("worldgen: sea floor is young at ridges and older away from them", "[worldgen]") {
     for (uint64_t seed = 1; seed <= 6; ++seed) {
-        const WorldAtlas atlas = generate(small_planet(seed));
+        const WorldAtlas atlas = made(small_planet(seed));
         const PhysicalLayer& p = atlas.physical;
         double elsewhere = 0.0;
         int n = 0;
@@ -109,7 +129,7 @@ TEST_CASE("worldgen: colliding continents raise mountains and rifts sink", "[wor
     double collision = 0.0, rift = 0.0, interior = 0.0;
     int collision_n = 0, rift_n = 0, interior_n = 0;
     for (uint64_t seed = 1; seed <= 8; ++seed) {
-        const WorldAtlas atlas = generate(small_planet(seed));
+        const WorldAtlas atlas = made(small_planet(seed));
         const PhysicalLayer& p = atlas.physical;
         for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
             if (p.crust[i] != static_cast<uint8_t>(CrustType::continental))
@@ -134,7 +154,7 @@ TEST_CASE("worldgen: colliding continents raise mountains and rifts sink", "[wor
 }
 
 TEST_CASE("worldgen: planet settings change the planet in the expected direction", "[worldgen]") {
-    const WorldAtlas earth = generate(small_planet(3));
+    const WorldAtlas earth = made(small_planet(3));
 
     SECTION("weaker gravity carries higher mountains") {
         WorldSpec spec = small_planet(3);
@@ -171,7 +191,7 @@ TEST_CASE("worldgen: planet settings change the planet in the expected direction
 TEST_CASE("worldgen: annual sunlight matches known values for Earth", "[worldgen]") {
     // Global mean is a quarter of the solar constant for any tilt. The equator
     // gets about 417 W/m2 and the poles about 173.
-    const WorldAtlas atlas = generate(small_planet(1));
+    const WorldAtlas atlas = made(small_planet(1));
     double sum = 0.0;
     for (std::size_t i = 0; i < atlas.cell_count(); ++i)
         sum += static_cast<double>(atlas.physical.insolation_wm2[i]) * atlas.physical.area_km2[i];
@@ -219,10 +239,10 @@ TEST_CASE("worldgen: the plate count is respected and plates cover the planet", 
 TEST_CASE("worldgen: a finer grid shows the same planet", "[worldgen]") {
     // Compares each coarse cell with the average of the fine cells inside it.
     for (uint64_t seed = 1; seed <= 3; ++seed) {
-        const WorldAtlas coarse = generate(small_planet(seed));
+        const WorldAtlas coarse = made(small_planet(seed));
         WorldSpec spec = small_planet(seed);
         spec.base_resolution = 3;
-        const WorldAtlas fine = generate(spec);
+        const WorldAtlas fine = made(spec);
 
         std::vector<double> sum(coarse.cell_count(), 0.0);
         std::vector<int> count(coarse.cell_count(), 0);
@@ -251,7 +271,7 @@ TEST_CASE("worldgen: a finer grid shows the same planet", "[worldgen]") {
 TEST_CASE("worldgen: nothing stands higher than its weight allows", "[worldgen]") {
     // Slow plates once let volcanoes pile up to 31 km.
     for (uint64_t seed = 1; seed <= 12; ++seed) {
-        const WorldAtlas atlas = generate(small_planet(seed));
+        const WorldAtlas atlas = made(small_planet(seed));
         INFO("seed " << seed);
         REQUIRE(atlas.summary.max_elevation_m > 3000.0);
         REQUIRE(atlas.summary.max_elevation_m < 10000.0);

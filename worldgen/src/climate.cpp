@@ -150,10 +150,22 @@ Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
 
     Moisture water;
     Climate climate;
+    // Calm months count as windy ones do: gusts come from all sides.
+    const auto speeds = [n](const Seasons& seasons) {
+        std::vector<float> out(n, 0.0f);
+        for (std::size_t m = 0; m < seasons.east_ms.size(); ++m)
+            for (std::size_t i = 0; i < n; ++i)
+                out[i] += static_cast<float>(std::hypot(static_cast<double>(seasons.east_ms[m][i]),
+                                                        static_cast<double>(seasons.north_ms[m][i]),
+                                                        kGustMs) /
+                                             kMonths);
+        return out;
+    };
     if (spec.base_resolution <= kFinestSolved) {
         const Seasons seasons = settle_air(spec, grid, ground, layer.insolation_wm2, solar_constant,
                                            mean, lapse, water);
         climate.temperature_c = at_ground(seasons.sea_level_c, ground, lapse);
+        climate.wind_ms = speeds(seasons);
     } else {
         // Air crosses oceans, which takes many sweeps on a fine grid. So it is followed
         // on a coarse one first; the fine grid only adds its own mountains and coasts.
@@ -192,6 +204,7 @@ Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
         water.soil_mm = finer(water.soil_mm);
         water.snow_mm = finer(water.snow_mm);
         climate.temperature_c = at_ground(seasons.sea_level_c, ground, lapse);
+        climate.wind_ms = speeds(seasons);
         carry_water(grid, ground, seasons, climate.temperature_c, 1, kFineSweeps, water);
     }
     climate.rain = std::move(water.rain);
