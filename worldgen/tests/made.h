@@ -3,7 +3,6 @@
 #pragma once
 
 #include <filesystem>
-#include <random>
 #include <string>
 
 #include "worldgen/generator.h"
@@ -36,8 +35,14 @@ inline worldgen::WorldAtlas made(const worldgen::WorldSpec& spec) {
     }
     worldgen::WorldAtlas atlas = worldgen::generate(spec);
     // Written beside its place and then moved there, as another test may look for it now.
-    fs::path draft = place;
-    draft += "." + std::to_string(std::random_device{}());
+    // Only one test can create a folder, so the first free number is this test's own.
+    fs::create_directories(place.parent_path());
+    fs::path draft;
+    int number = 0;
+    do {
+        draft = place;
+        draft += "." + std::to_string(number++);
+    } while (!fs::create_directory(draft));
     worldgen::save_atlas(atlas, draft.string());
     fs::rename(draft, place, ignored);
     if (ignored)
