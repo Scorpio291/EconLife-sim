@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Generated planets</title>
-<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Zooms smoothly from the whole planet to 1 km and keeps finished planets in the browser, with villages, towns and cities from 4000 BC to 2000, forests, deserts, snow, winding rivers, deltas, fjords, canyons, meteor craters, height, temperature, rain, rock, plates and mineral deposits, in a dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
+<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Zooms smoothly from the whole planet to 1 km and keeps finished planets in the browser, with forests, deserts, snow, winding rivers, deltas, fjords, canyons, meteor craters, height, temperature, rain, rock, plates and mineral deposits. Optional layers add people with towns and roads, by time period, and magic. Dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;min-width:0}
@@ -19,6 +19,7 @@ canvas:active{cursor:grabbing}
 #ores button{display:flex;align-items:center;gap:8px}
 #ores i{width:12px;height:12px;border-radius:50%;flex:none;border:1px solid #0a2540;box-shadow:0 0 0 1px #fff}
 #amounts button{width:100%;text-align:left;margin-top:6px}
+#extras{margin:24px 0 0}#extras summary{font-weight:600;font-size:16px;color:#8fd3ff;cursor:pointer;padding:10px 0}
 #towns button,#zones button,#craters button{width:100%;text-align:left;margin-top:6px;display:flex;justify-content:space-between;gap:8px}
 #towns span,#zones span,#craters span{font-variant-numeric:tabular-nums}
 #found button{margin-top:8px}
@@ -60,18 +61,21 @@ dd{margin:0;font-weight:600;text-align:right}
 <aside>
 <h1>Planet generator</h1>
 <form id="seedform"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off" maxlength="15" pattern="[0-9]{1,15}" title="A whole number, up to 15 digits"><button id="make">Make</button><button id="random" type="button">Random planet</button></form>
-<h2>People</h2><div class="two" id="periods"></div><p class="note" id="lived" role="status"></p><div id="towns"></div>
-<h2>Magic</h2><div class="two" id="magics"></div><p class="note" id="zoned" role="status"></p><div id="zones"></div>
 <h2>Settings</h2><div id="dials"></div><button id="reset" type="button">Earth's settings</button>
 <button id="finest" type="button" aria-pressed="false">Finest map</button><p class="note" id="fine" role="status"></p>
-<h2>Stored on this device</h2><p class="note" id="kept"></p><button id="clear" type="button" hidden></button>
 <h2>Show</h2><div class="two" id="layers"></div>
 <h2>Reading the map</h2><div id="key"></div>
 <h2>Resources</h2><div id="ores"></div><div id="amounts"></div>
 <h2>This planet</h2><dl id="facts"></dl><div id="craters"></div>
+<details id="extras"><summary>Extra layers</summary>
+<p class="note">Not part of the planet. A game adds what it needs, and the land stays as it is.</p>
+<h2>People</h2><div class="two" id="periods"></div><p class="note" id="lived" role="status"></p><div id="towns"></div>
+<h2>Magic</h2><div class="two" id="magics"></div><p class="note" id="zoned" role="status"></p><div id="zones"></div>
+</details>
+<h2>Stored on this device</h2><p class="note" id="kept"></p><button id="clear" type="button" hidden></button>
 <h2 id="recenth" hidden>Recent seeds</h2><div id="recent"></div>
 <p class="note">The generator itself runs here on your device. It makes the planet once, then draws it as map tiles and stores both in this browser, so a planet you come back to opens at once. Zoom in until the view is 1 km wide: valleys, streams and woods get finer on the way. The same seed and settings give the same planet; the finest map has seven times as many cells, which moves coasts and rivers and can open or close a strait.</p>
-<p class="note">Rock decides where resources lie, and nothing else. People come afterwards: they farm the best land, and towns grow where the spare food can be carried. Roads join the towns that people travel between most, and go round hills and bad ground.</p>
+<p class="note">Rock decides where resources lie, and nothing else. People are an extra layer: where a game wants them, they farm the best land, towns grow where the spare food can be carried, and roads join the towns that people travel between most.</p>
 </aside></main>
 <script src="store.js"></script><script src="globe.js"></script>
 <script>
@@ -100,8 +104,8 @@ const dials=[
  {id:'plants',name:'Plants on land for',min:0,max:600,step:10,earth:400,show:v=>v?num(v)+' million years':'Never'},
  {id:'impacts',name:'Meteor strikes',min:0,max:20,step:1,earth:1,show:v=>v?v===1?'As on Earth':num(v)+' times Earth':'None'}];
 let set=Object.fromEntries(dials.map(d=>[d.id,d.earth])),seed=0,recent=[];
-const periods=[['','Nobody'],['neolithic','4000 BC'],['bronze_age','1500 BC'],['iron_age','800 BC'],['classical','AD 100'],['medieval','1300'],['early_modern','1700'],['industrial','1900'],['modern','2000']];
-let period='medieval',cities=[],local=[],magic=false,zones=[];
+const periods=[['','Nobody'],['neolithic','Neolithic'],['bronze_age','Bronze Age'],['iron_age','Iron Age'],['classical','Classical'],['medieval','Medieval'],['early_modern','Early Modern'],['industrial','Industrial'],['modern','Modern']];
+let period='',cities=[],local=[],magic=false,zones=[];
 let layer=0,lon=.6,lat=.25,zoom=1,spin=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 const calm=!spin,cv=$('globe'),wait=t=>{if($('wait').textContent!==t)$('wait').textContent=t};
 const phone=matchMedia('(max-width:640px)').matches||(navigator.deviceMemory||8)<=4;
@@ -270,14 +274,15 @@ function peopled(p,z){
 }
 const ages=()=>{$('periods').innerHTML=periods.map(([k,n])=>`<button type="button" data-period="${k}" aria-pressed="${k===period}">${n}</button>`).join('')};
 const spells=()=>{$('magics').innerHTML=[['','Off'],['on','On']].map(([k,n])=>`<button type="button" data-magic="${k}" aria-pressed="${magic===!!k}">${n}</button>`).join('')};
-function cast(on){magic=on;spells();if(!on&&layers[layer].id==='magic'){layer=0;menu()}live(period)}
+function cast(on){magic=on;spells();if(!on&&layers[layer].id==='magic')layer=0;live(period)}
 $('magics').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||magic===!!b.dataset.magic)return;const k=b.dataset.magic;cast(!!k);$('magics').querySelector(`[data-magic="${k}"]`).focus()});
 $('periods').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.dataset.period===period)return;
- if(!b.dataset.period&&needy()){layer=0;menu()}
+ if(!b.dataset.period&&needy())layer=0;
  live(b.dataset.period);$('periods').querySelector(`[data-period="${period}"]`).focus()});
-// These maps show nothing where nobody lives.
+// These maps show nothing without their layer.
+const absent=id=>['people','roads'].includes(id)?!period:id==='magic'&&!magic;
 const needy=()=>['people','roads'].includes(layers[layer].id);
-function live(p){period=p;ages();localAt=null;local=[];paint()}
+function live(p){period=p;ages();menu();localAt=null;local=[];paint()}
 function paint(){share=0;down=-1;if(planet?.opened)wait('Drawing the map');planet?.look(looks())}
 function plant(s){if(s!==seed)zoom=1;seed=s;recent=[s,...recent.filter(x=>x!==s)].slice(0,8);
  $('recenth').hidden=false;$('recent').innerHTML=recent.map(x=>`<button type="button" data-seed="${x}">${x}</button>`).join('');make()}
@@ -293,12 +298,12 @@ const pick=()=>$('finest').setAttribute('aria-pressed',finest);pick();
 $('finest').addEventListener('click',()=>{finest=!finest;pick();if(finest)improve();else if(finer){planet.cancel();make()}});
 $('reset').addEventListener('click',()=>{for(const d of dials)set[d.id]=d.earth;dial();make()});
 function menu(){
- $('layers').innerHTML=layers.map((l,i)=>`<button type="button" id="layer-${i}" aria-pressed="${i===layer}">${l.name}</button>`).join('');
+ $('layers').innerHTML=layers.map((l,i)=>absent(l.id)?'':`<button type="button" id="layer-${i}" aria-pressed="${i===layer}">${l.name}</button>`).join('');
  $('key').innerHTML=layers[layer].key.map(k=>`<div><i style="background:${k[0]}"></i>${k[1]}</div>`).join('');
 }
-$('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];if(layers[layer].id==='magic'&&!magic){menu();$(b.id).focus();return cast(true)}if(needy()&&!period){menu();$(b.id).focus();return live('medieval')}menu();$(b.id).focus();paint()});
+$('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];menu();$(b.id).focus();paint()});
 window.claude?.hot?.snapshot(()=>({seed,set,layer,recent,chosen,period,magic}));
-const start=d=>{if(d&&d.seed){set={...set,...d.set};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[];period=d.period??period;magic=!!d.magic}dial();ages();spells();menu();if(d&&d.seed)plant(d.seed);else roll()};
+const start=d=>{if(d&&d.seed){set={...set,...d.set};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[];period=d.period??period;magic=!!d.magic;if(absent(layers[layer]?.id))layer=0;$('extras').open=!!(period||magic)}dial();ages();spells();menu();if(d&&d.seed)plant(d.seed);else roll()};
 const clampLat=v=>Math.max(-1.55,Math.min(1.55,v));
 const turn=(x,y)=>{lon=(lon-x)%(2*Math.PI);lat=clampLat(lat+y);draw()};
 const touch=new Map();let gap=0,moved=0;

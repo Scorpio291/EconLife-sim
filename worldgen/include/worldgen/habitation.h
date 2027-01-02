@@ -23,7 +23,6 @@ namespace worldgen {
 struct Period {
     std::string key;
     std::string name;
-    int year = 0;
     double cropped_share = 0.0;
     double net_yield = 0.0;
     double km2_per_worker = 0.0;
