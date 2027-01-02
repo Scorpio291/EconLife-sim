@@ -174,6 +174,7 @@ Color ground_color(const Pixel& px) {
         c = mixed(c, {214, 200, 160},
                   0.8 * (1.0 - step(1.5, kBeachM, g.elevation_m)) * step(0.3, 0.6, g.near_sea) *
                       std::min(1.0, kBeachKm / std::max(px.km, shore_km)) * off_stream);
+    c = mixed(c, {188, 180, 152}, 0.4 * g.old_beach * (1.0 - 0.6 * px.woods));
     // Snow stays where even the warmest month hardly melts it, less on steep faces.
     const double cold =
         0.5 - g.warmest_month_c + 2.5 * px.broad + px.patches - 4.0 * step(0.5, 1.2, hidden);

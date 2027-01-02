@@ -1,6 +1,7 @@
 #include "worldgen/generator.h"
 
 #include "grid.h"
+#include "ice.h"
 #include "meanders.h"
 #include "stages.h"
 
@@ -27,8 +28,13 @@ WorldAtlas generate(const WorldSpec& spec, const std::vector<DepositType>& depos
     const Climate climate = build_climate(spec, grid, atlas);
     build_rivers(grid, climate, atlas);
     build_geology(spec, grid, traces, atlas);
+    // Ice follows the valleys and the rock, and rivers run over the ground that it leaves.
+    const IceAges ages = follow_ice_ages(spec, grid, climate, atlas);
+    let_rise(grid, ages, atlas);
+    build_rivers(grid, climate, atlas);
+    build_geology(spec, grid, traces, atlas);
     cut_gorges(grid, traces, atlas);
-    carve_ice(spec, grid, climate, atlas);
+    carve_ice(grid, ages, atlas);
     build_deltas(climate, atlas);
     atlas.meanders = grow_meanders(spec.seed);
     fill_craters(grid, climate, atlas);

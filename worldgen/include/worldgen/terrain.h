@@ -36,6 +36,8 @@ struct GroundPoint {
     double precipitation_mm = 0.0;
     double slope = 0.0;     // metres a metre, over some tens of metres
     double near_sea = 0.0;  // 1 at the coast, 0 from about a cell inland
+    // 1 on the crest of a bank that waves threw up before the land rose out of the sea.
+    double old_beach = 0.0;
     // The nearest river: how far its middle is, how wide it is and how much it
     // carries. discharge 0 means that none is near.
     double river_distance_km = 0.0;

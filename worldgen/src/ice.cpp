@@ -39,7 +39,6 @@ constexpr double kSeaFallsM = 130.0;
 constexpr double kSoftness = 9.3e-25 * 3.156e7;
 constexpr double kSlides = 0.5;  // the share of a glacier's movement, on average
 constexpr double kSecondsPerYear = 3.156e7;
-constexpr double kSinksYears = 3000.0;  // the ground gives way under ice this fast
 
 // Melt per degree-day: 3 mm of snow and 8 mm of ice in models of ice sheets (Hock 2003).
 // The days of a month differ from their mean by about 5 K, as in the same models.
@@ -110,8 +109,14 @@ double trough_form(Rock rock) {
 
 IceAges follow_ice(const Grid& grid, const IceAgeInput& in) {
     const std::size_t n = grid.size();
-    IceAges out{std::vector<double>(n, 0.0), std::vector<double>(n, 0.0),
-                std::vector<double>(n, 0.0)};
+    IceAges out;
+    for (std::vector<double>* const column :
+         {&out.thickest_m, &out.bed_m2, &out.fall_m, &out.still_low_m, &out.old_shore_m})
+        column->assign(n, 0.0);
+    std::vector<double> sinks(n);
+    std::array<std::vector<double>, kGround.size()> given;
+    for (std::vector<double>& part : given)
+        part.assign(n, 0.0);
     const double lapse = in.lapse_k_per_km / 1000.0;
     const double weight = kIceDensity * in.gravity_ms2;  // Pa for each metre
     const double flows = 2.0 * kSoftness / 5.0 * std::pow(weight, 3.0) / (1.0 - kSlides);
@@ -289,16 +294,21 @@ IceAges follow_ice(const Grid& grid, const IceAgeInput& in) {
         }
 
         // The ground sinks under the ice, and over some hundred kilometres around it.
-        std::vector<double> sinks(n);
         for (std::size_t i = 0; i < n; ++i)
             sinks[i] = ice[i] * kIceDensity / kMantleDensity;
         sinks = spread(grid, std::move(sinks), 100.0);
-        const double settles = -std::expm1(-kClimateYears / kSinksYears);
+        for (std::size_t k = 0; k < kGround.size(); ++k) {
+            const double settles = -std::expm1(-kClimateYears / kGround[k].years);
+            for (std::size_t i = 0; i < n; ++i)
+                given[k][i] += settles * (kGround[k].share * sinks[i] - given[k][i]);
+        }
         for (std::size_t i = 0; i < n; ++i) {
-            sunk[i] += settles * (sinks[i] - sunk[i]);
+            sunk[i] = given[0][i] + given[1][i];
             surface[i] =
                 ice[i] > 0.0 ? in.height_m[i] - sunk[i] + ice[i] : in.height_m[i] - sunk[i];
             out.thickest_m[i] = std::max(out.thickest_m[i], ice[i]);
+            // Ice keeps the sea out. Once it is gone the sea comes in over the ground still low.
+            out.old_shore_m[i] = ice[i] > 0.0 ? 0.0 : std::max(out.old_shore_m[i], sea + sunk[i]);
             if (in.ocean[i] != 0)
                 continue;
             // What the cell's own peaks feed leaves through its valley as well.
@@ -343,6 +353,15 @@ IceAges follow_ice(const Grid& grid, const IceAgeInput& in) {
             }
         }
     }
+    // Ice that is there to this day holds the ground down where it is: that is its height.
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t k = 0; k < kGround.size(); ++k)
+            out.still_low_m[i] += std::exp(-kSinceIceYears / kGround[k].years) *
+                                  (given[k][i] - kGround[k].share * sinks[i]);
+        out.still_low_m[i] = std::max(0.0, out.still_low_m[i]);
+        out.old_shore_m[i] =
+            ice[i] > 0.0 ? 0.0 : std::max(0.0, out.old_shore_m[i] - sinks[i] - out.still_low_m[i]);
+    }
     for (std::size_t i = 0; i < n; ++i) {
         out.bed_m2[i] = carved[i] - kBrookM2;
         out.fall_m[i] = out.bed_m2[i] > 0.0 ? out.fall_m[i] / out.bed_m2[i] : 0.0;
@@ -371,8 +390,9 @@ double highest_bed(const std::array<double, 3>& level, const std::array<double, 
     return highest;
 }
 
-void carve_ice(const WorldSpec& spec, const Grid& grid, const Climate& warm, WorldAtlas& atlas) {
-    PhysicalLayer& p = atlas.physical;
+IceAges follow_ice_ages(const WorldSpec& spec, const Grid& grid, const Climate& warm,
+                        const WorldAtlas& atlas) {
+    const PhysicalLayer& p = atlas.physical;
     const std::size_t n = grid.size();
     IceAgeInput in;
     in.height_m.assign(p.elevation_m.begin(), p.elevation_m.end());
@@ -421,28 +441,85 @@ void carve_ice(const WorldSpec& spec, const Grid& grid, const Climate& warm, Wor
             t.surface[i] = static_cast<uint8_t>(Surface::land);
     }
     cold = build_climate(then.spec, grid, then, kIceAgeCoolerK);
-    ages = follow_ice(grid, in);
+    return follow_ice(grid, in);
+}
 
+void let_rise(const Grid& grid, const IceAges& ages, WorldAtlas& atlas) {
+    PhysicalLayer& p = atlas.physical;
+    const std::size_t n = grid.size();
+    p.still_low_m.assign(ages.still_low_m.begin(), ages.still_low_m.end());
+    p.old_shore_m.assign(n, 0.0F);
+    for (std::size_t i = 0; i < n; ++i)
+        p.elevation_m[i] -= p.still_low_m[i];
+    // The sea comes in wherever it finds a way, but not into the hole of a crater: that has a rim.
+    const auto flood = [&](const auto& under, const auto& reached) {
+        std::vector<uint32_t> row;
+        std::vector<uint8_t> seen(n, 0);
+        for (uint32_t i = 0; i < n; ++i)
+            if (p.surface[i] == static_cast<uint8_t>(Surface::ocean)) {
+                row.push_back(i);
+                seen[i] = 1;
+            }
+        for (std::size_t k = 0; k < row.size(); ++k)
+            for (uint32_t e = grid.first_neighbor[row[k]]; e < grid.first_neighbor[row[k] + 1];
+                 ++e) {
+                const uint32_t b = grid.neighbor[e];
+                if (seen[b] != 0 || p.crater_m[b] != 0.0F || !under(b))
+                    continue;
+                seen[b] = 1;
+                row.push_back(b);
+                reached(b);
+            }
+    };
+    flood([&](uint32_t i) { return p.elevation_m[i] < 0.0F; },
+          [&](uint32_t i) {
+              p.surface[i] = static_cast<uint8_t>(Surface::ocean);
+              p.climate_zone[i] = static_cast<uint8_t>(ClimateZone::sea);
+          });
+    flood([&](uint32_t i) { return static_cast<double>(p.elevation_m[i]) < ages.old_shore_m[i]; },
+          [&](uint32_t i) { p.old_shore_m[i] = static_cast<float>(ages.old_shore_m[i]); });
+    PlanetSummary& s = atlas.summary;
+    double land_km2 = 0.0;
+    s.ocean_volume_km3 = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (p.surface[i] == static_cast<uint8_t>(Surface::ocean)) {
+            s.ocean_volume_km3 -= static_cast<double>(p.elevation_m[i]) / 1000.0 * grid.area_km2[i];
+            continue;
+        }
+        land_km2 += grid.area_km2[i];
+        if (p.elevation_m[i] < 0.0F)
+            p.surface[i] = static_cast<uint8_t>(Surface::basin);
+    }
+    s.land_fraction = land_km2 / s.surface_area_km2;
+}
+
+void carve_ice(const Grid& grid, const IceAges& ages, WorldAtlas& atlas) {
+    PhysicalLayer& p = atlas.physical;
+    const std::size_t n = grid.size();
+    const auto ocean = [&](uint32_t i) {
+        return p.surface[i] == static_cast<uint8_t>(Surface::ocean);
+    };
     p.ice_age_ice_m.assign(ages.thickest_m.begin(), ages.thickest_m.end());
     p.trough_depth_m.assign(n, 0.0F);
     p.trough_bed_m.assign(n, 0.0F);
     p.trough_water_m.assign(n, 0.0F);
     const auto level = [&](uint32_t i) {
-        return in.ocean[i] != 0 ? 0.0 : std::max(0.0, static_cast<double>(p.water_level_m[i]));
+        return ocean(i) ? 0.0 : std::max(0.0, static_cast<double>(p.water_level_m[i]));
     };
     const auto gorge = [&](uint32_t i) { return static_cast<double>(p.gorge_depth_m[i]); };
     const auto trough = [&](uint32_t i) { return static_cast<double>(p.trough_bed_m[i]); };
     const auto lowest = [&](uint32_t i) {
         // Out at sea ice floats, and carves no more, soon after it meets deeper water than
         // there was then.
-        return in.ocean[i] != 0 ? std::max(in.height_m[i], -kSeaFallsM)
-                                : level(i) - std::max(gorge(i), trough(i));
+        return ocean(i) ? std::max(static_cast<double>(p.elevation_m[i]), -kSeaFallsM)
+                        : level(i) - std::max(gorge(i), trough(i));
     };
     for (const uint32_t i : from_the_mouths_up(p)) {
-        if (in.ocean[i] != 0)
+        if (ocean(i))
             continue;
         const uint32_t to = p.downstream[i];
-        const double deep = std::sqrt(1.5 * ages.bed_m2[i] * in.form[i]);
+        const double deep =
+            std::sqrt(1.5 * ages.bed_m2[i] * trough_form(static_cast<Rock>(p.rock[i])));
         if (to == kNowhere) {
             p.trough_water_m[i] = static_cast<float>(level(i));
             continue;
@@ -459,7 +536,7 @@ void carve_ice(const WorldSpec& spec, const Grid& grid, const Climate& warm, Wor
         }
         const auto through = [&](const auto& of) {
             return std::array<double, 3>{0.5 * (of(i) + of(to)), of(to),
-                                         in.ocean[next] != 0 ? 0.0 : 0.5 * (of(to) + of(next))};
+                                         ocean(next) ? 0.0 : 0.5 * (of(to) + of(next))};
         };
         p.trough_water_m[i] = static_cast<float>(
             std::max(static_cast<double>(p.trough_water_m[to]),
