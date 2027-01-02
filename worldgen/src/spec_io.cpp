@@ -90,6 +90,7 @@ std::vector<std::string> problems_with(const WorldSpec& spec) {
     range("planet.axial_tilt_degrees", spec.planet.axial_tilt_degrees, 0.0, 90.0);
     range("planet.solar_distance_au", spec.planet.solar_distance_au, 0.01, 100.0);
     range("planet.star_luminosity_solar", spec.planet.star_luminosity_solar, 0.0001, 1000.0);
+    range("planet.impact_rate", spec.planet.impact_rate, 0.0, 100.0);
     range("surface.land_fraction", spec.surface.land_fraction, 0.02, 0.95);
     if (spec.surface.plate_count != 0)
         range("surface.plate_count", spec.surface.plate_count, 2, 100);
@@ -131,6 +132,7 @@ WorldSpec spec_from_json(const std::string& text) {
         r.number("axial_tilt_degrees", spec.planet.axial_tilt_degrees);
         r.number("solar_distance_au", spec.planet.solar_distance_au);
         r.number("star_luminosity_solar", spec.planet.star_luminosity_solar);
+        r.number("impact_rate", spec.planet.impact_rate);
         r.finish();
     }
     if (const json* surface = top.find("surface")) {
@@ -169,7 +171,8 @@ std::string spec_to_json(const WorldSpec& spec) {
           {"surface_gravity_ms2", spec.planet.surface_gravity_ms2},
           {"axial_tilt_degrees", spec.planet.axial_tilt_degrees},
           {"solar_distance_au", spec.planet.solar_distance_au},
-          {"star_luminosity_solar", spec.planet.star_luminosity_solar}}},
+          {"star_luminosity_solar", spec.planet.star_luminosity_solar},
+          {"impact_rate", spec.planet.impact_rate}}},
         {"surface",
          {{"plate_count", spec.surface.plate_count},
           {"land_fraction", spec.surface.land_fraction}}},

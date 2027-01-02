@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Generated planets</title>
-<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Zooms smoothly from the whole planet to 1 km and keeps finished planets in the browser, with villages, towns and cities from 4000 BC to 2000, forests, deserts, snow, rivers, height, temperature, rain, rock, plates and mineral deposits, in a dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
+<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Zooms smoothly from the whole planet to 1 km and keeps finished planets in the browser, with villages, towns and cities from 4000 BC to 2000, forests, deserts, snow, winding rivers, deltas, fjords, canyons, meteor craters, height, temperature, rain, rock, plates and mineral deposits, in a dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;min-width:0}
@@ -19,8 +19,8 @@ canvas:active{cursor:grabbing}
 #ores button{display:flex;align-items:center;gap:8px}
 #ores i{width:12px;height:12px;border-radius:50%;flex:none;border:1px solid #0a2540;box-shadow:0 0 0 1px #fff}
 #amounts button{width:100%;text-align:left;margin-top:6px}
-#towns button,#zones button{width:100%;text-align:left;margin-top:6px;display:flex;justify-content:space-between;gap:8px}
-#towns span,#zones span{font-variant-numeric:tabular-nums}
+#towns button,#zones button,#craters button{width:100%;text-align:left;margin-top:6px;display:flex;justify-content:space-between;gap:8px}
+#towns span,#zones span,#craters span{font-variant-numeric:tabular-nums}
 #found button{margin-top:8px}
 canvas:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #ff5c8a;outline-offset:2px}
 #wait{position:absolute;left:0;right:0;bottom:14px;text-align:center;color:#8fd3ff;padding:0 16px;pointer-events:none}
@@ -68,7 +68,7 @@ dd{margin:0;font-weight:600;text-align:right}
 <h2>Show</h2><div class="two" id="layers"></div>
 <h2>Reading the map</h2><div id="key"></div>
 <h2>Resources</h2><div id="ores"></div><div id="amounts"></div>
-<h2>This planet</h2><dl id="facts"></dl>
+<h2>This planet</h2><dl id="facts"></dl><div id="craters"></div>
 <h2 id="recenth" hidden>Recent seeds</h2><div id="recent"></div>
 <p class="note">The generator itself runs here on your device. It makes the planet once, then draws it as map tiles and stores both in this browser, so a planet you come back to opens at once. Zoom in until the view is 1 km wide: valleys, streams and woods get finer on the way. The same seed and settings give the same planet; the finest map has seven times as many cells, which moves coasts and rivers and can open or close a strait.</p>
 <p class="note">Rock decides where resources lie, and nothing else. People come afterwards: they farm the best land, and towns grow where the spare food can be carried. Roads join the towns that people travel between most, and go round hills and bad ground.</p>
@@ -97,7 +97,8 @@ const dials=[
  {id:'gravity',name:'Gravity',min:3,max:20,step:.1,earth:9.8,show:v=>num(v/9.8*100)+'% of Earth'},
  {id:'sun',name:'Sunlight',min:.7,max:1.3,step:.01,earth:1,show:v=>num(v*100)+'% of Earth'},
  {id:'tilt',name:'Tilt of the axis',min:0,max:60,step:1,earth:23,show:v=>v+'°'},
- {id:'plants',name:'Plants on land for',min:0,max:600,step:10,earth:400,show:v=>v?num(v)+' million years':'Never'}];
+ {id:'plants',name:'Plants on land for',min:0,max:600,step:10,earth:400,show:v=>v?num(v)+' million years':'Never'},
+ {id:'impacts',name:'Meteor strikes',min:0,max:20,step:1,earth:1,show:v=>v?v===1?'As on Earth':num(v)+' times Earth':'None'}];
 let set=Object.fromEntries(dials.map(d=>[d.id,d.earth])),seed=0,recent=[];
 const periods=[['','Nobody'],['neolithic','4000 BC'],['bronze_age','1500 BC'],['iron_age','800 BC'],['classical','AD 100'],['medieval','1300'],['early_modern','1700'],['industrial','1900'],['modern','2000']];
 let period='medieval',cities=[],local=[],magic=false,zones=[];
@@ -210,12 +211,14 @@ function near(){
 }
 const fail=t=>wait(t);
 function facts(f){
+ const way=(d,a,b)=>num(Math.abs(d),1)+'° '+(d<0?b:a);
+ $('craters').replaceChildren(...f.craters.map(([la,lo,km])=>{const c={...place([way(la,'N','S')+', '+way(lo,'E','W'),la,lo,0,0,-1]),what:'Meteor crater',km:km/2,food:1,effort:1},b=go(c),n=document.createElement('span');b.textContent=c.what;n.textContent=num(km,km<10?1:0)+' km';b.append(n);return b}));
  $('facts').replaceChildren(...[['Land',num(f.land*100)+'%'],['Surface',num(f.surface/1e6)+' million km²'],['Plates',f.plates],['Highest cell',num(f.highest)+' m'],['Deepest cell',num(-f.deepest)+' m down'],['Average land height',num(f.mean_land)+' m'],['Average temperature',num(f.warmth,1)+' °C'],['Rain on land',num(f.rain)+' mm a year'],['Largest river',num(f.river)+' m³/s'],['Land that drains inland',num(f.inland*100)+'%'],['Deposits',num(f.deposits)]]
  .flatMap(([a,b])=>[['dt',a],['dd',b]]).map(([t,x])=>{const e=document.createElement(t);e.textContent=x;return e}));
 }
 let finest=false,finer=false;
 const background=t=>{$('fine').textContent=t};
-const spec=r=>JSON.stringify({schema_version:1,base_resolution:r,planet:{radius_km:planetKm(),surface_gravity_ms2:set.gravity===9.8?9.81:set.gravity,axial_tilt_degrees:set.tilt===23?23.44:set.tilt,star_luminosity_solar:set.sun},surface:{land_fraction:set.land/100,plate_count:set.plates&&Math.max(2,set.plates)},life:{land_plants_myr_ago:set.plants}}).replace('{','{"seed":'+seed+',');
+const spec=r=>JSON.stringify({schema_version:1,base_resolution:r,planet:{radius_km:planetKm(),surface_gravity_ms2:set.gravity===9.8?9.81:set.gravity,axial_tilt_degrees:set.tilt===23?23.44:set.tilt,star_luminosity_solar:set.sun,impact_rate:set.impacts},surface:{land_fraction:set.land/100,plate_count:set.plates&&Math.max(2,set.plates)},life:{land_plants_myr_ago:set.plants}}).replace('{','{"seed":'+seed+',');
 // How many tiles can be made at once. The finest planet takes seven times the memory.
 const hands=()=>{const all=Math.max(1,Math.min(phone?3:7,(navigator.hardwareConcurrency||4)-1));return finer?Math.min(all,phone?1:3):all};
 const looks=()=>{const id=layers[layer].id;return{layer:id,period,magic,lived:['natural','people','roads','magic'].includes(id),flat:layer>1}};

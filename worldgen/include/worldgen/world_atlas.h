@@ -15,7 +15,7 @@
 
 namespace worldgen {
 
-inline constexpr uint32_t kAtlasSchemaVersion = 8;
+inline constexpr uint32_t kAtlasSchemaVersion = 9;
 
 // Stored values: append new ones at the end, never renumber.
 enum class CrustType : uint8_t { oceanic = 0, continental = 1 };
@@ -117,6 +117,8 @@ struct PhysicalLayer {
     // Where the cell's river comes to a delta, as a share of its way through the cell. The
     // channels of the delta take it on from there. 1 elsewhere.
     std::vector<float> river_ends;
+    // What the craters of impacts that are wider than cells have added to elevation_m.
+    std::vector<float> crater_m;
 };
 
 // Entry i of every column describes one deposit.
@@ -164,6 +166,24 @@ struct MeanderLayer {
     std::vector<float> oxbow_x, oxbow_y, oxbow_age;
 };
 
+// Craters that still show. Entry i of every column describes one.
+struct CraterLayer {
+    std::vector<uint32_t> cell;  // that its middle lies in
+    std::vector<double> latitude_deg, longitude_deg;
+    std::vector<float> across_km;  // from rim to rim
+    std::vector<float> depth_m;    // below the rim, and the rim above the land, when new
+    std::vector<float> rim_m;
+    std::vector<float> left;  // share of that height which time has left
+    std::vector<float> age_myr;
+    std::vector<float> impactor_m;  // how wide the body was before it met the air
+    std::vector<uint8_t> iron;      // 1 iron, 0 stone
+    // How high mud has filled it, and how high rain would fill it if its rim were whole, next to
+    // the land around; where there is none, minus infinity. See Terrain::crater_place.
+    std::vector<float> mud_m, water_m;
+
+    std::size_t size() const { return cell.size(); }
+};
+
 // Planet-wide results. Everything here follows from the spec.
 struct PlanetSummary {
     double surface_area_km2 = 0.0;
@@ -189,6 +209,7 @@ struct WorldAtlas {
     DepositLayer deposits;
     DeltaLayer deltas;
     MeanderLayer meanders;
+    CraterLayer craters;
     PlanetSummary summary;
 
     std::size_t cell_count() const { return physical.cell.size(); }

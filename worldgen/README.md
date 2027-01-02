@@ -21,6 +21,7 @@ For every cell of the planet, and then for the ground beneath it:
 | Winds | By month, from pressure belts that follow the sun and from warm and cold land | `src/seasons.cpp` |
 | Ocean currents | Warm ones along the western shores of oceans, cold water drawn up along the eastern | `src/seasons.cpp` |
 | Rain | By month: water leaves sea and soil, travels with the wind, and falls where air is full or rises | `src/rain.cpp` |
+| Craters | What comes down from space, how large a hole it leaves and what time has left of it | `src/craters.cpp` |
 | Climate zones | Köppen's, from warmth and rain by month | `src/climate.cpp` |
 | Rivers | Where water runs, its flow by month, and the valleys it cuts | `src/rivers.cpp` |
 | Lakes | Hollows filled to the brim, or salt lakes where the air takes more than flows in | `src/rivers.cpp` |
@@ -203,6 +204,37 @@ Not here yet: tides, and the funnels that they make of river mouths, deltas in l
 land that sinks under its own weight. An arm of the sea that is narrow for its river stays as
 it is. A cell that a delta has covered whole is still `ocean` in the table of cells.
 
+### Craters
+
+Comets and asteroids fall anywhere, at any time, and nothing is placed by hand.
+
+- **How often:** somewhere on Earth one of energy *E* (in megatonnes) falls every
+  109 *E*^0.78 years (Collins, Melosh and Marcus 2005). A larger or heavier planet gets more.
+  One in twenty is iron, the rest stone.
+- **Through the air:** they slow down, and weak ones break up and burst, so that stones under
+  some 100 m rarely reach the ground. Deep sea slows them further.
+- **The hole:** its width follows from size, speed, angle and gravity. Small ones are bowls.
+  From 3.2 km on (on Earth; more where gravity is weaker) the walls slide in and a hill springs
+  up in the middle, which becomes a ring in the largest. What is thrown out lies around it as a
+  blanket that thins with the cube of the distance.
+- **Time:** land wears down by a share of its relief, 0.13 to 0.62 in a million years by
+  climate (Hergarten and Kenkmann 2019). Small ones in wet mountains are gone within a million
+  years, and large ones on flat cold land last a hundred million. Mud covers those in the sea,
+  and none is older than its sea floor.
+- **Water:** rain gathers in them until as much dries as falls, or until the lake spills. A
+  river that runs in fills them with its mud and cuts through the rim. Gullies cut the walls.
+- **The land around:** the blast wipes out valleys narrower than half the crater's width, and the
+  crater lies as high as the wider ones have left the land. `Terrain::crater_place` works out
+  that height and the level of the lake.
+
+With Earth's settings a planet has some 3,000 on land that still show, most of them 1 to 4 km
+wide, and about a hundred wider than 6 km. From two cells wide on, they are part of
+`elevation_m` (`crater_m` tells how much) and turn rivers. The atlas keeps them all in
+`craters`.
+
+Smaller ones than 300 m are left out. Not here yet: the melted rock and ore that large ones
+leave, and craters drawn out long by a grazing blow.
+
 ## Resources
 
 Where a deposit lies follows from the ground alone: what the plates did there, the
@@ -361,6 +393,7 @@ build of the generator is dropped. Any other program can keep tiles the same way
 | `planet.axial_tilt_degrees` | 23.44 | How sunlight is shared between equator and poles |
 | `planet.solar_distance_au` | 1 | Sunlight, by the inverse square |
 | `planet.star_luminosity_solar` | 1 | Sunlight |
+| `planet.impact_rate` | 1 | How often comets and asteroids fall, next to Earth. 0 = never |
 | `surface.plate_count` | 0 | 0 draws 10 to 20 from the seed |
 | `surface.land_fraction` | 0.29 | Share of the surface that is not ocean |
 | `life.photosynthesis_myr_ago` | 3000 | Needed for iron and manganese beds. 0 = never, here and below |
@@ -375,7 +408,7 @@ A setting that no step reads is an error, never ignored.
 `manifest.json` lists every column with its type, and the meaning of the codes.
 Each column is one little-endian array in `physical/<name>.bin` or
 `deposits/<name>.bin`, for deltas in `deltas/`, `delta_ground/` and `delta_channels/`, and for
-winding rivers in `meanders/` and `oxbows/`.
+winding rivers in `meanders/` and `oxbows/`. Craters are in `craters/`.
 `deposit_types.csv` holds the list the world was made with. In `physical/`, entry *i* of every column describes entry *i* of `cell`, which holds H3 indexes in ascending
 order. The content hash is checked on loading.
 

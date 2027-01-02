@@ -20,6 +20,7 @@ namespace worldgen {
 
 class Meanders;
 class Streams;
+struct Hole;
 struct Course;
 struct Vec3;
 
@@ -85,16 +86,31 @@ class Terrain {
     const std::array<uint32_t, 7>& around(uint32_t cell) const { return around_[cell]; }
 
     const WorldAtlas& atlas() const { return *atlas_; }
+    // Where a crater lies: the height of the land around its rim, next to which its own heights
+    // are given, and how high water stands in it, or minus infinity. Worked out when first asked.
+    struct CraterPlace {
+        double land_m, water_m;
+    };
+    CraterPlace crater_place(uint32_t crater) const;
     double cell_spacing_km() const { return spacing_km_; }
 
    private:
     struct Shaped;  // a point of ground, and the streams beside it
     Shaped shape(const Vec3& point, double spacing_km, uint32_t near_cell,
-                 std::size_t stream_levels, bool for_points) const;
+                 std::size_t stream_levels, bool for_points,
+                 uint32_t before_crater = 0xffffffffU) const;
 
     // A point's place on the map of rivers, and how the map is stretched there.
     struct Bent;
     Bent bent(const Vec3& point, double spacing_km) const;
+    Hole hole(std::size_t crater) const;
+    // The mean height of the land at a point, without its hills, valleys and craters.
+    double smooth_land(const Vec3& point, uint32_t cell) const;
+    // What craters make of a point.
+    struct Pit;
+    // Of those as wide as `from_km` and less than `to_km`, and wider than `before_crater`.
+    Pit pit_at(const Vec3& point, double spacing_km, uint32_t cell, double from_km, double to_km,
+               bool faded, uint32_t before_crater) const;
     bool carries(uint32_t cell) const;  // whether a river runs from it
     double level_of(uint32_t cell) const;
     double floor_widths(uint32_t cell) const;  // of the river's valley, in widths of the river
@@ -130,6 +146,13 @@ class Terrain {
     };
     std::vector<Flat> flats_;
     std::vector<uint8_t> can_flood_;
+    // Heights of the cells without their craters, the craters that reach each cell, and for
+    // each crater its middle and its place, once known.
+    std::vector<float> ground_m_;
+    std::vector<uint32_t> first_crater_, crater_;
+    std::vector<std::array<double, 3>> crater_at_;
+    struct KnownPlace;
+    std::shared_ptr<std::vector<KnownPlace>> crater_places_;
     // How steep a stream of 1 km2 must run, in m per km, to cut as fast as the cell's river.
     std::vector<float> keeps_up_;
     std::vector<float> layered_;    // how far flat layers of rock show as steps, 0 to 1

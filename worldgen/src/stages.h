@@ -71,6 +71,14 @@ Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
 // Lowers elevation where rivers cut and fills hollows with what they carry.
 void cut_valleys(const Grid& grid, const Climate& climate, WorldAtlas& atlas);
 
+// Craters at least this many cells wide are part of the cells' own heights.
+inline constexpr double kSteersRivers = 2.0;
+// Lets comets and asteroids fall since the crust was made, and time wear down what they leave:
+// fills craters and crater_m, and adds the latter to elevation. Takes the climate zones.
+void strike(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
+// Lets mud and water gather in them, once the rivers run.
+void fill_craters(const Grid& grid, const Climate& climate, WorldAtlas& atlas);
+
 // Lets rain run off through the year: fills water_level, downstream and the flow
 // of rivers.
 void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas);
