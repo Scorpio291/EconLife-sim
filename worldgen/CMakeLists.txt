@@ -31,6 +31,7 @@ add_library(worldgen STATIC
     src/craters.cpp
     src/deltas.cpp
     src/deposit_types.cpp
+    src/export.cpp
     src/generator.cpp
     src/geology.cpp
     src/grid.cpp
@@ -44,6 +45,7 @@ add_library(worldgen STATIC
     src/origin.cpp
     src/periods.cpp
     src/places.cpp
+    src/png.cpp
     src/plates.cpp
     src/rain.cpp
     src/random.cpp
@@ -65,7 +67,8 @@ target_include_directories(worldgen
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 target_compile_features(worldgen PUBLIC cxx_std_20)
-target_link_libraries(worldgen PRIVATE h3 nlohmann_json::nlohmann_json)
+find_package(Threads REQUIRED)  # exports use all cores
+target_link_libraries(worldgen PRIVATE h3 nlohmann_json::nlohmann_json Threads::Threads)
 econlife_set_warnings(worldgen)
 econlife_maybe_werror(worldgen)
 
@@ -84,6 +87,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/air_test.cpp
         tests/climate_test.cpp
         tests/earth_test.cpp
+        tests/export_test.cpp
         tests/geology_test.cpp
         tests/gorge_test.cpp
         tests/crater_test.cpp

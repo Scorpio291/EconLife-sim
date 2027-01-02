@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -26,6 +27,7 @@ enum class MapLayer : uint8_t {
     people,   // how many live on each km2; only for a planet that has been settled
     roads,    // a road map; only for a planet that has been settled
     magic,    // fields and zones; only for a planet that has them
+    ground,   // natural without light and shade, for a game that lights the land itself
 };
 
 // Accepts the enum's names. Throws WorldGenError for anything else.
@@ -45,13 +47,28 @@ struct Layers {
     const Magic* magic = nullptr;
 };
 
+// What lies on the ground, for a game that covers it with its own materials.
+enum class GroundType : uint8_t { bed, sand, dry_grass, grass, tundra, forest, rock, snow };
+inline constexpr std::size_t kGroundTypes = 8;
+// How much of a place is of each type; together 1. `bed` is all that lies under water. Fields
+// count as grass.
+using GroundShares = std::array<float, kGroundTypes>;
+// The ground behind each pixel of a picture, row by row from the top. Those beside
+// the planet are empty.
+struct GroundSamples {
+    std::vector<GroundPoint> points;
+    std::vector<GroundShares> shares;  // follow the natural layer, and mean nothing with others
+};
+
 // Equirectangular map of the whole planet, width : height = 2 : 1.
-MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, const Layers& on = {});
+MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, const Layers& on = {},
+                    GroundSamples* samples = nullptr);
 MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width);
 
 // The planet seen from straight above a point, as in a photograph from far away.
 // `half_width` is in planet radii: 1 shows half the planet, 0.01 about 130 km of
-// Earth. North is up at the centre. Pixels beside the planet are black.
+// Earth. North is up at the centre. Pixels beside the planet are black. One call makes at most
+// 4096 x 4096 pixels.
 struct View {
     double latitude_deg = 0.0;
     double longitude_deg = 0.0;
@@ -64,7 +81,7 @@ struct View {
     uint32_t rows = 0;
 };
 MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view,
-                     const Layers& on = {});
+                     const Layers& on = {}, GroundSamples* samples = nullptr);
 
 // A square of the planet, for a map that is made once, kept and put together again. The
 // planet is wrapped in a cube; level 0 is a whole side of it and each level halves the
