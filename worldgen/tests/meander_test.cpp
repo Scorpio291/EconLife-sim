@@ -3,9 +3,9 @@
 #include <cmath>
 #include <vector>
 
-#include "../src/meanders.h"
-#include "../src/streams.h"
-#include "../src/vec3.h"
+#include "meanders.h"
+#include "streams.h"
+#include "vec3.h"
 #include "worldgen/generator.h"
 #include "worldgen/terrain.h"
 
