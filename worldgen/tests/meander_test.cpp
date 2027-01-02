@@ -100,6 +100,12 @@ TEST_CASE("distances to rivers are true, and large rivers wind where the land is
     REQUIRE(atlas.meanders.x.size() > 1000);
     const Terrain terrain(atlas);
     const PhysicalLayer& p = atlas.physical;
+    // (The small streams take most of the time, and have no part in this.)
+    const auto look = [&](double lat, double lng, uint32_t near) {
+        const double a = lat * kPi / 180.0, b = lng * kPi / 180.0;
+        return terrain.without_streams(
+            {std::cos(a) * std::cos(b), std::cos(a) * std::sin(b), std::sin(a)}, 0.05, near);
+    };
     std::vector<double> rates;
     for (uint32_t c = 0; c < atlas.cell_count(); ++c) {
         if (p.surface[c] != 1 || p.discharge_m3s[c] < 1000.0F || p.latitude_deg[c] > 80.0F ||
@@ -112,13 +118,13 @@ TEST_CASE("distances to rivers are true, and large rivers wind where the land is
         // out less exact, as the bends of the ground change on the way.
         for (int k = 0; k < 40; ++k) {
             const double at = lat + 0.01 * (k - 20);
-            const GroundPoint here = terrain.at(at, lng, 0.05, c);
+            const GroundPoint here = look(at, lng, c);
             if (here.river_discharge_m3s < 1000.0 || here.river_distance_km > here.river_width_km ||
                 here.river_distance_km < 0.1 * here.river_width_km)
                 continue;
-            const double north = terrain.at(at + step_deg, lng, 0.05, c).river_distance_km;
-            const double east = terrain.at(at, lng + step_deg / std::cos(at * kPi / 180.0), 0.05, c)
-                                    .river_distance_km;
+            const double north = look(at + step_deg, lng, c).river_distance_km;
+            const double east =
+                look(at, lng + step_deg / std::cos(at * kPi / 180.0), c).river_distance_km;
             rates.push_back(
                 std::hypot(north - here.river_distance_km, east - here.river_distance_km) / km);
         }
