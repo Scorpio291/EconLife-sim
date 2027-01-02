@@ -5,6 +5,7 @@
 
 #include "craters.h"
 #include "grid.h"
+#include "made.h"
 #include "stages.h"
 #include "worldgen/generator.h"
 #include "worldgen/terrain.h"
@@ -24,7 +25,7 @@ WorldAtlas struck(uint64_t seed, double rate) {
     WorldSpec spec;
     spec.seed = seed;
     spec.planet.impact_rate = rate;
-    return generate(spec);
+    return made(spec);
 }
 
 }  // namespace
