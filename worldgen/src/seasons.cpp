@@ -21,45 +21,52 @@ constexpr double kTurnPerS = 7.292e-5;  // Earth's; not a setting yet
 
 // Energy balance with seasons and continents, after North, Mengel and Short (1983).
 constexpr double kAbsorbed = 0.70;
-constexpr double kLossWm2K = 1.4;     // heat lost to space for each degree
-constexpr double kSpreadWm2K = 1.2;   // heat carried down a temperature slope, on a unit sphere
-constexpr double kLandWyr = 0.1;      // heat kept, W years per m2 and K: soil and air
-constexpr double kSeaWyr = 9.7;       // the top 75 m of the sea
-constexpr double kIceWyr = 1.5;       // sea ice
-constexpr double kFrozenC = -7.0;     // colder than this over the year, ice and snow last
-constexpr double kIceAbsorbs = 0.42;  // of sunlight, over ice
-constexpr double kIceCoolsK = 6.0;    // over the year, because it reflects
-constexpr double kMeltingC = 0.5;     // no warmer than this over melting ice
+constexpr double kLossWm2K = 5.59;     // heat lost to space and to the air above, for each degree
+constexpr double kSpreadWm2K = 0.751;  // heat carried down a temperature slope, on a unit sphere
+constexpr double kLandWyr = 0.129;     // heat kept, W years per m2 and K: soil and air
+// Dry ground cannot cool itself by drying, so more of the sunlight warms it and the air
+// over it.
+constexpr double kDryHeats = 0.086;    // of sunlight
+constexpr double kStirsMs = 4.42;      // wind that doubles the depth of sea that warms and cools
+constexpr double kSeaWyr = 2.26;       // the top 17 m of a calm sea; wind stirs in more
+constexpr double kIceWyr = 0.815;      // sea ice
+constexpr double kFrozenC = -4.6;      // colder than this over the year, ice and snow last
+constexpr double kIceAbsorbs = 0.094;  // of sunlight, over ice
+constexpr double kIceCoolsK = 3.89;    // over the year, because it reflects
+constexpr double kIceMeltsC = 2.81;    // ice on land grows where no month is warmer than this
+constexpr double kMeltingC = 0.5;      // no warmer than this over melting ice
 // Air and sea carry heat from sunny to dark latitudes, so 1 W/m2 more of sunlight
 // over the year leaves a place this much warmer. Fitted to ERA5 over the sea.
-constexpr double kKelvinPerWm2 = 0.165;
-constexpr double kAirHeat = 1.0e7;   // J per m2 and K of the whole column of air
-constexpr double kWindShare = 0.38;  // of it that moves with the wind near the ground
+constexpr double kKelvinPerWm2 = 0.162;
+constexpr double kAirHeat = 1.0e7;    // J per m2 and K of the whole column of air
+constexpr double kWindShare = 0.185;  // of it that moves with the wind near the ground
 
 // Pressure at sea level over an even planet, hPa: low where air rises at the
 // warmest latitude and in the belt of storms, high where it sinks.
-constexpr double kCalmHpa = 1010.0;  // where it rises
-constexpr double kCalmTo = 7.7;      // degrees from there; the rising air wanders by day
-constexpr double kHighHpa = 1015.0, kHighAt = 32.0;
-constexpr double kStormHpa = 992.0, kStormAt = 63.0;
-constexpr double kPoleHpa = 1004.0;
-// Warm air is light: 1 K over the lowest 2 km, where the sea's and the land's
-// own warmth reaches, takes this much off the pressure.
-constexpr double kHpaPerK = 0.1;
+constexpr double kCalmHpa = 1012.9;  // where it rises
+constexpr double kCalmTo = 5.66;     // degrees from there; the rising air wanders by day
+constexpr double kHighHpa = 1018.2, kHighAt = 36.8;
+constexpr double kStormHpa = 996.6, kStormAt = 62.9;
+constexpr double kPoleHpa = 1004.7;
+// Air warmed more than the rest of its latitude by the ground below rises and draws in air from
+// around. The wind settles between that pull, the turning of the planet and drag (Gill 1980).
+constexpr double kDrawDrag = 7.4e-6;     // per second
+constexpr double kDrawReachM2 = 3.1e-9;  // loss of the pull, s/m2
+constexpr double kDrawnByHeat = 4.0e-7;  // for each K
 // A month's wind is the mean of many days whose lows and highs lie elsewhere.
-constexpr double kGustKm = 500.0;
-constexpr double kHeatKm = 600.0;  // over which the air above shares its warmth
+constexpr double kGustKm = 410.0;
+constexpr double kHeatKm = 2000.0;  // over which the air above shares its warmth
 constexpr double kAirDensity = 1.2;
-constexpr double kDrag = 2.0e-5;  // per second
+constexpr double kDrag = 2.1e-5;  // per second
 // Rising air follows the warmest latitude. Places this much cooler matter e times less.
-constexpr double kWarmestK = 5.5;
-constexpr double kLongitudeReach = 16.0;  // degrees to each side
+constexpr double kWarmestK = 11.5;
+constexpr double kLongitudeReach = 31.5;  // degrees to each side
 
 constexpr double kSeaDensity = 1025.0;
 constexpr double kSeaHeat = 4.1e6;       // J per m3 and K
 constexpr double kWindGrip = 1.3e-3;     // drag coefficient of wind on water
 constexpr double kGust = 7.0;            // m/s: real winds vary about their mean
-constexpr double kStormyK = 5.6;         // K in 1,000 km, times the sine of the latitude
+constexpr double kStormyK = 5.46;        // K in 1,000 km, times the sine of the latitude
 constexpr double kWestEdgeKm = 130.0;    // width of the swift currents along western shores
 constexpr double kWarmShare = 0.3;       // of a current lies above the cold deep water
 constexpr double kSeaToAirWm2K = 30.0;   // heat a warm sea gives the air
@@ -67,7 +74,8 @@ constexpr double kSeaStirring = 1000.0;  // m2/s by eddies, over the top
 constexpr double kSeaDepthM = 300.0;     // that moves
 constexpr double kDeepColderK = 2.0;     // water drawn up along a coast
 
-constexpr int kRounds = 15;  // of the solver
+constexpr int kRounds = 15;    // of the solver
+constexpr int kAirRounds = 4;  // enough for what the air evens out anyway
 
 using Complex = std::complex<double>;
 
@@ -144,12 +152,12 @@ double upwind(const Frame& f, const Wind& wind, std::size_t i, uint32_t e) {
 // One turn of the year, or half of one, as an amplitude and a delay.
 std::vector<Complex> swing(const Frame& f, const std::vector<double>& keeps,
                            const std::vector<double>& absorbed, const std::vector<Complex>& light,
-                           const Wind& wind, double turns) {
+                           const std::vector<Complex>& also, const Wind& wind, double turns) {
     const double carries = kSpreadWm2K * f.curve * std::pow(kEarthKm / f.grid.radius_km, 2.0);
     Balance<Complex> heat(f.grid);
     for (std::size_t i = 0; i < f.grid.size(); ++i) {
         heat.loss[i] = Complex(kLossWm2K, 2.0 * kPi * turns * keeps[i]);
-        heat.gain[i] = absorbed[i] * light[i];
+        heat.gain[i] = absorbed[i] * light[i] + also[i];
         for (uint32_t e = f.grid.first_neighbor[i]; e < f.grid.first_neighbor[i + 1]; ++e)
             heat.pull[e] = carries + kWindShare * kAirHeat * upwind(f, wind, i, e);
     }
@@ -201,26 +209,82 @@ std::array<double, kStretches> rising_latitude(const Grid& grid, const std::vect
     return out;
 }
 
-// Wind from pressure: the belts about the rising air, and the warmth of sea and land.
-Wind blow(const Frame& f, const std::vector<float>& warmth) {
-    const Grid& grid = f.grid;
+// How far each value lies from the mean of its latitude.
+std::vector<double> apart_from_latitude(const Grid& grid, const std::vector<float>& values) {
     const std::size_t n = grid.size();
-    const std::array<double, kStretches> rising = rising_latitude(grid, warmth);
-    // Warmth apart from what the latitude explains.
     std::array<double, 181> sum{}, count{};
     for (std::size_t i = 0; i < n; ++i) {
         const auto row = static_cast<std::size_t>(grid.latitude_deg[i] + 90.5);
         for (std::size_t r = row > 2 ? row - 2 : 0; r <= std::min<std::size_t>(180, row + 2); ++r) {
-            sum[r] += static_cast<double>(warmth[i]);
+            sum[r] += static_cast<double>(values[i]);
             count[r] += 1.0;
         }
     }
     std::vector<double> apart(n);
     for (std::size_t i = 0; i < n; ++i) {
         const auto row = static_cast<std::size_t>(grid.latitude_deg[i] + 90.5);
-        apart[i] = static_cast<double>(warmth[i]) - sum[row] / count[row];
+        apart[i] = static_cast<double>(values[i]) - sum[row] / count[row];
     }
-    apart = spread(grid, std::move(apart), kHeatKm);
+    return apart;
+}
+
+// Each value shared with the ground around it, over about `km`. As spread(), but solved in
+// one go, which pays off over long distances.
+std::vector<double> shared(const Frame& f, const std::vector<double>& values, double km) {
+    Balance<double> even(f.grid);
+    const double pull = (2.0 / 3.0) * 0.5 * km * km / (f.grid.spacing_km * f.grid.spacing_km);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        even.gain[i] = values[i];
+        even.loss[i] = 1.0;
+        for (uint32_t e = f.grid.first_neighbor[i]; e < f.grid.first_neighbor[i + 1]; ++e)
+            even.pull[e] = pull;
+    }
+    return solve(even, f.grid, kAirRounds);
+}
+
+// The wind that flows to where the air is heated most.
+Wind drawn_to_heat(const Frame& f, const std::vector<float>& warmth) {
+    const Grid& grid = f.grid;
+    const std::size_t n = grid.size();
+    std::vector<double> heat = apart_from_latitude(grid, warmth);
+    for (double& h : heat)
+        h *= kDrawnByHeat;
+    heat = shared(f, heat, kHeatKm);
+    const auto turn = [&](std::size_t i) { return 2.0 * kTurnPerS * grid.center[i].z; };
+    const auto gives_way = [&](std::size_t i) {
+        return kDrawDrag / (kDrawDrag * kDrawDrag + turn(i) * turn(i));
+    };
+    Balance<double> low(grid);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double z = grid.center[i].z, now = gives_way(i);
+        const double beta =
+            2.0 * kTurnPerS * std::sqrt(std::max(0.0, 1.0 - z * z)) / (grid.radius_km * 1000.0);
+        // Towards the pole the same pull gives another wind, so lows drift west.
+        const double drift = beta * (kDrawDrag * kDrawDrag - turn(i) * turn(i)) * now * now /
+                             (kDrawDrag * kDrawDrag);
+        low.gain[i] = -heat[i];
+        low.loss[i] = kDrawReachM2;
+        for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e)
+            low.pull[e] = (2.0 / 3.0) / f.step_m *
+                          (0.5 * (now + gives_way(grid.neighbor[e])) / f.step_m +
+                           std::max(0.0, -drift * static_cast<double>(f.link_east[e])));
+    }
+    const std::vector<double> pull = solve(low, grid, kAirRounds);
+    Wind wind{std::vector<double>(n), std::vector<double>(n)};
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto [x, y] = f.slope(pull, i);
+        const double per = gives_way(i) / kDrawDrag;
+        wind.east[i] = -(kDrawDrag * x + turn(i) * y) * per;
+        wind.north[i] = -(kDrawDrag * y - turn(i) * x) * per;
+    }
+    return wind;
+}
+
+// Wind from pressure: the belts about the rising air, and what draws it aside.
+Wind blow(const Frame& f, const std::vector<float>& warmth) {
+    const Grid& grid = f.grid;
+    const std::size_t n = grid.size();
+    const std::array<double, kStretches> rising = rising_latitude(grid, warmth);
     std::vector<double> pressure(n);
     for (std::size_t i = 0; i < n; ++i) {
         const double x = (grid.longitude_deg[i] + 180.0) / 5.0 - 0.5;
@@ -230,7 +294,7 @@ Wind blow(const Frame& f, const std::vector<float>& warmth) {
         const double at = rising[c] + (x - floor) * (rising[(c + 1) % kStretches] - rising[c]);
         const double from = grid.latitude_deg[i] - at;
         const double belt = 90.0 * std::abs(from) / (from > 0.0 ? 90.0 - at : 90.0 + at);
-        pressure[i] = 100.0 * (belt_pressure(belt) - kHpaPerK * apart[i]);
+        pressure[i] = 100.0 * belt_pressure(belt);
     }
     Wind wind{std::vector<double>(n), std::vector<double>(n)};
     for (std::size_t i = 0; i < n; ++i) {
@@ -243,6 +307,11 @@ Wind blow(const Frame& f, const std::vector<float>& warmth) {
     }
     wind.east = spread(grid, std::move(wind.east), kGustKm);
     wind.north = spread(grid, std::move(wind.north), kGustKm);
+    const Wind aside = drawn_to_heat(f, warmth);
+    for (std::size_t i = 0; i < n; ++i) {
+        wind.east[i] += aside.east[i];
+        wind.north[i] += aside.north[i];
+    }
     return wind;
 }
 
@@ -329,14 +398,15 @@ std::vector<double> ocean_currents(const Frame& f, const Ground& ground, const W
 
 Seasons build_seasons(const WorldSpec& spec, const Grid& grid, const Ground& ground,
                       const std::vector<float>& insolation_wm2, double solar_constant_wm2,
-                      double mean_c) {
+                      double mean_c, double lapse_k_per_km, const Monthly& dry) {
     const std::size_t n = grid.size();
     // On a sunnier planet the same share of difference in light counts for less.
     const double sun = solar_constant_wm2 / 4.0;
-    std::vector<double> yearly_c(n);
+    std::vector<double> bare_c(n), yearly_c(n);  // without ice, and with it
     for (std::size_t i = 0; i < n; ++i) {
         const double t =
             mean_c + kKelvinPerWm2 * 340.0 / sun * (static_cast<double>(insolation_wm2[i]) - sun);
+        bare_c[i] = t;
         yearly_c[i] = t - kIceCoolsK / (1.0 + std::exp((t - kFrozenC) / 1.5));
     }
     const Frame f(grid);
@@ -344,7 +414,8 @@ Seasons build_seasons(const WorldSpec& spec, const Grid& grid, const Ground& gro
 
     // Sunlight by month, and its yearly and half-yearly swing.
     const double sin_tilt = std::sin(spec.planet.axial_tilt_degrees * kPi / 180.0);
-    std::vector<Complex> once(n), twice(n);
+    std::vector<Complex> once(n), twice(n), dry_once(n), dry_twice(n);
+    std::vector<double> dry_year(n, 0.0);
     for (int m = 0; m < kMonths; ++m) {
         const auto month = static_cast<std::size_t>(m);
         s.sunlight_wm2[month].assign(n, 0.0f);
@@ -364,6 +435,12 @@ Seasons build_seasons(const WorldSpec& spec, const Grid& grid, const Ground& gro
             const auto light = static_cast<double>(s.sunlight_wm2[month][i]);
             once[i] += std::polar(light * 2.0 / kMonths, -at);
             twice[i] += std::polar(light * 2.0 / kMonths, -2.0 * at);
+            if (dry[month].empty())
+                continue;
+            const double heats = kDryHeats * light * static_cast<double>(dry[month][i]);
+            dry_year[i] += heats / kMonths;
+            dry_once[i] += std::polar(heats * 2.0 / kMonths, -at);
+            dry_twice[i] += std::polar(heats * 2.0 / kMonths, -2.0 * at);
         }
     }
     std::vector<float> year(n);
@@ -382,43 +459,67 @@ Seasons build_seasons(const WorldSpec& spec, const Grid& grid, const Ground& gro
             continue;
         }
         ashore.loss[i] = kLossWm2K;
+        ashore.gain[i] = dry_year[i];
         for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e)
             ashore.pull[e] = carries + kWindShare * kAirHeat * upwind(f, wind, i, e);
     }
     const std::vector<double> settled = solve(ashore, grid, kRounds);
     s.current.resize(n);
-    std::vector<double> keeps(n), absorbed(n);
+    std::vector<double> mean(n), keeps(n), absorbed(n);
     for (std::size_t i = 0; i < n; ++i) {
-        const double mean = yearly_c[i] + settled[i];
         s.current[i] = static_cast<float>(settled[i]);
-        const bool frozen = mean < kFrozenC;
-        keeps[i] = ground.ocean[i] == 0 ? kLandWyr : (frozen ? kIceWyr : kSeaWyr);
-        absorbed[i] = frozen ? kIceAbsorbs : kAbsorbed;
+        mean[i] = bare_c[i] + settled[i];
+        absorbed[i] = kAbsorbed;
+        const double stirs = std::hypot(wind.east[i], wind.north[i]) / kStirsMs;
+        keeps[i] = ground.ocean[i] == 0 ? kLandWyr : kSeaWyr * (1.0 + stirs * stirs);
+        if (ground.ocean[i] == 0)
+            continue;
+        mean[i] = yearly_c[i] + settled[i];
+        if (mean[i] < kFrozenC) {
+            keeps[i] = kIceWyr;
+            absorbed[i] = kIceAbsorbs;
+        }
     }
-    const std::vector<Complex> a = swing(f, keeps, absorbed, once, wind, 1.0);
-    const std::vector<Complex> b = swing(f, keeps, absorbed, twice, wind, 2.0);
+    std::vector<Complex> a = swing(f, keeps, absorbed, once, dry_once, wind, 1.0);
+    std::vector<Complex> b = swing(f, keeps, absorbed, twice, dry_twice, wind, 2.0);
+    // On land snow melts in any summer warm enough, however cold the winter. Only where
+    // none is does ice build up, as on Greenland and Antarctica.
+    bool ice = false;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (ground.ocean[i] != 0)
+            continue;
+        double warmest = -1e9;
+        for (int m = 0; m < kMonths; ++m) {
+            const double at = 2.0 * kPi * (m + 0.5) / kMonths;
+            warmest = std::max(warmest, (a[i] * std::polar(1.0, at)).real() +
+                                            (b[i] * std::polar(1.0, 2.0 * at)).real());
+        }
+        warmest += mean[i] - lapse_k_per_km * ground.height_km[i];
+        if (warmest >= kIceMeltsC)
+            continue;
+        ice = true;
+        mean[i] -= kIceCoolsK;
+        keeps[i] = kIceWyr;
+        absorbed[i] = kIceAbsorbs;
+    }
+    if (ice) {
+        a = swing(f, keeps, absorbed, once, dry_once, wind, 1.0);
+        b = swing(f, keeps, absorbed, twice, dry_twice, wind, 2.0);
+    }
     for (int m = 0; m < kMonths; ++m) {
         const auto month = static_cast<std::size_t>(m);
         const double at = 2.0 * kPi * (m + 0.5) / kMonths;
         std::vector<float>& t = s.sea_level_c[month];
         t.resize(n);
         for (std::size_t i = 0; i < n; ++i)
-            t[i] =
-                static_cast<float>(yearly_c[i] + settled[i] + (a[i] * std::polar(1.0, at)).real() +
-                                   (b[i] * std::polar(1.0, 2.0 * at)).real());
+            t[i] = static_cast<float>(mean[i] + (a[i] * std::polar(1.0, at)).real() +
+                                      (b[i] * std::polar(1.0, 2.0 * at)).real());
         for (std::size_t i = 0; i < n; ++i)
-            if (absorbed[i] < kAbsorbed)
-                t[i] = std::min(t[i], static_cast<float>(kMeltingC));
-        // What the sun gives, less what is lost to space and what sea and soil store.
-        s.surplus_wm2[month].resize(n);
-        for (std::size_t i = 0; i < n; ++i) {
-            const Complex turn(0.0, 2.0 * kPi * keeps[i]);
-            const double stored = (turn * a[i] * std::polar(1.0, at)).real() +
-                                  (2.0 * turn * b[i] * std::polar(1.0, 2.0 * at)).real();
-            s.surplus_wm2[month][i] =
-                static_cast<float>(absorbed[i] * static_cast<double>(s.sunlight_wm2[month][i]) -
-                                   kLossWm2K * static_cast<double>(t[i]) - stored);
-        }
+            if (absorbed[i] < kAbsorbed) {
+                // Melting ice holds the air on it at this; t is the same air at sea level.
+                const double higher = lapse_k_per_km * ground.height_km[i];
+                t[i] = std::min(t[i], static_cast<float>(kMeltingC + higher));
+            }
         wind = blow(f, t);
         s.east_ms[month].assign(wind.east.begin(), wind.east.end());
         s.north_ms[month].assign(wind.north.begin(), wind.north.end());

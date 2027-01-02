@@ -21,40 +21,32 @@ constexpr double kMoistureHeightKm = 2.3;  // most vapour lies below this
 
 // Share of a full column that rains out in a day, by how full the air is: in
 // steady air, as in the tropics, and in belts of storms. ERA5's own months follow these
-// powers.
-constexpr double kSteadyRain = 0.25;  // times fullness to the 5th
-constexpr double kStormRain = 0.89;   // times fullness to the 2.5th
+// powers. By day the sun warms land until showers rise from air that is not full yet:
+// at 0.7 of a full column, tropical land gets 1.5 times the rain of the sea.
+constexpr double kSteadyRain = 0.109;  // times fullness to the 5th over sea, the 4th over land
+constexpr double kStormRain = 0.776;   // times fullness to the 2.5th
 // Evaporation from the sea: mm a day for each mm of a full
 // column and m/s of wind.
-constexpr double kSeaGives = 0.013;
-constexpr double kSeaReach = 2.3;
-constexpr double kBreeze = 3.0, kStormWind = 7.0;  // m/s on top of the mean wind
+constexpr double kSeaGives = 0.0191;
+constexpr double kSeaReach = 1.62;
+constexpr double kBreeze = 5.67, kStormWind = 5.9;  // m/s on top of the mean wind
 
-constexpr double kTurnPerS = 7.292e-5;   // Earth's; not a setting yet
-constexpr double kMoistWind = 1.4;       // where the vapour is, against near the ground
-constexpr double kAloft = 0.19;          // of the air that winds gather leaves again higher up
-constexpr double kSteadyMixing = 2.9e6;  // m2/s
-constexpr double kStormMixing = 1.8e6;   // added by storms
-constexpr double kClimbs = 0.49;         // of the air that meets a slope; the rest goes round
+constexpr double kMoistWind = 1.57;      // where the vapour is, against near the ground
+constexpr double kAloft = 0.183;         // of the air that winds gather leaves again higher up
+constexpr double kSteadyMixing = 2.3e6;  // m2/s
+constexpr double kStormMixing = 2.0e6;   // added by storms
+constexpr double kClimbs = 0.551;        // of the air that meets a slope; the rest goes round
 
-// Air that gains more heat than the rest of its latitude rises, which draws in air from
-// around (Neelin and Held 1987).
-constexpr double kRisingJ = 2.8e7;  // J per m2 to lift the column once over
-// The sea near the equator takes up heat that its currents give back far away
-// (Trenberth and Caron 2001). Land cannot, so there the air gets it all.
-constexpr double kSeaTakesWm2 = 60.0;
-constexpr double kSeaTakesTo = 14.0;  // degrees, where e times less is left
-constexpr double kAirDrag = 8.3e-5;   // per second, of the lowest kilometres of air
-constexpr double kDrawnFromKm = 550.0;
-
-// Soil and snow as in the HBV runoff model (Bergstrom 1976), middling values.
-constexpr double kSoilHoldsMm = 200.0;
-constexpr double kThirst = 1.25;
+// Soil and snow as in the HBV runoff model (Bergstrom 1976).
+constexpr double kSoilHoldsMm = 130.0;
+constexpr double kThirst = 1.0;       // as published
 constexpr double kPlantsReach = 0.7;  // of that: above it plants drink all they want
 constexpr double kMeltMmPerK = 3.0;   // a day
 constexpr double kWeatherK = 3.0;     // days differ from their month by about this
 constexpr double kIceMm = 2000.0;     // snow deeper than this flows away as ice
-constexpr int kSteps = 6;             // in a month
+constexpr int kRoundsOfAir = 2;
+constexpr int kSweeps = 4;
+constexpr int kSteps = 6;  // in a month
 
 double column_mm(double temperature_c) {
     return kColumnAtFreezingMm *
@@ -72,67 +64,6 @@ double drinks(double soil_mm) {
     return std::min(1.0, soil_mm / (kPlantsReach * kSoilHoldsMm));
 }
 
-// Adds the wind that flows to where air rises.
-void draw_in(const Grid& grid, const std::vector<float>& link_x, const std::vector<float>& link_y,
-             const std::vector<double>& surplus, std::vector<float>& east,
-             std::vector<float>& north) {
-    const std::size_t n = grid.size();
-    std::array<double, 181> sum{}, count{};
-    const auto row = [&](std::size_t i) {
-        return static_cast<std::size_t>(grid.latitude_deg[i] + 90.5);
-    };
-    for (std::size_t i = 0; i < n; ++i) {
-        for (std::size_t r = row(i) > 2 ? row(i) - 2 : 0;
-             r <= std::min<std::size_t>(180, row(i) + 2); ++r) {
-            sum[r] += surplus[i];
-            count[r] += 1.0;
-        }
-    }
-    const double step_m = grid.spacing_km * 1000.0;
-    Balance<double> draw(grid);
-    for (std::size_t i = 0; i < n; ++i) {
-        const double rises = (surplus[i] - sum[row(i)] / count[row(i)]) / kRisingJ;
-        draw.gain[i] = -rises * step_m * step_m * 1.5;
-        draw.loss[i] = 1.5 * std::pow(grid.spacing_km / kDrawnFromKm, 2.0);
-        for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e)
-            draw.pull[e] = 1.0;
-    }
-    const auto slope = [&](const std::vector<double>& f, std::size_t i) {
-        double x = 0.0, y = 0.0;
-        const uint32_t from = grid.first_neighbor[i], to = grid.first_neighbor[i + 1];
-        for (uint32_t e = from; e < to; ++e) {
-            const double rise = f[grid.neighbor[e]] - f[i];
-            x += rise * static_cast<double>(link_x[e]);
-            y += rise * static_cast<double>(link_y[e]);
-        }
-        const double per = 2.0 / (static_cast<double>(to - from) * step_m);
-        return std::pair(x * per, y * per);
-    };
-    const std::vector<double> low = solve(draw, grid, 6);
-    // On a turning planet air that gathers also moves towards the pole, and air that
-    // sinks and spreads towards the equator (Sverdrup's balance). So warm land in
-    // summer has high pressure over the sea on both sides, with moist wind along
-    // eastern shores and dry wind along western ones.
-    Balance<double> turning(grid);
-    for (std::size_t i = 0; i < n; ++i) {
-        const double sine = grid.center[i].z;
-        const double beta = 2.0 * kTurnPerS * std::sqrt(std::max(0.03, 1.0 - sine * sine)) /
-                            (grid.radius_km * 1000.0);
-        const double rises = -draw.gain[i] / (step_m * step_m * 1.5);
-        turning.gain[i] = -(2.0 * kTurnPerS * sine * rises / beta + slope(low, i).second) * step_m;
-        for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e)
-            turning.pull[e] = (2.0 / 3.0) * (kAirDrag / beta / step_m +
-                                             std::max(0.0, static_cast<double>(link_x[e])));
-    }
-    const std::vector<double> stream = solve(turning, grid, 6);
-    for (std::size_t i = 0; i < n; ++i) {
-        const auto [x, y] = slope(low, i);
-        const auto [a, b] = slope(stream, i);
-        east[i] += static_cast<float>(-x - b);
-        north[i] += static_cast<float>(-y + a);
-    }
-}
-
 struct Pull {
     float in;   // per day, of the neighbour's column
     float out;  // per day, of this column
@@ -145,7 +76,6 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
     const std::size_t n = grid.size();
     const double step_m = grid.spacing_km * 1000.0;
     const double side = (2.0 / 3.0) * 86400.0 / step_m;  // edge over area, times a day
-    const bool draws = water.east_ms[0].empty();
     if (water.soil_mm.empty()) {
         water.soil_mm.assign(n, static_cast<float>(0.5 * kSoilHoldsMm));
         // Ice has long since gathered where no month melts it.
@@ -193,23 +123,12 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
                     v *= 0.7f;
             }
         }
-        std::vector<float>& east = water.east_ms[m];
-        std::vector<float>& north = water.north_ms[m];
-        if (draws && turn < kMonths) {
-            std::vector<double> surplus(seasons.surplus_wm2[m].begin(),
-                                        seasons.surplus_wm2[m].end());
-            for (std::size_t i = 0; i < n; ++i) {
-                const double off = grid.latitude_deg[i] / kSeaTakesTo;
-                if (ground.ocean[i] != 0)
-                    surplus[i] -= kSeaTakesWm2 * std::exp(-off * off);
-            }
-            east = seasons.east_ms[m];
-            north = seasons.north_ms[m];
-            draw_in(grid, link_x, link_y, surplus, east, north);
-        }
+        const std::vector<float>& east = seasons.east_ms[m];
+        const std::vector<float>& north = seasons.north_ms[m];
         water.thirst[m].resize(n);
         water.rain[m].assign(n, 0.0f);
         water.runoff[m].assign(n, 0.0f);
+        water.dry[m].assign(n, 0.0f);
 
         // What crosses each side of a cell in a day, seen from both.
         const auto across = [&](uint32_t i, uint32_t e) {  // m/s outwards
@@ -256,7 +175,8 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
         const auto falls = [&](std::size_t i, double fullness) {
             const double storm = static_cast<double>(storms[i]);
             const double square = fullness * fullness;
-            return (1.0 - storm) * kSteadyRain * square * square * fullness +
+            const double showers = ground.ocean[i] != 0 ? fullness : 1.0;
+            return (1.0 - storm) * kSteadyRain * square * square * showers +
                    storm * kStormRain * square * std::sqrt(fullness);
         };
         // Share of a full column that leaves cell i in a day, and how that grows with x.
@@ -319,7 +239,7 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
                 kMeltMmPerK * kWeatherK / 1.7 * std::log1p(std::exp(warm * 1.7 / kWeatherK));
             auto soil = static_cast<double>(water.soil_mm[i]);
             auto snow = static_cast<double>(water.snow_mm[i]);
-            double away = 0.0;
+            double away = 0.0, quenched = 0.0;
             for (int step = 0; step < kSteps; ++step) {
                 snow += rain * frozen * days;
                 const double melted = std::min(snow, melt * days);
@@ -334,13 +254,28 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
                 soil += wet - quick;
                 away += quick + std::max(0.0, soil - kSoilHoldsMm);
                 soil = std::min(soil, kSoilHoldsMm);
+                quenched += drinks(soil) / kSteps;
                 soil -=
                     std::min(soil, static_cast<double>(water.thirst[m][i]) * days * drinks(soil));
             }
             water.soil_mm[i] = static_cast<float>(soil);
             water.snow_mm[i] = static_cast<float>(snow);
             water.runoff[m][i] = static_cast<float>(away / kDaysPerMonth);
+            water.dry[m][i] = static_cast<float>(1.0 - quenched);
         }
+    }
+}
+
+Seasons settle_air(const WorldSpec& spec, const Grid& grid, const Ground& ground,
+                   const std::vector<float>& insolation_wm2, double solar_constant_wm2,
+                   double mean_c, double lapse_k_per_km, Moisture& water) {
+    for (int round = 1;; ++round) {
+        Seasons seasons = build_seasons(spec, grid, ground, insolation_wm2, solar_constant_wm2,
+                                        mean_c, lapse_k_per_km, water.dry);
+        const Monthly warmth = at_ground(seasons.sea_level_c, ground, lapse_k_per_km);
+        carry_water(grid, ground, seasons, warmth, 2, kSweeps, water);
+        if (round == kRoundsOfAir)
+            return seasons;
     }
 }
 

@@ -147,7 +147,8 @@ TEST_CASE("worldgen: roads run from town to town over gentler ground", "[worldge
     double road = 0.0, direct = 0.0, road_grade = 0.0, rail_grade = 0.0;
     std::size_t tried = 0;
     const std::vector<Leg>& legs = ways.network().legs;
-    for (uint32_t k = 0; k < legs.size() && tried < 40; k += 7) {
+    // One line in rough country can outweigh dozens, so it takes hundreds to compare.
+    for (uint32_t k = 0; k < legs.size() && tried < 400; k += 3) {
         if (!legs[k].railway)
             continue;
         ++tried;
@@ -179,7 +180,7 @@ TEST_CASE("worldgen: roads run from town to town over gentler ground", "[worldge
         road_grade += climb(line, 4);
         rail_grade += climb(track, 4);
     }
-    REQUIRE(tried > 20);
+    REQUIRE(tried > 200);
     REQUIRE(road < 0.8 * direct);
     REQUIRE(rail_grade < road_grade);
 }

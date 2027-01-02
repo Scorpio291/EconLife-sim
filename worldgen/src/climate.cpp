@@ -16,11 +16,10 @@ namespace {
 
 constexpr double kStefanBoltzmann = 5.670374e-8;  // W/m2/K4
 constexpr double kAlbedo = 0.30;                  // Earth's
-constexpr double kGreenhouseK = 33.3;             // Earth's air keeps the ground this much warmer
+// Earth's air warms it this much, at sea level and without ice.
+constexpr double kGreenhouseK = 34.9;
 constexpr int kFinestSolved = 3;  // H3 resolution at which air is followed around the planet
-constexpr int kYears = 3;         // until soil, snow and air repeat themselves
-constexpr int kSweeps = 4;
-constexpr int kFineSweeps = 2;  // enough to bring in the shape of each mountain
+constexpr int kFineSweeps = 2;    // enough to bring in the shape of each mountain
 
 // Cells of a coarser grid that a cell takes its values from, and how much from each.
 struct Blend {
@@ -68,15 +67,6 @@ Blend blend(const Grid& coarse, const Grid& fine, const std::vector<uint32_t>& p
     return b;
 }
 
-// Warmth at the ground, which lies above the sea.
-Monthly at_ground(const Monthly& sea_level, const Ground& ground, double lapse) {
-    Monthly out = sea_level;
-    for (std::vector<float>& month : out)
-        for (std::size_t i = 0; i < month.size(); ++i)
-            month[i] -= static_cast<float>(lapse * ground.height_km[i]);
-    return out;
-}
-
 // After Peel, Finlayson and McMahon (2007), with 0 C between C and D. North is
 // whether the months from April on are summer.
 ClimateZone zone_of(const std::array<double, kMonths>& warmth,
@@ -122,6 +112,15 @@ ClimateZone zone_of(const std::array<double, kMonths>& warmth,
 
 }  // namespace
 
+// Warmth at the ground, which lies above the sea.
+Monthly at_ground(const Monthly& sea_level, const Ground& ground, double lapse_k_per_km) {
+    Monthly out = sea_level;
+    for (std::vector<float>& month : out)
+        for (std::size_t i = 0; i < month.size(); ++i)
+            month[i] -= static_cast<float>(lapse_k_per_km * ground.height_km[i]);
+    return out;
+}
+
 const char* climate_zone_name(ClimateZone zone) {
     constexpr const char* kNames[kClimateZones] = {
         "sea",         "rainforest",  "monsoon_forest", "savanna",       "hot_desert",
@@ -152,10 +151,9 @@ Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
     Moisture water;
     Climate climate;
     if (spec.base_resolution <= kFinestSolved) {
-        const Seasons seasons =
-            build_seasons(spec, grid, ground, layer.insolation_wm2, solar_constant, mean);
+        const Seasons seasons = settle_air(spec, grid, ground, layer.insolation_wm2, solar_constant,
+                                           mean, lapse, water);
         climate.temperature_c = at_ground(seasons.sea_level_c, ground, lapse);
-        carry_water(grid, ground, seasons, climate.temperature_c, kYears, kSweeps, water);
     } else {
         // Air crosses oceans, which takes many sweeps on a fine grid. So it is followed
         // on a coarse one first; the fine grid only adds its own mountains and coasts.
@@ -183,16 +181,14 @@ Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
             wide.ocean[k] = 2 * wet[k] > count[k] ? 1 : 0;
             wide.height_km[k] = wide.ocean[k] != 0 ? 0.0 : wide.height_km[k] / (count[k] - wet[k]);
         }
-        Seasons seasons = build_seasons(spec, coarse, wide, sun, solar_constant, mean);
-        carry_water(coarse, wide, seasons, at_ground(seasons.sea_level_c, wide, lapse), kYears,
-                    kSweeps, water);
+        Seasons seasons = settle_air(spec, coarse, wide, sun, solar_constant, mean, lapse, water);
         const Blend finer = blend(coarse, grid, parent);
         finer(seasons.sunlight_wm2);
         finer(seasons.sea_level_c);
         finer(seasons.storms);
         finer(water.vapour_mm);
-        finer(water.east_ms);
-        finer(water.north_ms);
+        finer(seasons.east_ms);
+        finer(seasons.north_ms);
         water.soil_mm = finer(water.soil_mm);
         water.snow_mm = finer(water.snow_mm);
         climate.temperature_c = at_ground(seasons.sea_level_c, ground, lapse);

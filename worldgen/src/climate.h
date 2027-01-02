@@ -27,28 +27,35 @@ struct Seasons {
     Monthly sunlight_wm2;
     Monthly sea_level_c;
     Monthly east_ms, north_ms;   // wind near the ground
-    Monthly surplus_wm2;         // heat the air and ground gain, before the air takes it away
     Monthly storms;              // 0 to 1: how far passing storms, not steady wind, rule
     std::vector<float> current;  // K that ocean currents add to the yearly mean
 };
-// Takes the yearly sunlight of each cell and the planet's yearly mean warmth.
+// Takes the yearly sunlight of each cell, the planet's yearly mean warmth, and how far the
+// ground falls short of what plants would drink (0 to 1), which may be empty.
 Seasons build_seasons(const WorldSpec& spec, const Grid& grid, const Ground& ground,
                       const std::vector<float>& insolation_wm2, double solar_constant_wm2,
-                      double mean_c);
+                      double mean_c, double lapse_k_per_km, const Monthly& dry);
 
 // Rain and snow, and what becomes of it on the ground, in mm a day.
 struct Moisture {
-    Monthly vapour_mm;          // in the column of air
-    Monthly east_ms, north_ms;  // wind, with the air drawn in where it rises
+    Monthly vapour_mm;  // in the column of air
     Monthly rain;
     Monthly thirst;                       // what would evaporate if the ground were always wet
     Monthly runoff;                       // leaves the cell, snowmelt included
+    Monthly dry;                          // share of that thirst left unquenched
     std::vector<float> soil_mm, snow_mm;  // at the end of the last month
 };
+Monthly at_ground(const Monthly& sea_level, const Ground& ground, double lapse_k_per_km);
 // Follows the air for `years`, sweeping each month that many times. Starts from
 // `water`, or from scratch where that is empty.
 void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
                  const Monthly& temperature_c, int years, int sweeps, Moisture& water);
+
+// Warmth, wind and rain decide how dry the ground is, and dry ground is warmer, which
+// changes all three. So they are worked out twice. `water` starts empty.
+Seasons settle_air(const WorldSpec& spec, const Grid& grid, const Ground& ground,
+                   const std::vector<float>& insolation_wm2, double solar_constant_wm2,
+                   double mean_c, double lapse_k_per_km, Moisture& water);
 
 // The climate at every cell. Rain and runoff in mm a day.
 struct Climate {
