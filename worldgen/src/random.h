@@ -32,7 +32,7 @@ enum class Stage : uint64_t {
     terrain_detail = 16,
     wind_belts = 17,
     river_course = 18,
-    gullies = 19,
+    // 19 was once used.
     ground_cover = 20,
     rock = 21,
     deposits = 22,
@@ -43,6 +43,8 @@ enum class Stage : uint64_t {
     ways = 27,
     magic = 28,
     magic_edge = 29,
+    streams = 30,
+    stream_bends = 31,
 };
 
 inline uint64_t mix(uint64_t x) {  // SplitMix64 finaliser
@@ -86,10 +88,6 @@ struct NoiseSlope {
     Vec3 slope;
 };
 NoiseSlope octave_noise_slope(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p);
-
-// Waves of length 1 whose crests run at right angles to `across`, a unit vector,
-// with their phase drifting at random. value is -1..1.
-NoiseSlope stripes(uint64_t seed, Stage stage, uint64_t octave, const Vec3& p, const Vec3& across);
 
 // 0..1 with crests along connected lines, for mountain ridges.
 double ridged_noise(uint64_t seed, Stage stage, const Vec3& p, int octaves);

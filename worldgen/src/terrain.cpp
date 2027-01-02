@@ -8,34 +8,32 @@
 #include "grid.h"
 #include "growth.h"
 #include "random.h"
+#include "streams.h"
 
 namespace worldgen {
 
 namespace {
 
-// How fast hills shrink with their width. Measured landscapes have a Hurst
-// exponent of about 0.7 to 0.8: halving the width leaves 0.6 of the height.
-constexpr double kHurst = 0.8;
 // The noise swings by about this much, root mean square, over half a wave.
 constexpr double kNoiseSwing = 0.38;
+// From ridge to valley, hills are this many times their root mean square.
+constexpr double kRidgeToValley = 2.8;
 // Even plains roll by some tens of metres from one cell to the next.
 constexpr double kPlainsRoughnessM = 35.0;
 constexpr int kMostOctaves = 16;
 
-// Running water starts to shape slopes at a few kilometres. The depth of a gully
-// is a share of the drop across it.
-constexpr double kWidestGullyKm = 14.0;
-constexpr double kNarrowestGullyKm = 0.12;
 // Shapes smaller than this are stones and hummocks, which soften every slope
 // but do not make it steeper.
 constexpr double kSlopeOverKm = 0.1;
-constexpr double kGullyDepth = 0.21;
-// Soil creep and vegetation blunt small ones more than large ones.
-constexpr double kGullyBlunting = 0.33;
-// Steeper ground than this slides, so gullies stop growing with the slope.
-constexpr double kSteepest = 0.7;
+// Small streams wind by this share of the distance between them.
+constexpr double kStreamBends = 0.14;
+// The share of all height differences that lies in one octave, when each is lower than the
+// one above as `hill_height` says.
+const double kPart = std::sqrt(1.0 - std::pow(2.0, -2.0 * kWideHills));
+// Valleys begin to show when they are this many pixels wide.
+constexpr double kFade = 1.25;
 
-// Rivers too small to follow from cell to cell are left to the gullies.
+// Rivers too small to follow from cell to cell are left to the small valleys.
 constexpr double kSmallestRiverM3s = 2.0;
 constexpr int kRiverPieces = 5;
 
@@ -51,6 +49,11 @@ double smooth(double t) {
 }
 
 }  // namespace
+
+struct Terrain::Shaped {
+    GroundPoint ground;
+    StreamGround streams;
+};
 
 // Leopold and Maddock's relations (1953) with common coefficients.
 double river_width_km(double discharge_m3s) {
@@ -71,6 +74,14 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
     reach_.resize(n);
     roughness_m_.resize(n);
     can_flood_.assign(n, 0);
+    // What a cell adds to its river, over its area.
+    std::vector<double> adds(p.discharge_m3s.begin(), p.discharge_m3s.end());
+    for (std::size_t i = 0; i < n; ++i)
+        if (p.downstream[i] != kNowhere)
+            adds[p.downstream[i]] -= static_cast<double>(p.discharge_m3s[i]);
+    runoff_m3s_km2_.resize(n);
+    for (std::size_t i = 0; i < n; ++i)
+        runoff_m3s_km2_[i] = static_cast<float>(std::max(0.0, adds[i]) / p.area_km2[i]);
     for (std::size_t i = 0; i < n; ++i) {
         const double lat = static_cast<double>(p.latitude_deg[i]) * kPi / 180.0;
         const double lng = static_cast<double>(p.longitude_deg[i]) * kPi / 180.0;
@@ -93,6 +104,8 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
                 around_[i][next++] = find_cell(p.cell, c);
         }
     }
+    streams_ = std::make_shared<const Streams>(atlas.spec.seed, radius, spacing_km_,
+                                               getResolution(p.cell.front()));
     for (std::size_t i = 0; i < n; ++i) {
         // The slope through the neighbours. They stand evenly around the cell, so
         // the least-squares plane is a plain sum.
@@ -122,6 +135,28 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
         slope_[i] = packed(sum);
         roughness_m_[i] =
             static_cast<float>(std::hypot(kPlainsRoughnessM, std::sqrt(height_square / count)));
+    }
+    // No stream cuts below the place where its water ends: the sea, or the bottom of a
+    // basin without a way out.
+    lowest_m_.assign(n, 0.0F);
+    std::vector<uint8_t> known(n, 0);
+    std::vector<uint32_t> way;
+    for (std::size_t i = 0; i < n; ++i) {
+        auto c = static_cast<uint32_t>(i);
+        way.clear();
+        while (known[c] == 0 && p.downstream[c] != kNowhere) {
+            way.push_back(c);
+            c = p.downstream[c];
+        }
+        if (known[c] == 0) {
+            known[c] = 1;
+            lowest_m_[c] =
+                can_flood_[c] != 0 ? 0.0F : std::max(p.elevation_m[c], p.water_level_m[c]);
+        }
+        for (const uint32_t up : way) {
+            known[up] = 1;
+            lowest_m_[up] = lowest_m_[c];
+        }
     }
 }
 
@@ -170,16 +205,21 @@ double Terrain::blend(double x, double y, double z, uint32_t cell,
 
 GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_km,
                                   uint32_t near_cell) const {
-    const Vec3 point{x, y, z};
-    GroundPoint out;
-    const uint32_t cell = nearest_cell(x, y, z, near_cell);
+    return shape({x, y, z}, spacing_km, near_cell, streams_->levels().size()).ground;
+}
+
+Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t near_cell,
+                               std::size_t stream_levels) const {
+    Shaped shaped;
+    GroundPoint& out = shaped.ground;
+    const uint32_t cell = nearest_cell(point.x, point.y, point.z, near_cell);
     out.cell = cell;
 
     // Each cell carries its own height and slope; close to a centre that cell
     // counts most. The result has no steps, no kinks and no flat hexagons.
     const PhysicalLayer& p = atlas_->physical;
-    double weight = 0.0, height = 0.0, rough = 0.0, open = 0.0;
-    double warmth = 0.0, summer = 0.0, rain = 0.0, lake = 0.0, lake_level = 0.0;
+    double weight = 0.0, height = 0.0, rough = 0.0, open = 0.0, lowest = 0.0;
+    double runoff = 0.0, warmth = 0.0, summer = 0.0, rain = 0.0, lake = 0.0, lake_level = 0.0;
     Vec3 slope;  // metres per planet radius
     for (const uint32_t c : around_[cell]) {
         if (c == kNoCell)
@@ -196,11 +236,13 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
         slope = slope + vec(slope_[c]) * w;
         rough += w * static_cast<double>(roughness_m_[c]);
         open += w * can_flood_[c];
+        lowest += w * static_cast<double>(lowest_m_[c]);
         // As it would be at sea level; the point's own height is added below.
         warmth +=
             w * (static_cast<double>(p.temperature_c[c]) + lapse_c_per_m_ * std::max(0.0, ground));
         summer += w * static_cast<double>(p.warmest_month_c[c] - p.temperature_c[c]);
         rain += w * static_cast<double>(p.precipitation_mm[c]);
+        runoff += w * static_cast<double>(runoff_m3s_km2_[c]);
         if (can_flood_[c] == 0 && p.water_level_m[c] > p.elevation_m[c]) {
             lake += w;
             lake_level += w * static_cast<double>(p.water_level_m[c]);
@@ -210,6 +252,7 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
     slope = slope * (1.0 / weight);
     rough /= weight;
     open /= weight;
+    lowest /= weight;
     out.precipitation_mm = rain / weight;
     out.near_sea = open;
     const double radius = atlas_->spec.planet.radius_km;
@@ -322,7 +365,7 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
 
     // Hills start at waves as wide as a cell, which the atlas cannot hold.
     double wavelength = 2.0 * spacing_km_;
-    double amplitude = rough / kNoiseSwing * std::pow(0.5, kHurst);
+    const double highest = kPart * rough / kNoiseSwing / hill_height(2.0 * spacing_km_);
     // Bending the pattern makes ridges branch and curve like real ones.
     const Vec3 bent =
         warped(seed, point * (radius / (3.0 * spacing_km_)), 0.1) * (3.0 * spacing_km_ / radius);
@@ -332,7 +375,7 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
     double carry = 1.0;
     for (int o = 0; o < kMostOctaves; ++o) {
         wavelength *= 0.5;
-        amplitude *= std::pow(0.5, kHurst);
+        const double amplitude = highest * hill_height(0.5 * wavelength);
         // Waves fade in between four and two sample steps, so nothing pops.
         const double shown = std::clamp(wavelength / (2.0 * spacing_km) - 1.0, 0.0, 1.0);
         if (shown <= 0.0)
@@ -347,10 +390,8 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
         const double sharp = steep * smooth(wavelength / 4.0);
         const double shape = (1.0 - sharp) * v + sharp * (crest * crest - 0.37);
         const double change = (1.0 - sharp) - sharp * 4.0 * crest * v / size;
-        // Below the size of the widest gullies water shapes the ground, not this.
-        const double own = 0.3 + 0.7 * smooth(wavelength / kWidestGullyKm - 0.5);
         const double soft = std::pow(std::min(1.0, wavelength), 0.35);
-        const double strength = shown * amplitude * carry * own * soft;
+        const double strength = shown * amplitude * carry * soft;
         detail += strength * shape;
         if (wavelength > kSlopeOverKm)
             slope = slope + noise.slope * (strength * change * scale);
@@ -358,7 +399,7 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
         carry = std::pow(carry, 0.7) * std::clamp(0.85 + 1.5 * shape, 0.25, 1.4);
     }
 
-    // The sides of a river valley fall towards the river, which turns the gullies
+    // The sides of a river valley fall towards the river, which turns the streams
     // to it. Near the water the ground is the river's own flat floor.
     height += detail;
     // A river ends where the sea floor begins to fall away.
@@ -368,33 +409,84 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
         height += (river_level + 1.0 - height) * valley;
     slope = slope * (1.0 - valley);
 
-    // Gullies run straight down the slope. Each size changes the slope for the
-    // next, so small ones branch off the sides of large ones.
-    // They follow the slope a size or two up: turning with every bump would curl
-    // them into loops.
-    Vec3 guide = slope;
-    uint64_t size_index = 0;
-    for (double width = kWidestGullyKm; width >= kNarrowestGullyKm; width *= 0.5, ++size_index) {
-        const double shown = std::clamp(width / (2.5 * spacing_km) - 1.0, 0.0, 1.0);
+    shaped.streams.relief_m = kRidgeToValley * kPart * rough;
+    shaped.streams.above_m = height - lowest;
+    if (bed_weight > 0.0)
+        shaped.streams.above_m = std::min(shaped.streams.above_m, height - river_level);
+    // Small valleys, the widest first: each cuts the ground that the next ones see.
+    const Streams::Ground ground = [this](const Vec3& at, std::size_t level, uint32_t near) {
+        return shape(at, streams_->levels()[level].apart_km, near, level).streams;
+    };
+    for (std::size_t l = 0; l < stream_levels; ++l) {
+        const StreamLevel& level = streams_->levels()[l];
+        // The points of the next level need every level above them whole.
+        const bool for_points = stream_levels < streams_->levels().size();
+        const double shown =
+            for_points ? 1.0 : std::clamp(level.apart_km / (kFade * spacing_km) - 1.0, 0.0, 1.0);
         if (shown <= 0.0)
             break;
-        const Vec3 downhill = guide - point * dot(guide, point);
-        const double fall = length(downhill) / (radius * 1000.0);
-        if (fall < 1.0e-6)
-            break;
-        const Vec3 across = normalized(cross(point, downhill));
-        const double felt = fall / std::sqrt(1.0 + (fall / kSteepest) * (fall / kSteepest));
-        const double depth = shown * kGullyDepth *
-                             std::pow(width / kWidestGullyKm, kGullyBlunting) * felt * width *
-                             1000.0;
-        if (depth < 0.05)
+        Vec3 here = point;
+        double wave = 0.8 * level.apart_km, swing = kStreamBends * level.apart_km;
+        // Streams wind at every size; ravines run straighter down their slopes.
+        const uint64_t sizes = l < 4 ? 5 - l : 1;
+        for (uint64_t o = 0; o < sizes && (o == 0 || wave > 4.0 * spacing_km); ++o) {
+            const Vec3 q = point * (radius / wave);
+            const uint64_t field = 3 * (8 * l + o);
+            here = here + Vec3{octave_noise(seed, Stage::stream_bends, field, q),
+                               octave_noise(seed, Stage::stream_bends, field + 1, q),
+                               octave_noise(seed, Stage::stream_bends, field + 2, q)} *
+                              (swing / radius);
+            wave *= 0.5;
+            swing *= 0.5;
+        }
+        double inside = 0.0, sum = 0.0, bed = 0.0, nearest = 1.0e9;
+        Vec3 beside;
+        for (const Stretch& s : streams_->near(point, l, cell, ground)) {
+            const Vec3 line = s.to - s.from;
+            const double part =
+                std::clamp(dot(here - s.from, line) / std::max(1e-18, dot(line, line)), 0.0, 1.0);
+            const Vec3 straight = here - (s.from + line * part);
+            const Vec3 gap = straight - point * dot(straight, point);
+            const double distance = radius * length(gap);
+            if (distance < nearest) {
+                nearest = distance;
+                beside = gap;
+            }
+            const double flow = runoff / weight * (s.from_km2 + (s.to_km2 - s.from_km2) * part);
+            const double width = river_width_km(flow);
+            // Of streams that cover the point, the largest counts.
+            const double off = std::max(distance - 0.5 * width, spacing_km);
+            const double other =
+                std::max(out.stream_distance_km - 0.5 * out.stream_width_km, spacing_km);
+            if (flow > 0.0 && (out.stream_discharge_m3s <= 0.0 || off < other ||
+                               (off == other && flow > out.stream_discharge_m3s))) {
+                out.stream_distance_km = distance;
+                out.stream_width_km = width;
+                out.stream_discharge_m3s = flow;
+            }
+            const double in = 1.0 - distance / level.reach_km;
+            if (in <= 0.0)
+                continue;
+            inside = std::max(inside, in);
+            sum += in * in;
+            bed += in * in * (s.from_m + (s.to_m - s.from_m) * part);
+        }
+        shaped.streams.stream_km = nearest;
+        shaped.streams.by_stream = nearest < 1.0e9;
+        shaped.streams.stream = point - beside;
+        if (inside <= 0.0)
             continue;
-        const NoiseSlope gully =
-            stripes(seed, Stage::gullies, size_index, point * (radius / width), across);
-        height += depth * gully.value;
-        const Vec3 added = gully.slope * (depth * radius / width);
-        guide = guide + added * 0.4;
-        slope = slope + added;
+        const double lower = bed / sum - height;
+        if (lower >= 0.0) {
+            shaped.streams.above_m = std::min(shaped.streams.above_m, 0.0);
+            continue;
+        }
+        const double cut = shown * inside * std::sqrt(inside);
+        height += cut * lower;
+        shaped.streams.above_m =
+            std::min(shaped.streams.above_m + cut * lower, (cut - 1.0) * lower);
+        const double steeper = -1.5 * shown * std::sqrt(inside) * lower * radius / level.reach_km;
+        slope = slope * (1.0 - cut) + normalized(beside) * steeper;
     }
 
     out.elevation_m = height;
@@ -425,7 +517,9 @@ GroundPoint Terrain::at_direction(double x, double y, double z, double spacing_k
     }
     out.temperature_c = warmth / weight - lapse_c_per_m_ * std::max(0.0, out.elevation_m);
     out.warmest_month_c = out.temperature_c + summer / weight;
-    return out;
+    shaped.streams.height_m = out.elevation_m;
+    shaped.streams.cell = cell;
+    return shaped;
 }
 
 }  // namespace worldgen

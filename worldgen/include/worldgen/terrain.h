@@ -4,18 +4,22 @@
 //
 // The atlas holds one height for each cell, tens of kilometres wide. Terrain
 // draws a smooth surface through those and adds what is smaller than a cell:
-// river valleys along the atlas's own rivers, fractal hills, and gullies that
-// run down every slope and branch into smaller ones. The detail depends only on
+// river valleys along the atlas's own rivers, fractal hills, and small
+// valleys that branch and run together into those rivers. The detail depends only on
 // the seed, the place and the atlas, so any region can be looked at alone, in
 // any order, and always comes out the same.
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "worldgen/world_atlas.h"
 
 namespace worldgen {
+
+class Streams;
+struct Vec3;
 
 enum class Water : uint8_t { none, sea, lake, river };
 
@@ -35,6 +39,10 @@ struct GroundPoint {
     double river_width_km = 0.0;
     double river_discharge_m3s = 0.0;
     double river_low_flow = 1.0;  // in its lowest month, as a share of that; 0 is a dry bed
+    // The same for the nearest small stream, too small for the atlas's rivers.
+    double stream_distance_km = 0.0;
+    double stream_width_km = 0.0;
+    double stream_discharge_m3s = 0.0;
 };
 
 class Terrain {
@@ -66,7 +74,12 @@ class Terrain {
     double cell_spacing_km() const { return spacing_km_; }
 
    private:
+    struct Shaped;  // a point of ground, and the streams beside it
+    Shaped shape(const Vec3& point, double spacing_km, uint32_t near_cell,
+                 std::size_t stream_levels) const;
+
     const WorldAtlas* atlas_;
+    std::shared_ptr<const Streams> streams_;
     double spacing_km_ = 0.0;
     double lapse_c_per_m_ = 0.0;
     // Per cell: its centre, itself and its neighbours, the slope through them,
@@ -76,6 +89,8 @@ class Terrain {
     std::vector<std::array<float, 3>> slope_;
     std::vector<float> reach_;
     std::vector<float> roughness_m_;
+    std::vector<float> runoff_m3s_km2_;
+    std::vector<float> lowest_m_;  // where the cell's water ends
     std::vector<uint8_t> can_flood_;
 };
 

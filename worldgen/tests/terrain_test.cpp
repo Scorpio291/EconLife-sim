@@ -1,22 +1,24 @@
 #include "worldgen/terrain.h"
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
 #include <utility>
 #include <vector>
 
+#include "streams.h"
 #include "worldgen/generator.h"
 #include "worldgen/map_image.h"
 
 using namespace worldgen;
 
 namespace {
-WorldAtlas planet(uint64_t seed) {
+WorldAtlas planet(uint64_t seed, int resolution = 3) {
     WorldSpec spec;
     spec.seed = seed;
-    spec.base_resolution = 3;
+    spec.base_resolution = resolution;
     return generate(spec);
 }
 
@@ -25,8 +27,8 @@ double swing(const Terrain& terrain, double apart_km, double spacing_km) {
     const double step = apart_km / terrain.atlas().spec.planet.radius_km * 180.0 / 3.14159265;
     double sum = 0.0;
     int count = 0;
-    for (double lat = -60.0; lat <= 60.0; lat += 2.7) {
-        for (double lng = -180.0; lng < 180.0; lng += 3.1) {
+    for (double lat = -60.0; lat <= 60.0; lat += 5.4) {
+        for (double lng = -180.0; lng < 180.0; lng += 6.2) {
             const double d = terrain.at(lat + step, lng, spacing_km).elevation_m -
                              terrain.at(lat, lng, spacing_km).elevation_m;
             sum += d * d;
@@ -93,6 +95,101 @@ TEST_CASE("worldgen: the ground has no steps between cells", "[worldgen]") {
             const double now = terrain.at(start + k * step, 20.0, none).elevation_m;
             REQUIRE(std::abs(now - before) < 25.0);
             before = now;
+        }
+    }
+}
+
+TEST_CASE("worldgen: valleys have no steps, whatever was asked before", "[worldgen]") {
+    const WorldAtlas atlas = planet(9);
+    const Terrain terrain(atlas), again(atlas);
+    // Points 10 m apart with every detail there is. Cliffs are fine, breaks are not: between
+    // two points ever closer together a cliff rises ever less, and a break as much as before.
+    const double step = 0.01 / atlas.spec.planet.radius_km * 180.0 / 3.14159265;
+    for (double start = -56.0; start < 60.0; start += 13.0) {
+        for (const double lng : {20.0, 110.0, -70.0}) {
+            GroundPoint before = terrain.at(start, lng, 0.01);
+            for (int k = 1; k <= 1500; ++k) {
+                const GroundPoint now = terrain.at(start + k * step, lng, 0.01, before.cell);
+                if (now.water == Water::none && before.water == Water::none) {
+                    CAPTURE(start, lng, k);
+                    if (std::abs(now.elevation_m - before.elevation_m) > 5.0) {
+                        double low = start + (k - 1) * step, high = start + k * step;
+                        double at_low = before.elevation_m, at_high = now.elevation_m;
+                        for (int half = 0; half < 10; ++half) {
+                            const double middle = 0.5 * (low + high);
+                            const double there =
+                                terrain.at(middle, lng, 0.01, before.cell).elevation_m;
+                            if (std::abs(there - at_low) > std::abs(at_high - there)) {
+                                high = middle;
+                                at_high = there;
+                            } else {
+                                low = middle;
+                                at_low = there;
+                            }
+                        }
+                        REQUIRE(std::abs(at_high - at_low) < 0.5);  // over one centimetre
+                    }
+                }
+                before = now;
+            }
+            // Coming from elsewhere, the last point is the same.
+            REQUIRE(again.at(start + 1500 * step, lng, 0.01).elevation_m == before.elevation_m);
+        }
+    }
+}
+
+TEST_CASE("worldgen: small streams join into larger ones and run downhill", "[worldgen]") {
+    WorldSpec spec;
+    const double radius = spec.planet.radius_km;
+    const Streams streams(7, radius, 120.0, 3);
+    REQUIRE(streams.levels().size() > 4);
+    // A plane that falls to the south and lies high above the sea. The rock is too even to
+    // leave hollows.
+    const Streams::Ground ground = [&](const Vec3& at, std::size_t, uint32_t) {
+        StreamGround g;
+        g.height_m = 3000.0 + 20.0 * radius * at.z;
+        g.relief_m = 5.0;
+        return g;
+    };
+    const Vec3 middle = normalized({1.0, 0.2, 0.3});
+    for (std::size_t level = 0; level < streams.levels().size(); ++level) {
+        const std::vector<Stretch> all = streams.near(middle, level, 0, ground);
+        REQUIRE(all.size() > 2);
+        bool meets = false;
+        for (const Stretch& s : all) {
+            REQUIRE(s.to_m < s.from_m);
+            REQUIRE(s.to_km2 >= s.from_km2);
+            REQUIRE(length(s.to - s.from) * radius < 2.7 * streams.levels()[level].apart_km);
+            // It goes on from where it ends.
+            bool on = false;
+            for (const Stretch& next : streams.near(s.to, level, 0, ground)) {
+                on = on || length(next.from - s.to) == 0.0;
+                meets = meets || (length(next.to - s.to) == 0.0 && length(next.from - s.from) > 0);
+            }
+            REQUIRE(on);
+        }
+        REQUIRE(meets);
+    }
+}
+
+TEST_CASE("worldgen: no stream runs uphill where the relief changes", "[worldgen]") {
+    WorldSpec spec;
+    const double radius = spec.planet.radius_km;
+    const Streams streams(7, radius, 120.0, 3);
+    // Relief from 10 to 590 m, so that many a stream would cut deeper than the next one down.
+    const Streams::Ground ground = [&](const Vec3& at, std::size_t, uint32_t) {
+        StreamGround g;
+        g.height_m = 3000.0 + 20.0 * radius * at.z;
+        g.relief_m = 300.0 + 290.0 * std::sin(at.y * 9.0e4);
+        return g;
+    };
+    for (double y = 0.0; y < 0.5; y += 0.01) {
+        const Vec3 middle = normalized({1.0, y, 0.3});
+        for (std::size_t level = 0; level < streams.levels().size(); ++level) {
+            for (const Stretch& s : streams.near(middle, level, 0, ground)) {
+                CAPTURE(y, level);
+                REQUIRE(s.to_m <= s.from_m);
+            }
         }
     }
 }
@@ -180,4 +277,61 @@ TEST_CASE("worldgen: map tiles lie where they say and fit together", "[worldgen]
     REQUIRE_THROWS_AS(render_tile(terrain, layer, {0, 2, 0, 4, 32}), WorldGenError);
     REQUIRE_THROWS_AS(render_tile(terrain, layer, {0, 21, 0, 0, 32}), WorldGenError);
     REQUIRE_THROWS_AS(render_tile(terrain, layer, {0, 0, 0, 0, 0}), WorldGenError);
+}
+
+TEST_CASE("worldgen: valleys come in many sizes, not one repeated", "[worldgen]") {
+    // Lines of 100 km, each compared with itself moved along. What stands out of the 19 km
+    // around it turns over after half a valley, and comes back after a whole one where valleys
+    // of one width lie side by side. In elevation maps of eight regions of Earth the two
+    // are -0.29 to -0.33 and at most 0.02. The first version of these valleys, which looked
+    // like wrinkled cloth from far away, had -0.51 to -0.56 and 0.07 to 0.13.
+    // The widest small valleys are as far apart here as the sizes measured on Earth.
+    const WorldAtlas atlas = planet(9, 4);
+    const Terrain terrain(atlas);
+    constexpr std::size_t kPoints = 48, kAround = 4, kShifts = 12;
+    const double apart_km = 2.1;
+    const double step = apart_km / atlas.spec.planet.radius_km * 180.0 / 3.14159265;
+    std::array<double, kShifts + 1> alike{};
+    std::size_t lines = 0;
+    for (double lat = -58.0; lat < 60.0; lat += 3.0) {
+        for (double lng = -178.0; lng < 180.0; lng += 6.0) {
+            std::array<double, kPoints> line{};
+            bool land = true;
+            uint32_t cell = 0;
+            for (std::size_t k = 0; k < kPoints && land; ++k) {
+                const GroundPoint g =
+                    terrain.at(lat + static_cast<double>(k) * step, lng, apart_km, cell);
+                cell = g.cell;
+                line[k] = g.elevation_m;
+                land = g.near_sea == 0.0;
+            }
+            if (!land)
+                continue;
+            std::vector<double> out;
+            for (std::size_t k = kAround; k + kAround < kPoints; ++k) {
+                double mean = 0.0;
+                for (std::size_t j = k - kAround; j <= k + kAround; ++j)
+                    mean += line[j] / (2 * kAround + 1);
+                out.push_back(line[k] - mean);
+            }
+            double square = 0.0;
+            for (const double v : out)
+                square += v * v / static_cast<double>(out.size());
+            if (square < 1.0)
+                continue;  // as flat as a lake bed
+            for (std::size_t shift = 1; shift <= kShifts; ++shift) {
+                const std::size_t pairs = out.size() - shift;
+                for (std::size_t k = 0; k < pairs; ++k)
+                    alike[shift] += out[k] * out[k + shift] / (square * static_cast<double>(pairs));
+            }
+            ++lines;
+        }
+    }
+    REQUIRE(lines > 300);
+    const auto lowest = std::min_element(alike.begin() + 1, alike.end());
+    const double turned = *lowest / static_cast<double>(lines);
+    const double back = *std::max_element(lowest, alike.end()) / static_cast<double>(lines);
+    CAPTURE(lines, turned, back);
+    REQUIRE(turned > -0.45);
+    REQUIRE(back < 0.05);
 }

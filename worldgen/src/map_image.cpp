@@ -116,6 +116,8 @@ double wood_share(const GroundPoint& g) {
            (1.0 - step(0.6, 1.0, g.slope));
 }
 
+constexpr double kBeachKm = 0.3;  // a wide one
+
 Color ground_color(const Pixel& px) {
     const GroundPoint& g = px.ground;
     if (g.water != Water::none) {
@@ -162,9 +164,15 @@ Color ground_color(const Pixel& px) {
                   0.75 * std::exp(-beside * beside) * step(0.0, 6.0, warmth) *
                       (1.0 - step(0.3, 0.6, lush)) * px.life);
     }
+    // Waves throw up sand, but not in the mouth of a stream, where silt settles.
+    const double off_stream =
+        g.stream_discharge_m3s > 0.0
+            ? step(0.0, kBeachKm, g.stream_distance_km - 0.5 * g.stream_width_km)
+            : 1.0;
     if (g.elevation_m < 4.0 && g.elevation_m > -5.0)  // beach
         c = mixed(c, {214, 200, 160},
-                  0.8 * (1.0 - step(1.5, 4.0, g.elevation_m)) * step(0.3, 0.6, g.near_sea));
+                  0.8 * (1.0 - step(1.5, 4.0, g.elevation_m)) * step(0.3, 0.6, g.near_sea) *
+                      std::min(1.0, kBeachKm / px.km) * off_stream);
     // Snow stays where even the warmest month hardly melts it, less on steep faces.
     const double cold =
         0.5 - g.warmest_month_c + 2.5 * px.broad + px.patches - 4.0 * step(0.5, 1.2, hidden);
@@ -172,15 +180,22 @@ Color ground_color(const Pixel& px) {
 }
 
 // A river narrower than a pixel is still drawn when it is large for the map.
-double river_ink(const GroundPoint& g, double km) {
-    if (g.river_discharge_m3s <= 0.0 || g.warmest_month_c < 0.5 ||  // under the ice
+double ink_of(const GroundPoint& g, double km, double discharge_m3s, double width_km,
+              double distance_km, double low_flow) {
+    if (discharge_m3s <= 0.0 || g.warmest_month_c < 0.5 ||  // under the ice
         g.water == Water::sea || g.water == Water::lake)
         return 0.0;
-    const double shown = step(0.6, 1.6, g.river_discharge_m3s / (90.0 * std::pow(km, 1.3)));
-    const double half = std::max(0.5 * g.river_width_km, 0.55 * km * shown);
+    const double shown = step(0.6, 1.6, discharge_m3s / (90.0 * std::pow(km, 1.3)));
+    const double half = std::max(0.5 * width_km, 0.55 * km * shown);
     // A bed that lies dry for part of the year shows faintly.
-    const double wet = 0.45 + 0.55 * step(0.0, 0.05, g.river_low_flow);
-    return wet * shown * std::clamp((half - g.river_distance_km) / km + 0.5, 0.0, 1.0);
+    const double wet = 0.45 + 0.55 * step(0.0, 0.05, low_flow);
+    return wet * shown * std::clamp((half - distance_km) / km + 0.5, 0.0, 1.0);
+}
+double river_ink(const GroundPoint& g, double km) {
+    return std::max(
+        ink_of(g, km, g.river_discharge_m3s, g.river_width_km, g.river_distance_km,
+               g.river_low_flow),
+        ink_of(g, km, g.stream_discharge_m3s, g.stream_width_km, g.stream_distance_km, 1.0));
 }
 
 Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
