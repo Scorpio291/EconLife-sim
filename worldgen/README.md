@@ -108,6 +108,22 @@ warmth and the rain already follow.
   (Priestley and Taylor 1972). Thick air carries off heat by itself, and makes a planet dry.
 - **Craters.** Thin air stops fewer of the small bodies.
 
+### Seas that open
+
+Where two plates move apart, `src/plates.cpp` follows every piece of them back along its way. If it
+came from the edge between them since they began to move as they do, it is sea floor and not
+continent. So a sea is as wide as its plates are fast and as their motion is old, it narrows
+to where they only turn against each other, and its two coasts fit together as those of the South
+Atlantic do. A continent first thins to a quarter over some 260 km, which makes a rift valley, and
+breaks after that. When each pair of plates began is drawn from the seed, up to 180 million years
+ago, about when Pangaea broke.
+
+Plates are always grown on cells of some 120 km, whatever the resolution, so a finer planet has the
+same plates and seas as a coarse one.
+
+On a planet that is to have more continent than the old parts of the plates can hold, some of it
+still lies where sea floor should.
+
 ### Gorges and canyons
 
 No canyon is placed. `src/gorges.cpp` follows the last ten million years, and a gorge is left
@@ -191,6 +207,8 @@ without a break. How far its bends have grown depends on where it runs:
 - **Room.** Steep land crowds the valley floor; where the valley turns sharply, the bends on
   both sides of the turn share its inside. With less room the bends are smaller, but none is
   sharper than 1.5 widths, and where they then meet, the river has cut through.
+- **Size.** All ground is uneven and turns small streams this way and that. A wide river cuts off
+  the bends that are too small for it, those shorter than some eleven of its widths.
 - **Slope.** Above a certain slope for its flow a river splits around bars instead of winding
   (Leopold and Wolman 1957). Roots hold banks together and raise that limit up to 3.4 times
   (after Millar 2000); under a desert or ice they don't.

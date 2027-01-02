@@ -22,6 +22,7 @@ constexpr uint32_t kAutoPlatesMin = 10;
 constexpr uint32_t kAutoPlatesMax = 20;
 
 constexpr uint64_t kPlacesTried = 4;
+constexpr int kPlatesResolution = 3;  // cells of some 120 km on Earth
 
 // Present-day plates move at roughly 1 to 10 cm a year.
 constexpr double kPlateSpeedMin = 1.0;
@@ -40,6 +41,15 @@ constexpr double kSlowestHalfRateKmPerMyr = 5.0;
 // distance and not a number of cells, so every resolution sees the same boundary.
 constexpr double kBoundaryViewKm = 450.0;
 
+// How far the line along which a continent breaks strays from the middle of the ridge, and over
+// what distance: the coasts of the South Atlantic swing by some 500 km over 3,000.
+constexpr double kBreakWandersKm = 500.0;
+constexpr double kBreakBendsKm = 2500.0;
+// Where plates slide past each other as they part, the break jumps from weak zone to weak zone.
+constexpr double kTearStraysKm = 250.0, kTearsKm = 1500.0;
+// The plates of today began to move as they do at some time since Pangaea broke.
+constexpr double kOldestMotionMyr = 180.0;
+
 Vec3 plate_velocity(const Plate& p, const Vec3& at) {
     return cross({p.axis_x, p.axis_y, p.axis_z}, at) * p.speed_cm_per_year;
 }
@@ -50,7 +60,8 @@ double continental_crust_fraction(double land_fraction) {
     return 1.0 - std::pow(1.0 - land_fraction, 1.54);
 }
 
-void grow_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
+// Which plate each cell of a grid belongs to, grown from cell to cell.
+std::vector<uint16_t> grow_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
     const uint64_t seed = spec.seed;
     uint32_t count = spec.surface.plate_count;
     if (count == 0) {
@@ -72,7 +83,7 @@ void grow_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
             const Vec3 d = random_direction(seed, Stage::plate_seed, (uint64_t{p} << 32) | attempt);
             const double lat = std::asin(d.z) * 180.0 / kPi;
             const double lng = std::atan2(d.y, d.x) * 180.0 / kPi;
-            const uint32_t found = find_cell(grid.cell, cell_at(lat, lng, spec.base_resolution));
+            const uint32_t found = find_cell(grid.cell, cell_at(lat, lng, kPlatesResolution));
             double gap = kInfinity;
             for (const uint32_t other : start)
                 gap = std::min(gap, grid.distance_km(found, other));
@@ -132,7 +143,131 @@ void grow_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
             std::push_heap(heap.begin(), heap.end(), later);
         }
     }
-    atlas.physical.plate = std::move(owner);
+    return owner;
+}
+
+// Always grown on the same grid, as a way from cell to cell is never quite as long on another: so
+// every resolution has the same plates. Between the cells of that grid most of those around
+// decide, and edges wander by less than a cell.
+void lay_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
+    const Grid coarse = build_grid(kPlatesResolution, spec.planet.radius_km);
+    const std::vector<uint16_t> owner = grow_plates(spec, coarse, atlas);
+    const double wave_km = 2.0 * coarse.spacing_km, reach = 1.5 * coarse.spacing_km;
+    std::vector<uint16_t>& plate = atlas.physical.plate;
+    plate.resize(grid.size());
+    for (std::size_t i = 0; i < grid.size(); ++i) {
+        Vec3 at = grid.center[i];
+        if (spec.base_resolution > kPlatesResolution)
+            at = normalized(warped(spec.seed, at * (grid.radius_km / wave_km), 0.25));
+        const double lat = std::asin(std::clamp(at.z, -1.0, 1.0)) * 180.0 / kPi;
+        const double lng = std::atan2(at.y, at.x) * 180.0 / kPi;
+        const uint32_t cell = find_cell(coarse.cell, cell_at(lat, lng, kPlatesResolution));
+        plate[i] = owner[cell];
+        if (spec.base_resolution <= kPlatesResolution)
+            continue;
+        std::vector<std::pair<uint16_t, double>> sum;
+        const auto add = [&](uint32_t c) {
+            const double off = grid.radius_km * length(at - coarse.center[c]) / reach;
+            const double weight = std::max(0.0, 1.0 - off * off);
+            for (auto& [which, total] : sum)
+                if (which == owner[c]) {
+                    total += weight * weight;
+                    return;
+                }
+            sum.emplace_back(owner[c], weight * weight);
+        };
+        add(cell);
+        for (uint32_t e = coarse.first_neighbor[cell]; e < coarse.first_neighbor[cell + 1]; ++e)
+            add(coarse.neighbor[e]);
+        plate[i] = std::max_element(sum.begin(), sum.end(), [](const auto& a, const auto& b) {
+                       return a.second != b.second ? a.second < b.second : a.first > b.first;
+                   })->first;
+    }
+}
+
+// The sea floor that the plates of today have made between them. A piece of a plate is that young
+// if the way it has come, back against the plate's motion, leads to the edge of the plate before
+// the time when they began to move so. The sea is then as wide as the plates are fast, narrows to
+// where they only turn against each other, and its two coasts fit together.
+std::vector<uint8_t> new_sea_floor(const WorldSpec& spec, const Grid& grid,
+                                   const WorldAtlas& atlas) {
+    const std::vector<uint16_t>& plate = atlas.physical.plate;
+    const std::size_t plates = atlas.plates.size();
+    std::vector<uint8_t> beside(plates * plates, 0);
+    for (uint32_t i = 0; i < grid.size(); ++i)
+        for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e)
+            beside[plate[i] * plates + plate[grid.neighbor[e]]] = 1;
+    const int octaves = visible_octaves(kBreakBendsKm, grid.spacing_km, 7);
+    // Nor does it tear cleanly along the way that the plates move.
+    std::vector<Vec3> place(grid.size());
+    for (std::size_t i = 0; i < grid.size(); ++i)
+        place[i] = normalized(warped(spec.seed, grid.center[i] * (grid.radius_km / kTearsKm),
+                                     kTearStraysKm / kTearsKm));
+    std::vector<uint8_t> out(grid.size(), 0);
+    for (uint16_t own = 0; own < plates; ++own) {
+        for (uint16_t other = 0; other < plates; ++other) {
+            if (own == other || beside[own * plates + other] == 0)
+                continue;
+            const auto turning = [&](uint16_t p) {
+                const Plate& a = atlas.plates[p];
+                return Vec3{a.axis_x, a.axis_y, a.axis_z} *
+                       (a.speed_cm_per_year * kKmPerMyrPerCmPerYear);
+            };
+            // Each moves half of it, seen from the ridge between them; km a Myr at the equator.
+            const Vec3 turn = (turning(own) - turning(other)) * 0.5;
+            const double fastest = length(turn);
+            if (fastest <= 0.0)
+                continue;
+            const Vec3 axis = turn * (1.0 / fastest);
+            const double myr = moving_myr(spec.seed, own, other);
+            for (uint32_t i = 0; i < grid.size(); ++i) {
+                if (plate[i] != own || out[i] != 0)
+                    continue;
+                const Vec3 from = place[i];
+                const double around = length(cross(axis, from));
+                const double most_km = fastest * around * myr;
+                const double widest_km = 2.0 * (most_km - 0.5 * kBreaksAfterKm);
+                if (widest_km <= 0.0)
+                    continue;
+                // Step by step back to where it was made.
+                const double step_km = 0.5 * grid.spacing_km;
+                uint32_t cell = i;
+                for (double km = step_km; km < widest_km; km += step_km) {
+                    const double angle = -km / (around * grid.radius_km);
+                    const Vec3 at = from * std::cos(angle) + cross(axis, from) * std::sin(angle) +
+                                    axis * (dot(axis, from) * (1.0 - std::cos(angle)));
+                    for (bool nearer = true; nearer;) {
+                        nearer = false;
+                        for (uint32_t e = grid.first_neighbor[cell];
+                             e < grid.first_neighbor[cell + 1]; ++e)
+                            if (dot(grid.center[grid.neighbor[e]], at) >
+                                dot(grid.center[cell], at)) {
+                                cell = grid.neighbor[e];
+                                nearer = true;
+                                break;
+                            }
+                    }
+                    if (plate[cell] == own)
+                        continue;
+                    if (plate[cell] == other) {
+                        // The continent broke along its weakest line, not where the ridge now
+                        // lies: what one side has more the other has less.
+                        // And no side can have more than all of it.
+                        const double half_km = most_km - 0.5 * kBreaksAfterKm;
+                        if (half_km > 0.0) {
+                            const double bend =
+                                kBreakWandersKm * (own < other ? 1.0 : -1.0) *
+                                fractal_noise(spec.seed, Stage::parting_line,
+                                              at * (grid.radius_km / kBreakBendsKm), octaves, 0.6);
+                            out[i] = km < half_km * (1.0 + std::tanh(bend / half_km)) ? 1 : 0;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return out;
 }
 
 void place_continents(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
@@ -146,7 +281,10 @@ void place_continents(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
         order[i] = static_cast<uint32_t>(i);
         total += grid.area_km2[i];
     }
+    const std::vector<uint8_t> young = new_sea_floor(spec, grid, atlas);
     std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+        if (young[a] != young[b])  // only where a planet is to have more than all the rest
+            return young[a] < young[b];
         return field[a] != field[b] ? field[a] > field[b] : a < b;
     });
     const double wanted = total * continental_crust_fraction(spec.surface.land_fraction);
@@ -271,8 +409,13 @@ std::vector<Contact> find_contacts(const Grid& grid, const WorldAtlas& atlas) {
 
 }  // namespace
 
+double moving_myr(uint64_t seed, uint16_t plate, uint16_t other) {
+    return kOldestMotionMyr *
+           random_unit(seed, Stage::parting, std::min(plate, other), std::max(plate, other));
+}
+
 void build_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
-    grow_plates(spec, grid, atlas);
+    lay_plates(spec, grid, atlas);
     place_continents(spec, grid, atlas);
 
     PhysicalLayer& layer = atlas.physical;

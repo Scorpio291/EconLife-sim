@@ -229,7 +229,16 @@ TEST_CASE("The largest river of a planet is found in its hexagon", "[worldgen][h
     const auto at = static_cast<std::size_t>(
         std::max_element(p.discharge_m3s.begin(), p.discharge_m3s.end()) - p.discharge_m3s.begin());
     const Hexagon hexagon = look_at_hexagon(terrain, p.cell[at]);
-    REQUIRE(hexagon.river_m3s == Approx(p.discharge_m3s[at]));
+    // In dry country a river is largest before it leaves the cell: the sun and its bed take more
+    // than the land there adds. But no more runs in it than comes in and falls there.
+    double comes_m3s = 0.0;
+    for (std::size_t i = 0; i < p.cell.size(); ++i)
+        if (p.downstream[i] == at)
+            comes_m3s += static_cast<double>(p.discharge_m3s[i]);
+    REQUIRE(hexagon.river_m3s >= 0.9999 * static_cast<double>(p.discharge_m3s[at]));
+    REQUIRE(hexagon.river_m3s <=
+            1.0001 * std::max(comes_m3s, static_cast<double>(p.discharge_m3s[at])));
     // Also in the one it was split from, where the places looked at are farther apart.
-    REQUIRE(look_at_hexagon(terrain, hexagon.parent).river_m3s == Approx(p.discharge_m3s[at]));
+    REQUIRE(look_at_hexagon(terrain, hexagon.parent).river_m3s ==
+            Approx(hexagon.river_m3s).epsilon(0.01));
 }

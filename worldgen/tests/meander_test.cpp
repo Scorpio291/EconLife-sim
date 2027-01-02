@@ -59,6 +59,17 @@ TEST_CASE("a river's bends grow until it cuts them off", "[worldgen][meanders]")
     }
 }
 
+TEST_CASE("rivers turn no corners, however little room they have", "[worldgen][meanders]") {
+    // The second winds in longer loops than most.
+    for (const uint64_t seed : {uint64_t{5}, uint64_t{711707}}) {
+        const Meanders river(grow_meanders(seed));
+        for (int part = 1; part <= 100; ++part) {
+            INFO("seed " << seed << ", wound " << part / 100.0);
+            CHECK(river.sharpest(part / 100.0) > 0.6);
+        }
+    }
+}
+
 TEST_CASE("small streams end in the river that they come to", "[worldgen][meanders]") {
     constexpr double kRadius = 6371.0;
     const Streams streams(3, kRadius, 40.0, 4);

@@ -55,6 +55,16 @@ struct Traces {
     std::array<std::vector<double>, kGorgeSteps> risen_m;
 };
 
+// A continent that is pulled apart thins in a band about so wide, and breaks when the crust in it
+// is down to a quarter: sea floor grows between the halves from then on (McKenzie 1978 for the
+// thinning; margins on Earth end at a third to a fifth).
+inline constexpr double kRiftWidthKm = 260.0;
+inline constexpr double kBreaksAt = 0.25;
+// How far two plates have to move apart for that.
+inline constexpr double kBreaksAfterKm = kRiftWidthKm * (1.0 - kBreaksAt);
+// How long ago two plates began to move as they do now, in Myr.
+double moving_myr(uint64_t seed, uint16_t plate, uint16_t other);
+
 // Fills plates, plate, crust, boundary, closing_rate and ocean_crust_age.
 void build_plates(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas);
 

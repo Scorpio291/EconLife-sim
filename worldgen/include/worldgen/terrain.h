@@ -102,7 +102,7 @@ class Terrain {
 
     // A point's place on the map of rivers, and how the map is stretched there.
     struct Bent;
-    Bent bent(const Vec3& point, double spacing_km) const;
+    Bent bent(const Vec3& point, double spacing_km, uint32_t near_cell) const;
     Hole hole(std::size_t crater) const;
     // The mean height of the land at a point, without its hills, valleys and craters.
     double smooth_land(const Vec3& point, uint32_t cell) const;

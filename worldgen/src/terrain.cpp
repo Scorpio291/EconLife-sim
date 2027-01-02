@@ -59,6 +59,10 @@ constexpr double kStepsOverKm = 1.0;  // the sides of valleys wider than this ha
 
 // Rivers bend at every size, by this share of the length of each bend.
 constexpr double kRiversBend = 0.125;
+// A wide river cuts off the bends that are too small for it. Those as long as this many of its
+// widths are half as strong: as long as the windings it makes of its own, some eleven widths
+// (Leopold and Wolman 1960).
+constexpr double kBendWidths = 11.0;
 constexpr int kRiverPieces = 8;
 // The head of a trough, as a share of the way through its first cell: some ten kilometres, as
 // far as the peaks reach that feed a glacier from both sides.
@@ -709,26 +713,53 @@ struct Terrain::Bent {
     }
 };
 
-Terrain::Bent Terrain::bent(const Vec3& point, double spacing_km) const {
+Terrain::Bent Terrain::bent(const Vec3& point, double spacing_km, uint32_t near_cell) const {
     const double radius = atlas_->spec.planet.radius_km;
     const uint64_t seed = atlas_->spec.seed;
     Bent here;
     here.at = point;
     here.grows = {Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0}, Vec3{0.0, 0.0, 1.0}};
     double wave = 0.8 * spacing_km_;
+    // How wide the rivers around are, and how fast that changes along the planet.
+    double weight = 0.0, width_km = 0.0;
+    Vec3 weight_grows, width_grows;
+    for (const uint32_t c : around_[near_cell]) {
+        if (c == kNoCell)
+            continue;
+        const Vec3 step = point - vec(center_[c]);
+        const double reach = static_cast<double>(reach_[c]);
+        const double t = 1.0 - dot(step, step) / (reach * reach);
+        if (t <= 0.0)
+            continue;
+        const double wide =
+            carries(c) ? river_width_km(static_cast<double>(atlas_->physical.discharge_m3s[c]))
+                       : 0.0;
+        const Vec3 grows = step * (-4.0 * t / (reach * reach));
+        weight += t * t;
+        width_km += t * t * wide;
+        weight_grows = weight_grows + grows;
+        width_grows = width_grows + grows * wide;
+    }
+    width_km /= weight;
+    width_grows = (width_grows - weight_grows * width_km) * (1.0 / weight);
     // Each size of bend bends the map that the larger ones have bent. No size is strong enough
     // to fold the map over itself, and so neither are all of them together.
     for (uint64_t o = 0; o < 7 && wave > 4.0 * spacing_km; ++o) {
         const Vec3 q = here.at * (radius / wave);
         const std::array<Vec3, 3> before = here.grows;
         std::array<double, 3> moved{};
+        const double wide = kBendWidths * width_km / wave;
+        const double strong = kRiversBend / (1.0 + wide * wide);
+        const Vec3 strong_grows =
+            width_grows * (-2.0 * strong * wide / (1.0 + wide * wide) * kBendWidths / wave);
         for (uint64_t axis = 0; axis < 3; ++axis) {
             const NoiseSlope noise = octave_noise_slope(seed, Stage::river_course, 3 * o + axis, q);
-            moved[axis] = noise.value * kRiversBend * wave / radius;
-            here.grows[axis] =
-                here.grows[axis] + (before[0] * noise.slope.x + before[1] * noise.slope.y +
-                                    before[2] * noise.slope.z) *
-                                       kRiversBend;
+            moved[axis] = noise.value * strong * wave / radius;
+            here.grows[axis] = here.grows[axis] +
+                               (before[0] * noise.slope.x + before[1] * noise.slope.y +
+                                before[2] * noise.slope.z) *
+                                   strong +
+                               strong_grows * (noise.value * wave / radius);
         }
         here.at = here.at + Vec3{moved[0], moved[1], moved[2]};
         wave *= 0.5;
@@ -927,7 +958,13 @@ Vec3 Terrain::river_course(uint32_t cell, uint32_t from, double along) const {
 }
 
 Vec3 Terrain::on_course_map(const Vec3& point, double spacing_km) const {
-    return bent(point, spacing_km).at;
+    const double degrees = 180.0 / kPi;
+    return bent(point, spacing_km,
+                nearest_cell(point.x, point.y, point.z,
+                             static_cast<uint32_t>(atlas_->index_at(
+                                 std::asin(std::clamp(point.z, -1.0, 1.0)) * degrees,
+                                 std::atan2(point.y, point.x) * degrees))))
+        .at;
 }
 
 Vec3 Terrain::off_course_map(const Vec3& place, double spacing_km) const {
@@ -939,6 +976,9 @@ Vec3 Terrain::off_course_map(const Vec3& place, double spacing_km) const {
         normalized(cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}));
     const Vec3 other = cross(up, side);
     Vec3 best = up;
+    const double degrees = 180.0 / kPi;
+    auto cell = static_cast<uint32_t>(
+        atlas_->index_at(std::asin(up.z) * degrees, std::atan2(up.y, up.x) * degrees));
     for (double wide = 0.25 * spacing_km_ / radius;; wide *= 0.4) {
         constexpr int kHalf = 3;
         const Vec3 middle = best;
@@ -947,7 +987,8 @@ Vec3 Terrain::off_course_map(const Vec3& place, double spacing_km) const {
             for (int a = -kHalf; a <= kHalf; ++a) {
                 const Vec3 point =
                     normalized(middle + side * (wide * a / kHalf) + other * (wide * b / kHalf));
-                const Vec3 straight = on_course_map(point, spacing_km) - place;
+                cell = nearest_cell(point.x, point.y, point.z, cell);
+                const Vec3 straight = bent(point, spacing_km, cell).at - place;
                 const double far = length(straight - up * dot(straight, up));
                 if (far < least) {
                     least = far;
@@ -1112,7 +1153,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     Bent map;
     double nearest = 1.0e9;
     if (any || by_delta)
-        map = bent(point, bends_km);
+        map = bent(point, bends_km, cell);
     const Vec3& here = map.at;
     if (any) {
         // Ice digs wider where the rock is weak.
