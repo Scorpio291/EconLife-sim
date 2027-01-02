@@ -248,34 +248,37 @@ TEST_CASE("deltas grow into lakes too, over the level of their water", "[worldge
 }
 
 TEST_CASE("the shore of a wide lake is no lower than its water", "[worldgen][mouths]") {
-    const WorldAtlas atlas = planet(9);
-    const PhysicalLayer& p = atlas.physical;
-    const Terrain terrain(atlas);
-    const double step = 0.1 / atlas.spec.planet.radius_km;
     int shores = 0, low = 0;
-    for (uint32_t c = 0; c < atlas.cell_count(); ++c) {
-        if (sea(p, c) || p.water_level_m[c] <= p.elevation_m[c] + 5.0F)
-            continue;
-        const auto level = static_cast<double>(p.water_level_m[c]);
-        const double lat = static_cast<double>(p.latitude_deg[c]) / 57.29578;
-        const double lng = static_cast<double>(p.longitude_deg[c]) / 57.29578;
-        const Vec3 at{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng), std::sin(lat)};
-        const Vec3 east = normalized(cross({0.0, 0.0, 1.0}, at)), north = cross(at, east);
-        const GroundPoint middle = terrain.at_direction(at.x, at.y, at.z, 0.1, c);
-        if (middle.water != Water::lake || std::abs(middle.water_level_m - level) > 1.0)
-            continue;
-        for (int q = 0; q < 8; ++q) {
-            const double turn = q * 0.25 * 3.14159265;
-            const Vec3 way = east * std::cos(turn) + north * std::sin(turn);
-            uint32_t near = c;
-            for (int s = 1; s < 1500; ++s) {
-                const Vec3 next = normalized(at + way * (step * s));
-                const GroundPoint g = terrain.at_direction(next.x, next.y, next.z, 0.1, near);
-                near = g.cell;
-                if (g.water != Water::lake) {
-                    ++shores;
-                    low += g.water == Water::none && g.elevation_m < level - 3.0 ? 1 : 0;
-                    break;
+    for (const uint64_t seed : {3u, 9u}) {
+        const WorldAtlas atlas = planet(seed);
+        const PhysicalLayer& p = atlas.physical;
+        const Terrain terrain(atlas);
+        const double step = 0.1 / atlas.spec.planet.radius_km;
+        for (uint32_t c = 0; c < atlas.cell_count(); ++c) {
+            if (sea(p, c) || p.water_level_m[c] <= p.elevation_m[c] + 5.0F)
+                continue;
+            const auto level = static_cast<double>(p.water_level_m[c]);
+            const double lat = static_cast<double>(p.latitude_deg[c]) / 57.29578;
+            const double lng = static_cast<double>(p.longitude_deg[c]) / 57.29578;
+            const Vec3 at{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng),
+                          std::sin(lat)};
+            const Vec3 east = normalized(cross({0.0, 0.0, 1.0}, at)), north = cross(at, east);
+            const GroundPoint middle = terrain.at_direction(at.x, at.y, at.z, 0.1, c);
+            if (middle.water != Water::lake || std::abs(middle.water_level_m - level) > 1.0)
+                continue;
+            for (int q = 0; q < 8; ++q) {
+                const double turn = q * 0.25 * 3.14159265;
+                const Vec3 way = east * std::cos(turn) + north * std::sin(turn);
+                uint32_t near = c;
+                for (int s = 1; s < 1500; ++s) {
+                    const Vec3 next = normalized(at + way * (step * s));
+                    const GroundPoint g = terrain.at_direction(next.x, next.y, next.z, 0.1, near);
+                    near = g.cell;
+                    if (g.water != Water::lake) {
+                        ++shores;
+                        low += g.water == Water::none && g.elevation_m < level - 3.0 ? 1 : 0;
+                        break;
+                    }
                 }
             }
         }

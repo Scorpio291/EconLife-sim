@@ -1944,7 +1944,8 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             continue;
         const double in_notch = smooth(4.0 * notch / std::max(1e-9, notch + above_notch)) *
                                 smooth((notch + above_notch) / kNotchM);
-        const double lower = bed / sum - height;
+        // (Nor does any cut below the nearest water, which it runs to.)
+        const double lower = std::max(bed / sum - height, -shaped.streams.above_m);
         const double cut = shown * inside * std::sqrt(inside);
         double above = shaped.streams.above_m;
         const double uncut = height;
@@ -2002,9 +2003,10 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     // A river that runs through has cut its valley again.
     if (pit.inside && valley > 0.0 && height > river_level + 1.0 && height > pit.water_m)
         height += (river_level + 1.0 - height) * valley;
-    // And it has filled a hollow that lies lower than itself.
+    // And it has filled a hollow that lies lower than itself, but for one that holds a wide lake.
     if (pit.inside && runs > 0.0 && height < river_level + 1.0 && pit.water_m < river_level)
-        height += (river_level + 1.0 - height) * runs;
+        height += (river_level + 1.0 - height) * runs *
+                  (lake > 0.0 ? 1.0 - smooth(lake / weight / kShoreShare) : 1.0);
     // A plain at the level of the sea has nothing for them to cut into.
     height += laid * std::max(0.0, as_laid - height);
     // Where land rises out of the sea, every great storm leaves a bank of sand and gravel, and the

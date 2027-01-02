@@ -186,10 +186,11 @@ TEST_CASE("of two craters the later one lies on top, however they are listed",
           "[worldgen][craters]") {
     const WorldAtlas none = struck(4, 0.0);
     const PhysicalLayer& p = none.physical;
-    // A place on land, far from rivers.
+    // A place on land, far from rivers and their mud, which is younger than any crater.
     uint32_t cell = 0;
     while (p.surface[cell] != static_cast<uint8_t>(Surface::land) || p.discharge_m3s[cell] > 2.0F ||
-           p.elevation_m[cell] < 100.0F || p.trough_bed_m[cell] > 0.0F)
+           p.elevation_m[cell] < 100.0F || p.trough_bed_m[cell] > 0.0F ||
+           p.water_level_m[cell] > p.elevation_m[cell])
         ++cell;
     const double lat = p.latitude_deg[cell], lng = p.longitude_deg[cell];
     const double deg_km = 180.0 / 3.14159265 / none.spec.planet.radius_km;
