@@ -50,6 +50,8 @@ enum class Stage : uint64_t {
     weak_rock = 34,
     deltas = 35,
     meanders = 36,
+    craters = 37,
+    crater_shape = 38,
 };
 
 inline uint64_t mix(uint64_t x) {  // SplitMix64 finaliser

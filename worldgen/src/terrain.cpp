@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 
+#include "craters.h"
 #include "grid.h"
 #include "growth.h"
 #include "ice.h"
@@ -73,7 +75,13 @@ constexpr double kBendsShowKm = 2.0, kBendsShow = 20.0;
 constexpr double kJoinsOver = 0.06;    // share of the way over which it takes up another's water
 constexpr double kNotchM = 10.0;       // a gorge less deep than this is none yet
 constexpr double kTurnsToRiver = 4.0;  // streams do so within the outer quarter of its valley
-constexpr double kDropOffM = 60.0;     // a river's floor ends over this much depth of still water
+// A crater's rim wanders by about this share of its radius, and the hills in its middle are as
+// uneven as this.
+constexpr double kUnevenRim = 0.06, kUnevenHills = 1.5;
+// A crater wipes out the valleys of streams less than half its width apart: those it has now have
+// run since it was made.
+constexpr double kStreamsInCrater = 2.0;
+constexpr double kDropOffM = 60.0;  // a river's floor ends over this much depth of still water
 
 // The rim of a gorge lies at most this share of a cell away, since a river runs up to half
 // a cell from the centre and only the cells around a point are asked.
@@ -212,6 +220,26 @@ struct Terrain::Shaped {
     StreamGround streams;
 };
 
+struct Terrain::KnownPlace {
+    std::atomic<double> land_m{std::numeric_limits<double>::quiet_NaN()}, water_m{0.0};
+};
+
+// How far the blast has levelled the hills, `x` radii from the middle of a crater. As it wears
+// down, new ones are cut.
+static double levels_out(double left, double x) {
+    return std::sqrt(left) * smooth(2.0 * (1.2 - x));
+}
+
+struct Terrain::Pit {
+    double height_m = 0.0;  // above the land around, which is `land_m` as far as it is `level`
+    double land_m = 0.0, level = 0.0;
+    double buried = 0.0;  // how little streams have cut since, 0 to 1
+    Vec3 slope;
+    bool inside = false, in_sea = false;
+    bool by_cells = false;  // so wide that the cells know its water
+    double water_m = -1.0e9, ends_m = 0.0;
+};
+
 // Leopold and Maddock's relations (1953) with common coefficients.
 double river_width_km(double discharge_m3s) {
     return 0.005 * std::sqrt(discharge_m3s);
@@ -237,6 +265,9 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
     can_flood_.assign(n, 0);
     layered_.assign(n, 0.0F);
     keeps_up_.assign(n, 0.0F);
+    ground_m_ = p.elevation_m;
+    for (std::size_t i = 0; i < n; ++i)
+        ground_m_[i] -= p.crater_m[i];
     for (uint64_t k = 0; k < kLayers; ++k)
         layers_m_.push_back(kThinLayerM * std::pow(kThickLayerM / kThinLayerM,
                                                    random_unit(atlas.spec.seed, Stage::strata, k)));
@@ -301,7 +332,7 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
                 continue;
             const Vec3 step = vec(center_[c]) - here;
             const double rise =
-                static_cast<double>(p.elevation_m[c]) - static_cast<double>(p.elevation_m[i]);
+                static_cast<double>(ground_m_[c]) - static_cast<double>(ground_m_[i]);
             sum = sum + step * rise;
             square += dot(step, step);
             height_square += rise * rise;
@@ -429,6 +460,182 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
             lowest_m_[up] = lowest_m_[c];
         }
     }
+    const CraterLayer& holes = atlas.craters;
+    crater_places_ = std::make_shared<std::vector<KnownPlace>>(holes.size());
+    std::vector<std::vector<uint32_t>> reaches(holes.size() > 0 ? n : 0);
+    for (std::size_t k = 0; k < holes.size(); ++k) {
+        const double lat = holes.latitude_deg[k] * kPi / 180.0;
+        const double lng = holes.longitude_deg[k] * kPi / 180.0;
+        const Vec3 middle{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng),
+                          std::sin(lat)};
+        crater_at_.push_back({middle.x, middle.y, middle.z});
+        const double reach = reach_km(hole(k)) + 1.2 * spacing_km_;
+        std::vector<uint32_t> row{holes.cell[k]};
+        reaches[holes.cell[k]].push_back(static_cast<uint32_t>(k));
+        for (std::size_t i = 0; i < row.size(); ++i) {
+            for (const uint32_t c : around_[row[i]]) {
+                if (c == kNoCell || (!reaches[c].empty() && reaches[c].back() == k) ||
+                    radius * length(vec(center_[c]) - middle) > reach)
+                    continue;
+                reaches[c].push_back(static_cast<uint32_t>(k));
+                row.push_back(c);
+            }
+        }
+    }
+    first_crater_.assign(n + 1, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!reaches.empty())
+            crater_.insert(crater_.end(), reaches[i].begin(), reaches[i].end());
+        first_crater_[i + 1] = static_cast<uint32_t>(crater_.size());
+    }
+}
+
+Terrain::CraterPlace Terrain::crater_place(uint32_t k) const {
+    constexpr double kNone = -std::numeric_limits<double>::infinity();
+    KnownPlace& known = (*crater_places_)[k];
+    // Threads that come at once all work out the same.
+    CraterPlace out{known.land_m.load(std::memory_order_acquire), 0.0};
+    if (!std::isnan(out.land_m)) {
+        out.water_m = known.water_m.load(std::memory_order_relaxed);
+        return out;
+    }
+    const CraterLayer& all = atlas_->craters;
+    const Vec3 middle{crater_at_[k][0], crater_at_[k][1], crater_at_[k][2]};
+    const Hole size = hole(k);
+    const auto left = static_cast<double>(all.left[k]);
+    const uint32_t cell = all.cell[k];
+    if (size.across_km >= kSteersRivers * spacing_km_ ||
+        atlas_->physical.surface[cell] == static_cast<uint8_t>(Surface::ocean)) {
+        // Cells know the height and water of the former, and the sea hides the hills around
+        // the latter.
+        out = {smooth_land(middle, cell), static_cast<double>(all.water_m[k])};
+    } else {
+        // It fell on the land that wider valleys and the larger craters had made.
+        const std::vector<StreamLevel>& levels = streams_->levels();
+        std::size_t wider = 0;
+        while (wider < levels.size() && kStreamsInCrater * levels[wider].apart_km > size.across_km)
+            ++wider;
+        const Vec3 east = normalized(cross({0.0, 0.0, 1.0}, middle));
+        const Vec3 north = cross(middle, east);
+        constexpr std::size_t kLooks = 16;
+        std::array<double, kLooks> rim{};
+        for (std::size_t q = 0; q < kLooks; ++q) {
+            const double turn = 2.0 * kPi * static_cast<double>(q) / kLooks;
+            const Vec3 side = east * std::cos(turn) + north * std::sin(turn);
+            const Vec3 at =
+                normalized(middle + side * (0.5 * size.across_km / atlas_->spec.planet.radius_km));
+            rim[q] = shape(at, size.across_km / 8.0, cell, wider, true, k).ground.elevation_m;
+        }
+        std::sort(rim.begin(), rim.end());
+        // The middle one: a narrow gorge counts little.
+        out.land_m = rim[kLooks / 2];
+        // Water spills over the lowest place of the rim.
+        const double level = levels_out(left, 1.0);
+        out.water_m = std::min(static_cast<double>(all.water_m[k]),
+                               (rim[0] - out.land_m) * (1.0 - level) + left * size.rim_m);
+        if (out.water_m <=
+            std::max(static_cast<double>(all.mud_m[k]), left * (size.rim_m - size.depth_m)))
+            out.water_m = kNone;
+    }
+    known.water_m.store(out.water_m, std::memory_order_relaxed);
+    known.land_m.store(out.land_m, std::memory_order_release);
+    return out;
+}
+
+Hole Terrain::hole(std::size_t k) const {
+    const CraterLayer& c = atlas_->craters;
+    return {static_cast<double>(c.across_km[k]), static_cast<double>(c.depth_m[k]),
+            static_cast<double>(c.rim_m[k])};
+}
+
+double Terrain::smooth_land(const Vec3& point, uint32_t cell) const {
+    double weight = 0.0, height = 0.0;
+    for (const uint32_t c : around_[cell]) {
+        if (c == kNoCell)
+            continue;
+        const Vec3 step = point - vec(center_[c]);
+        const double reach = static_cast<double>(reach_[c]);
+        const double t = 1.0 - dot(step, step) / (reach * reach);
+        if (t <= 0.0)
+            continue;
+        weight += t * t * t;
+        height += t * t * t * (static_cast<double>(ground_m_[c]) + dot(vec(slope_[c]), step));
+    }
+    return height / weight;
+}
+
+Terrain::Pit Terrain::pit_at(const Vec3& point, double spacing_km, uint32_t cell, double from_km,
+                             double to_km, bool faded, uint32_t before_crater) const {
+    const CraterLayer& all = atlas_->craters;
+    const double radius = atlas_->spec.planet.radius_km;
+    const double gravity = atlas_->spec.planet.surface_gravity_ms2;
+    Pit out;
+    // The oldest first: each digs into what the ones before it left.
+    for (uint32_t i = first_crater_[cell]; i < first_crater_[cell + 1]; ++i) {
+        const uint32_t k = crater_[i];
+        const Hole size = hole(k);
+        if (size.across_km < from_km || size.across_km >= to_km)
+            continue;
+        if (before_crater != kNowhere &&
+            size.across_km <= static_cast<double>(all.across_km[before_crater]))
+            continue;
+        const double shown =
+            faded ? std::clamp(size.across_km / (2.0 * spacing_km) - 1.0, 0.0, 1.0) : 1.0;
+        if (shown <= 0.0)
+            continue;
+        const Vec3 off = point - Vec3{crater_at_[k][0], crater_at_[k][1], crater_at_[k][2]};
+        double away_km = radius * length(off);
+        if (away_km > 1.1 * reach_km(size))
+            continue;
+        // Rims are not quite round, as rock breaks along old cracks.
+        double uneven = 0.0;
+        for (uint64_t o = 0; o < 3; ++o) {
+            const double wave = size.across_km / static_cast<double>(2U << o);
+            if (wave > 2.0 * spacing_km)
+                uneven += octave_noise(atlas_->spec.seed, Stage::crater_shape, o,
+                                       point * (radius / wave)) /
+                          static_cast<double>(1U << o);
+        }
+        away_km *= 1.0 + kUnevenRim * uneven;
+        const double x = 2.0 * away_km / size.across_km;
+        const double left = static_cast<double>(all.left[k]);
+        // The hills in its middle are broken rock, higher here and lower there.
+        double broken = 0.0;
+        for (uint64_t o = 3; o < 6 && x < 0.8; ++o) {
+            const double wave = size.across_km / static_cast<double>(1U << o);
+            if (wave > 2.0 * spacing_km)
+                broken += octave_noise(atlas_->spec.seed, Stage::crater_shape, o,
+                                       point * (radius / wave)) /
+                          static_cast<double>(1U << (o - 3));
+        }
+        const double hills = std::max(0.0, 1.0 + kUnevenHills * broken);
+        const Lift lift = lift_of(size, away_km, gravity, hills);
+        double height = left * lift.height_m;
+        Vec3 slope = normalized(off) * (left * lift.rise_m_km * radius);
+        const auto mud = static_cast<double>(all.mud_m[k]);
+        if (x < 1.0 && height < mud) {
+            height = mud;
+            slope = {};
+        }
+        const double level = shown * levels_out(left, x);
+        const CraterPlace place = crater_place(k);
+        out.height_m = out.height_m * (1.0 - level) + shown * height;
+        out.slope = out.slope * (1.0 - level) + slope * shown;
+        out.land_m = out.land_m * (1.0 - level) + place.land_m * level;
+        out.level = 1.0 - (1.0 - out.level) * (1.0 - level);
+        out.buried = std::max(out.buried, shown * std::sqrt(left) / std::max(1.0, x * x * x));
+        if (x < 1.0 && shown >= 1.0) {
+            out.inside = true;
+            out.by_cells = size.across_km >= kSteersRivers * spacing_km_;
+            out.in_sea =
+                atlas_->physical.surface[all.cell[k]] == static_cast<uint8_t>(Surface::ocean);
+            out.water_m = place.land_m + place.water_m;
+            // Without a lake streams end at the lowest place.
+            out.ends_m =
+                place.land_m + std::max({left * (size.rim_m - size.depth_m), mud, place.water_m});
+        }
+    }
+    return out;
 }
 
 GroundPoint Terrain::at(double latitude_deg, double longitude_deg, double spacing_km,
@@ -817,7 +1024,8 @@ Terrain::Built Terrain::built(const Vec3& place, uint32_t cell) const {
 }
 
 Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t near_cell,
-                               std::size_t stream_levels, bool for_points) const {
+                               std::size_t stream_levels, bool for_points,
+                               uint32_t before_crater) const {
     Shaped shaped;
     GroundPoint& out = shaped.ground;
     const uint32_t cell = nearest_cell(point.x, point.y, point.z, near_cell);
@@ -839,7 +1047,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         if (t <= 0.0)
             continue;
         const double w = t * t * t;
-        const auto ground = static_cast<double>(p.elevation_m[c]);
+        const auto ground = static_cast<double>(ground_m_[c]);
         weight += w;
         height += w * (ground + dot(vec(slope_[c]), step));
         slope = slope + vec(slope_[c]) * w;
@@ -1222,6 +1430,38 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         return shape(at, streams_->levels()[level].apart_km, near, level, true).streams;
     };
     const double as_laid = height;
+    // Craters lie in the finished land, and only streams finer than themselves cut them anew.
+    Pit pit;
+    double craters_to = 1.0e9;
+    const auto strike = [&](double from_km) {
+        if (first_crater_[cell] == first_crater_[cell + 1] || from_km >= craters_to)
+            return;
+        const Pit one =
+            pit_at(point, spacing_km, cell, from_km, craters_to, !for_points, before_crater);
+        craters_to = from_km;
+        // Deltas are younger than all of them.
+        const double keep = 1.0 - laid;
+        const double before = height;
+        height += keep * (one.land_m - height * one.level + one.height_m);
+        slope = slope * (1.0 - keep * one.level) + one.slope * keep;
+        // A gorge has gone down through them, and ice through both.
+        if (one.level > 0.0 && gorge_cut > 0.0) {
+            height -= keep * one.level * gorge_cut;
+            slope = slope + gorge_slope * (keep * one.level);
+        }
+        if (trough_m < height) {
+            height = trough_m;
+            slope = trough_slope;
+        }
+        shaped.streams.above_m += height - before;
+        shaped.streams.relief_m *= 1.0 - keep * one.buried;
+        shaped.streams.late_m *= 1.0 - keep * one.buried;
+        if (one.inside && laid < 0.5) {
+            pit = one;
+            if (!one.by_cells)
+                shaped.streams.above_m = height - one.ends_m;
+        }
+    };
     bool steps_done = false;
     for (std::size_t l = 0; l < stream_levels; ++l) {
         const StreamLevel& level = streams_->levels()[l];
@@ -1230,6 +1470,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             for_points ? 1.0 : std::clamp(level.apart_km / (kFade * spacing_km) - 1.0, 0.0, 1.0);
         if (shown <= 0.0)
             break;
+        strike(kStreamsInCrater * level.apart_km);
         // Hard and soft layers make steps in the sides of the larger valleys, and the small
         // ones cut notches in those. The steps fade towards the water, so that it still
         // runs downhill.
@@ -1345,6 +1586,12 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         shaped.streams.above_m = above;
     }
 
+    strike(for_points && stream_levels < streams_->levels().size()
+               ? kStreamsInCrater * streams_->levels()[stream_levels].apart_km
+               : 0.0);
+    // A river that runs through has cut its valley again.
+    if (pit.inside && valley > 0.0 && height > river_level + 1.0 && height > pit.water_m)
+        height += (river_level + 1.0 - height) * valley;
     // A plain at the level of the sea has nothing for them to cut into.
     height += laid * std::max(0.0, as_laid - height);
     out.elevation_m = height;
@@ -1352,7 +1599,13 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     const double sink = 1.0 - open;
     // Only ground beside the ocean can be under it. Farther in, low ground stays
     // dry; the limit sinks gradually so that it draws no line of its own.
-    if (open > 0.0 && height < -4000.0 * sink * sink) {
+    // Nor does the sea come over a crater's rim.
+    if (pit.inside && !pit.in_sea && !pit.by_cells) {
+        if (height < pit.water_m) {
+            out.water = Water::lake;
+            out.water_level_m = pit.water_m;
+        }
+    } else if (open > 0.0 && height < -4000.0 * sink * sink) {
         out.water = Water::sea;
         out.water_level_m = 0.0;
     } else if (lake > 0.0) {

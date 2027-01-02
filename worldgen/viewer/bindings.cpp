@@ -64,6 +64,24 @@ void forget() {
     g_terrain.reset();
 }
 
+// The craters on land that stand out most, the deepest first: latitude, longitude and width.
+void write_craters(std::ostream& out) {
+    const worldgen::CraterLayer& c = g_atlas.craters;
+    std::vector<std::size_t> dry;
+    for (std::size_t k = 0; k < c.size(); ++k)
+        if (g_atlas.physical.surface[c.cell[k]] != static_cast<uint8_t>(worldgen::Surface::ocean) &&
+            !std::isfinite(c.mud_m[k]))
+            dry.push_back(k);
+    std::stable_sort(dry.begin(), dry.end(), [&](std::size_t a, std::size_t b) {
+        return c.left[a] * c.depth_m[a] > c.left[b] * c.depth_m[b];
+    });
+    out << ",\"craters\":[";
+    for (std::size_t i = 0; i < std::min<std::size_t>(4, dry.size()); ++i)
+        out << (i > 0 ? ",[" : "[") << c.latitude_deg[dry[i]] << ',' << c.longitude_deg[dry[i]]
+            << ',' << c.across_km[dry[i]] << ']';
+    out << ']';
+}
+
 std::string planet_json() {
     const worldgen::PlanetSummary& s = g_atlas.summary;
     std::ostringstream out;
@@ -72,8 +90,9 @@ std::string planet_json() {
         << ",\"highest\":" << s.max_elevation_m << ",\"deepest\":" << s.min_elevation_m
         << ",\"mean_land\":" << s.mean_land_elevation_m << ",\"warmth\":" << s.mean_temperature_c
         << ",\"rain\":" << s.mean_land_precipitation_mm << ",\"river\":" << s.largest_river_m3s
-        << ",\"inland\":" << s.inland_drainage_fraction
-        << ",\"deposits\":" << g_atlas.deposits.size() << ",\"hash\":\"" << std::hex
+        << ",\"inland\":" << s.inland_drainage_fraction;
+    write_craters(out);
+    out << ",\"deposits\":" << g_atlas.deposits.size() << ",\"hash\":\"" << std::hex
         << worldgen::content_hash(g_atlas) << "\"}";
     return out.str();
 }

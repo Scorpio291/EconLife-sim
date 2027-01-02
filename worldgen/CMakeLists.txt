@@ -27,6 +27,7 @@ add_library(worldgen STATIC
     src/climate.cpp
     src/csv.cpp
     src/delta_stage.cpp
+    src/craters.cpp
     src/deltas.cpp
     src/deposit_types.cpp
     src/generator.cpp
@@ -79,6 +80,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/earth_test.cpp
         tests/geology_test.cpp
         tests/gorge_test.cpp
+        tests/crater_test.cpp
         tests/delta_test.cpp
         tests/ice_test.cpp
         tests/habitation_test.cpp

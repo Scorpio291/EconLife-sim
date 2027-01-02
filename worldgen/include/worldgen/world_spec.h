@@ -25,6 +25,7 @@ struct PlanetSpec {
     double axial_tilt_degrees = 23.44;
     double solar_distance_au = 1.0;
     double star_luminosity_solar = 1.0;  // the Sun = 1
+    double impact_rate = 1.0;            // how often comets and asteroids fall, next to Earth
 };
 
 struct SurfaceSpec {

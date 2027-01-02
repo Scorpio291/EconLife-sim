@@ -61,6 +61,7 @@ void for_each_column(Layer& p, Visitor&& visit) {
     visit("trough_bed_m", p.trough_bed_m);
     visit("trough_water_m", p.trough_water_m);
     visit("river_ends", p.river_ends);
+    visit("crater_m", p.crater_m);
 }
 
 template <typename Layer, typename Visitor>
@@ -116,6 +117,22 @@ void for_each_oxbow_column(Layer& m, Visitor&& visit) {
     visit("x", m.oxbow_x);
     visit("y", m.oxbow_y);
     visit("age", m.oxbow_age);
+}
+
+template <typename Layer, typename Visitor>
+void for_each_crater_column(Layer& c, Visitor&& visit) {
+    visit("cell", c.cell);
+    visit("latitude_deg", c.latitude_deg);
+    visit("longitude_deg", c.longitude_deg);
+    visit("across_km", c.across_km);
+    visit("depth_m", c.depth_m);
+    visit("rim_m", c.rim_m);
+    visit("left", c.left);
+    visit("age_myr", c.age_myr);
+    visit("impactor_m", c.impactor_m);
+    visit("iron", c.iron);
+    visit("mud_m", c.mud_m);
+    visit("water_m", c.water_m);
 }
 
 template <typename T>
@@ -227,6 +244,7 @@ uint64_t content_hash(const WorldAtlas& atlas) {
     for_each_delta_channel_column(atlas.deltas, add);
     for_each_meander_column(atlas.meanders, add);
     for_each_oxbow_column(atlas.meanders, add);
+    for_each_crater_column(atlas.craters, add);
     return hash.value();
 }
 
@@ -235,7 +253,7 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
     std::error_code error;
     fs::create_directories(root / "physical", error);
     for (const char* folder :
-         {"deposits", "deltas", "delta_ground", "delta_channels", "meanders", "oxbows"})
+         {"deposits", "deltas", "delta_ground", "delta_channels", "meanders", "oxbows", "craters"})
         if (!error)
             fs::create_directories(root / folder, error);
     if (error)
@@ -258,6 +276,7 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
     for_each_delta_channel_column(atlas.deltas, save("delta_channels"));
     for_each_meander_column(atlas.meanders, save("meanders"));
     for_each_oxbow_column(atlas.meanders, save("oxbows"));
+    for_each_crater_column(atlas.craters, save("craters"));
     const std::string types = deposit_types_to_csv(atlas.deposit_types);
     write_file(root / "deposit_types.csv", types.data(), types.size());
     const std::string plates = plates_json(atlas).dump(2) + "\n";
@@ -277,6 +296,7 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
         {"delta_channel_count", atlas.deltas.flow_m3s.size()},
         {"meander_count", atlas.meanders.x.size()},
         {"oxbow_count", atlas.meanders.oxbow.size()},
+        {"crater_count", atlas.craters.size()},
         {"byte_order", "little"},
         {"spec", json::parse(spec_to_json(atlas.spec))},
         {"summary", summary_json(atlas.summary)},
@@ -356,6 +376,10 @@ WorldAtlas load_atlas(const std::string& directory) {
         for_each_delta_channel_column(d, load("delta_channels", count("delta_channel_count")));
         for_each_meander_column(atlas.meanders, load("meanders", count("meander_count")));
         for_each_oxbow_column(atlas.meanders, load("oxbows", count("oxbow_count")));
+        for_each_crater_column(atlas.craters, load("craters", count("crater_count")));
+        for (const uint32_t c : atlas.craters.cell)
+            if (c >= cells)
+                throw WorldGenError("a crater in " + root.string() + " has no such cell");
         for (std::size_t i = 0; i < d.size(); ++i) {
             const auto room = static_cast<std::size_t>(std::max<int>(0, d.wide[i])) *
                               static_cast<std::size_t>(std::max<int>(0, d.tall[i]));
