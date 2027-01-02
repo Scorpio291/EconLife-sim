@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 
+#include "made.h"
 #include "worldgen/generator.h"
 #include "worldgen/habitation.h"
 #include "worldgen/map_image.h"
@@ -41,7 +42,7 @@ const std::string kZones =
 }  // namespace
 
 TEST_CASE("worldgen: magic without effects changes nothing", "[worldgen][magic]") {
-    const WorldAtlas atlas = generate(planet(1));
+    const WorldAtlas atlas = made(planet(1));
     const uint64_t before = content_hash(atlas);
     MagicRules rules = default_magic_rules();
     for (MagicField& f : rules.fields)
@@ -65,7 +66,7 @@ TEST_CASE("worldgen: magic without effects changes nothing", "[worldgen][magic]"
 
 TEST_CASE("worldgen: fields and zones follow their rules", "[worldgen][magic]") {
     for (uint64_t seed = 1; seed <= 3; ++seed) {
-        const WorldAtlas atlas = generate(planet(seed));
+        const WorldAtlas atlas = made(planet(seed));
         const Magic magic = enchant(atlas);
         const MagicRules& rules = magic.rules();
         std::map<std::size_t, std::size_t> count;
@@ -97,7 +98,7 @@ TEST_CASE("worldgen: fields and zones follow their rules", "[worldgen][magic]") 
 }
 
 TEST_CASE("worldgen: nobody farms a dead zone, and roads go round it", "[worldgen][magic]") {
-    const WorldAtlas atlas = generate(planet(1));
+    const WorldAtlas atlas = made(planet(1));
     const Terrain terrain(atlas);
     // One kind of zone alone, and large, so that whole cells lie inside.
     const MagicRules rules =
@@ -142,7 +143,7 @@ TEST_CASE("worldgen: nobody farms a dead zone, and roads go round it", "[worldge
 }
 
 TEST_CASE("worldgen: adding a zone kind moves no other kind", "[worldgen][magic]") {
-    const WorldAtlas atlas = generate(planet(2));
+    const WorldAtlas atlas = made(planet(2));
     MagicRules rules = default_magic_rules();
     const Magic all = enchant(atlas, rules);
     rules.zones.erase(rules.zones.begin() + 1);
@@ -184,7 +185,7 @@ TEST_CASE("worldgen: magic rules are read strictly", "[worldgen][magic]") {
 
 TEST_CASE("worldgen: a picture with magic made in strips is the same picture",
           "[worldgen][magic]") {
-    const WorldAtlas atlas = generate(planet(1));
+    const WorldAtlas atlas = made(planet(1));
     const Terrain terrain(atlas);
     const Magic magic = enchant(atlas);
     const auto widest = std::max_element(

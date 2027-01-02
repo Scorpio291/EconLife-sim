@@ -74,6 +74,7 @@ econlife_maybe_werror(worldgen_cli)
 if(ECONLIFE_BUILD_TESTS)
     # Links the generator alone, which is itself the proof that it stands alone.
     add_executable(worldgen_tests
+        tests/made_test.cpp
         tests/atlas_test.cpp
         tests/climate_test.cpp
         tests/earth_test.cpp
@@ -93,7 +94,13 @@ if(ECONLIFE_BUILD_TESTS)
     # earth_test.cpp runs single stages.
     target_include_directories(worldgen_tests PRIVATE src)
     target_compile_definitions(worldgen_tests PRIVATE
-        WORLDGEN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+        WORLDGEN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+        WORLDGEN_TEST_PLANETS="${CMAKE_CURRENT_BINARY_DIR}/test_planets/$<CONFIG>")
+    # Tests share the planets they make. New code may make others, so they go at every link.
+    add_custom_command(TARGET worldgen_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E rm -rf
+                "${CMAKE_CURRENT_BINARY_DIR}/test_planets/$<CONFIG>"
+        VERBATIM)
     econlife_set_warnings(worldgen_tests)
     econlife_maybe_werror(worldgen_tests)
     econlife_relax_test_warnings(worldgen_tests)

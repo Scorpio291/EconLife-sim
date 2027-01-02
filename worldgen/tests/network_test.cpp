@@ -7,6 +7,7 @@
 #include <set>
 #include <utility>
 
+#include "made.h"
 #include "worldgen/generator.h"
 #include "worldgen/map_image.h"
 
@@ -50,7 +51,7 @@ std::vector<uint32_t> groups(std::size_t cells,
 
 TEST_CASE("worldgen: roads join towns and never leave the land", "[worldgen][roads]") {
     for (uint64_t seed = 1; seed <= 3; ++seed) {
-        const WorldAtlas atlas = generate(planet(seed));
+        const WorldAtlas atlas = made(planet(seed));
         const Terrain terrain(atlas);
         const Habitation people = in(atlas, "industrial");
         const Network network = connect(atlas, people);
@@ -94,7 +95,7 @@ TEST_CASE("worldgen: roads join towns and never leave the land", "[worldgen][roa
 }
 
 TEST_CASE("worldgen: a period builds only what it can", "[worldgen][roads]") {
-    const WorldAtlas atlas = generate(planet(1));
+    const WorldAtlas atlas = made(planet(1));
     for (const Period& period : default_periods()) {
         const Habitation people = settle(atlas, period);
         const Network n = connect(atlas, people);
@@ -123,7 +124,7 @@ TEST_CASE("worldgen: a period builds only what it can", "[worldgen][roads]") {
 }
 
 TEST_CASE("worldgen: roads run from town to town over gentler ground", "[worldgen][roads]") {
-    const WorldAtlas atlas = generate(planet(2));
+    const WorldAtlas atlas = made(planet(2));
     const double radius = atlas.spec.planet.radius_km;
     const Terrain terrain(atlas);
     Places places(terrain, in(atlas, "industrial"));
@@ -186,7 +187,7 @@ TEST_CASE("worldgen: roads run from town to town over gentler ground", "[worldge
 }
 
 TEST_CASE("worldgen: every village has a lane, whatever was asked before", "[worldgen][roads]") {
-    const WorldAtlas atlas = generate(planet(3));
+    const WorldAtlas atlas = made(planet(3));
     const double radius = atlas.spec.planet.radius_km;
     const Terrain terrain(atlas);
     Places places(terrain, in(atlas, "medieval")), others(terrain, in(atlas, "medieval"));
@@ -220,7 +221,7 @@ TEST_CASE("worldgen: every village has a lane, whatever was asked before", "[wor
 }
 
 TEST_CASE("worldgen: a road map made in strips is the same map", "[worldgen][roads]") {
-    const WorldAtlas atlas = generate(planet(1));
+    const WorldAtlas atlas = made(planet(1));
     const Terrain terrain(atlas);
     Places places(terrain, in(atlas, "modern"));
     Ways ways(places, connect(atlas, places.habitation()));
