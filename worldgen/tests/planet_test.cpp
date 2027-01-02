@@ -37,27 +37,37 @@ TEST_CASE("worldgen: cells cover the whole planet", "[worldgen]") {
     REQUIRE_THAT(atlas.summary.surface_area_km2, WithinRel(total, 1e-12));
 }
 
-TEST_CASE("worldgen: the sea leaves the requested share of land", "[worldgen]") {
+namespace {
+// In three tests, as each planet takes a while.
+void check_land(double wanted) {
     for (uint64_t seed = 1; seed <= 12; ++seed) {
-        for (const double wanted : {0.1, 0.3, 0.6}) {
-            WorldSpec spec = small_planet(seed);
-            spec.surface.land_fraction = wanted;
-            const WorldAtlas atlas = generate(spec);
-            double dry = 0.0;
-            for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
-                const bool ocean =
-                    atlas.physical.surface[i] == static_cast<uint8_t>(Surface::ocean);
-                if (!ocean)
-                    dry += atlas.physical.area_km2[i];
-                if (ocean)
-                    REQUIRE(atlas.physical.elevation_m[i] <= 0.0f);
-            }
-            INFO("seed " << seed << ", wanted " << wanted);
-            const double got = dry / atlas.summary.surface_area_km2;
-            REQUIRE(std::abs(got - wanted) <= 0.02);
-            REQUIRE_THAT(atlas.summary.land_fraction, WithinRel(got, 1e-9));
+        WorldSpec spec = small_planet(seed);
+        spec.surface.land_fraction = wanted;
+        const WorldAtlas atlas = generate(spec);
+        double dry = 0.0;
+        for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
+            const bool ocean = atlas.physical.surface[i] == static_cast<uint8_t>(Surface::ocean);
+            if (!ocean)
+                dry += atlas.physical.area_km2[i];
+            if (ocean)
+                REQUIRE(atlas.physical.elevation_m[i] <= 0.0f);
         }
+        INFO("seed " << seed << ", wanted " << wanted);
+        const double got = dry / atlas.summary.surface_area_km2;
+        REQUIRE(std::abs(got - wanted) <= 0.02);
+        REQUIRE_THAT(atlas.summary.land_fraction, WithinRel(got, 1e-9));
     }
+}
+}  // namespace
+
+TEST_CASE("worldgen: the sea leaves the requested share of land", "[worldgen]") {
+    check_land(0.3);
+}
+TEST_CASE("worldgen: the sea leaves as little land as requested", "[worldgen]") {
+    check_land(0.1);
+}
+TEST_CASE("worldgen: the sea leaves as much land as requested", "[worldgen]") {
+    check_land(0.6);
 }
 
 TEST_CASE("worldgen: boundary types follow the relative motion of the plates", "[worldgen]") {

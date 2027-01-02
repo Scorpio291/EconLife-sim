@@ -96,6 +96,11 @@ TEST_CASE("worldgen: ice carves fjords and lakes, and their water runs downhill"
     const WorldAtlas atlas = planet(3);
     const PhysicalLayer& p = atlas.physical;
     const Terrain terrain(atlas);
+    // Where a river has come down to a fjord it has filled the head of it.
+    std::vector<uint8_t> filled(atlas.cell_count(), 0);
+    for (const uint32_t cell : atlas.deltas.cell)
+        for (uint32_t c = cell; c != kNowhere && !sea(p, c); c = p.downstream[c])
+            filled[c] = 1;
     std::vector<float> depths;
     int looked = 0, wet = 0;
     for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
@@ -108,6 +113,8 @@ TEST_CASE("worldgen: ice carves fjords and lakes, and their water runs downhill"
         if (p.trough_water_m[i] != 0.0F || bed > -100.0F || p.discharge_m3s[i] < 20.0F)
             continue;
         depths.push_back(-bed);
+        if (filled[i] != 0)
+            continue;
         // Across the middle of the cell there must be sea as deep as that, or nearly.
         double deepest = 0.0;
         for (int k = -60; k <= 60; ++k)

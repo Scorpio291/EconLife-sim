@@ -60,6 +60,7 @@ void for_each_column(Layer& p, Visitor&& visit) {
     visit("trough_depth_m", p.trough_depth_m);
     visit("trough_bed_m", p.trough_bed_m);
     visit("trough_water_m", p.trough_water_m);
+    visit("river_ends", p.river_ends);
 }
 
 template <typename Layer, typename Visitor>
@@ -73,12 +74,46 @@ void for_each_deposit_column(Layer& d, Visitor&& visit) {
     visit("depth_m", d.depth_m);
 }
 
+// In three tables: one row for each delta, each cell of its land and each piece of a channel.
+template <typename Layer, typename Visitor>
+void for_each_delta_column(Layer& d, Visitor&& visit) {
+    visit("cell", d.cell);
+    visit("latitude_deg", d.latitude_deg);
+    visit("longitude_deg", d.longitude_deg);
+    visit("seaward_deg", d.seaward_deg);
+    visit("load_mt_a_year", d.load_mt_a_year);
+    visit("waves_mt_a_year", d.waves_mt_a_year);
+    visit("spacing_km", d.spacing_km);
+    visit("left", d.left);
+    visit("bottom", d.bottom);
+    visit("wide", d.wide);
+    visit("tall", d.tall);
+    visit("first_ground", d.first_ground);
+    visit("first_channel", d.first_channel);
+}
+template <typename Layer, typename Visitor>
+void for_each_delta_ground_column(Layer& d, Visitor&& visit) {
+    visit("height_m", d.height_m);
+}
+template <typename Layer, typename Visitor>
+void for_each_delta_channel_column(Layer& d, Visitor&& visit) {
+    visit("from_x_km", d.from_x_km);
+    visit("from_y_km", d.from_y_km);
+    visit("to_x_km", d.to_x_km);
+    visit("to_y_km", d.to_y_km);
+    visit("from_level_m", d.from_level_m);
+    visit("to_level_m", d.to_level_m);
+    visit("flow_m3s", d.flow_m3s);
+}
+
 template <typename T>
 const char* type_name() {
     if constexpr (std::is_same_v<T, uint8_t>)
         return "u8";
     else if constexpr (std::is_same_v<T, uint16_t>)
         return "u16";
+    else if constexpr (std::is_same_v<T, int16_t>)
+        return "i16";
     else if constexpr (std::is_same_v<T, uint32_t>)
         return "u32";
     else if constexpr (std::is_same_v<T, uint64_t>)
@@ -175,6 +210,9 @@ uint64_t content_hash(const WorldAtlas& atlas) {
     };
     for_each_column(atlas.physical, add);
     for_each_deposit_column(atlas.deposits, add);
+    for_each_delta_column(atlas.deltas, add);
+    for_each_delta_ground_column(atlas.deltas, add);
+    for_each_delta_channel_column(atlas.deltas, add);
     return hash.value();
 }
 
@@ -182,8 +220,9 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
     const fs::path root(directory);
     std::error_code error;
     fs::create_directories(root / "physical", error);
-    if (!error)
-        fs::create_directories(root / "deposits", error);
+    for (const char* folder : {"deposits", "deltas", "delta_ground", "delta_channels"})
+        if (!error)
+            fs::create_directories(root / folder, error);
     if (error)
         throw WorldGenError("cannot create " + root.string() + ": " + error.message());
 
@@ -199,6 +238,9 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
     };
     for_each_column(atlas.physical, save("physical"));
     for_each_deposit_column(atlas.deposits, save("deposits"));
+    for_each_delta_column(atlas.deltas, save("deltas"));
+    for_each_delta_ground_column(atlas.deltas, save("delta_ground"));
+    for_each_delta_channel_column(atlas.deltas, save("delta_channels"));
     const std::string types = deposit_types_to_csv(atlas.deposit_types);
     write_file(root / "deposit_types.csv", types.data(), types.size());
     const std::string plates = plates_json(atlas).dump(2) + "\n";
@@ -213,6 +255,9 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
         {"content_hash", hex(content_hash(atlas))},
         {"cell_count", atlas.cell_count()},
         {"deposit_count", atlas.deposits.size()},
+        {"delta_count", atlas.deltas.size()},
+        {"delta_ground_count", atlas.deltas.height_m.size()},
+        {"delta_channel_count", atlas.deltas.flow_m3s.size()},
         {"byte_order", "little"},
         {"spec", json::parse(spec_to_json(atlas.spec))},
         {"summary", summary_json(atlas.summary)},
@@ -285,6 +330,20 @@ WorldAtlas load_atlas(const std::string& directory) {
         for_each_column(atlas.physical, load("physical", cells));
         for_each_deposit_column(atlas.deposits,
                                 load("deposits", manifest.at("deposit_count").get<std::size_t>()));
+        const auto count = [&](const char* name) { return manifest.at(name).get<std::size_t>(); };
+        DeltaLayer& d = atlas.deltas;
+        for_each_delta_column(d, load("deltas", count("delta_count")));
+        for_each_delta_ground_column(d, load("delta_ground", count("delta_ground_count")));
+        for_each_delta_channel_column(d, load("delta_channels", count("delta_channel_count")));
+        for (std::size_t i = 0; i < d.size(); ++i) {
+            const auto room = static_cast<std::size_t>(std::max<int>(0, d.wide[i])) *
+                              static_cast<std::size_t>(std::max<int>(0, d.tall[i]));
+            const bool last = i + 1 == d.size();
+            if (d.cell[i] >= cells ||
+                (last ? d.height_m.size() : d.first_ground[i + 1]) != d.first_ground[i] + room ||
+                (last ? d.flow_m3s.size() : d.first_channel[i + 1]) < d.first_channel[i])
+                throw WorldGenError("a delta in " + root.string() + " has no such cell or land");
+        }
         atlas.deposit_types = deposit_types_from_csv(read_file(root / "deposit_types.csv"));
         for (std::size_t i = 0; i < atlas.deposits.size(); ++i) {
             if (atlas.deposits.type[i] >= atlas.deposit_types.size() ||

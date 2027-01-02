@@ -60,6 +60,17 @@ class Terrain {
     GroundPoint at_direction(double x, double y, double z, double spacing_km,
                              uint32_t near_cell = 0) const;
 
+    // The same without the small valleys, which take most of the time.
+    GroundPoint without_streams(const Vec3& point, double spacing_km, uint32_t near_cell) const;
+
+    // Rivers run in smooth curves over a map that is bent a little, which gives them their
+    // windings. These give a river's place on that map, from 0, where it comes into a cell
+    // from the cell `from` (kNowhere: where it springs), to 1, and lead from a point of the
+    // planet to its place there and back. The way back takes some hundred times longer.
+    Vec3 river_course(uint32_t cell, uint32_t from, double along) const;
+    Vec3 on_course_map(const Vec3& point, double spacing_km, uint32_t near_cell) const;
+    Vec3 off_course_map(const Vec3& place, double spacing_km, uint32_t near_cell) const;
+
     // The cell whose centre is nearest to a unit vector.
     uint32_t nearest_cell(double x, double y, double z, uint32_t near_cell = 0) const;
 
@@ -78,6 +89,12 @@ class Terrain {
     Shaped shape(const Vec3& point, double spacing_km, uint32_t near_cell,
                  std::size_t stream_levels) const;
 
+    // How far the map of rivers is bent at a point.
+    Vec3 bends(const Vec3& point, double rough, double spacing_km) const;
+    // The deltas around a point of that map: the land they have built, and their channels.
+    struct Built;
+    Built built(const Vec3& place, uint32_t cell) const;
+
     const WorldAtlas* atlas_;
     std::shared_ptr<const Streams> streams_;
     double spacing_km_ = 0.0;
@@ -91,6 +108,12 @@ class Terrain {
     std::vector<float> roughness_m_;
     std::vector<float> runoff_m3s_km2_;
     std::vector<float> lowest_m_;  // where the cell's water ends
+    // Lists of the deltas that reach each cell and of the channels near each point of a delta.
+    std::vector<uint32_t> first_delta_, delta_, first_channel_, channel_;
+    struct Flat {  // the plane on which a delta lies
+        std::array<double, 3> origin{}, ahead{}, left{};
+    };
+    std::vector<Flat> flats_;
     std::vector<uint8_t> can_flood_;
     // How steep a stream of 1 km2 must run, in m per km, to cut as fast as the cell's river.
     std::vector<float> keeps_up_;

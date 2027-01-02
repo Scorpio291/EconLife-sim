@@ -51,6 +51,9 @@ TEST_CASE("worldgen: an atlas survives saving and loading unchanged", "[worldgen
     REQUIRE(loaded.deposits.ore_tonnes == saved.deposits.ore_tonnes);
     REQUIRE(loaded.deposits.size() > 0);
     REQUIRE(loaded.deposit_types.size() == saved.deposit_types.size());
+    REQUIRE(loaded.deltas.size() > 0);
+    REQUIRE(loaded.deltas.height_m == saved.deltas.height_m);
+    REQUIRE(loaded.deltas.flow_m3s == saved.deltas.flow_m3s);
     REQUIRE(loaded.summary.ocean_volume_km3 == saved.summary.ocean_volume_km3);
 }
 

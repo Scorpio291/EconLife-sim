@@ -48,6 +48,7 @@ enum class Stage : uint64_t {
     swells = 32,
     strata = 33,
     weak_rock = 34,
+    deltas = 35,
 };
 
 inline uint64_t mix(uint64_t x) {  // SplitMix64 finaliser

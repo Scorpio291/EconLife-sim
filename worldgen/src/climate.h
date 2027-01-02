@@ -63,6 +63,7 @@ struct Climate {
     Monthly rain;
     Monthly runoff;
     Monthly thirst;
+    std::vector<float> wind_ms;  // yearly mean speed near the ground, gusts included
 };
 
 }  // namespace worldgen

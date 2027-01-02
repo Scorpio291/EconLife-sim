@@ -15,7 +15,7 @@
 
 namespace worldgen {
 
-inline constexpr uint32_t kAtlasSchemaVersion = 6;
+inline constexpr uint32_t kAtlasSchemaVersion = 7;
 
 // Stored values: append new ones at the end, never renumber.
 enum class CrustType : uint8_t { oceanic = 0, continental = 1 };
@@ -114,6 +114,9 @@ struct PhysicalLayer {
     std::vector<float> trough_depth_m;
     std::vector<float> trough_bed_m;
     std::vector<float> trough_water_m;
+    // Where the cell's river comes to a delta, as a share of its way through the cell. The
+    // channels of the delta take it on from there. 1 elsewhere.
+    std::vector<float> river_ends;
 };
 
 // Entry i of every column describes one deposit.
@@ -127,6 +130,28 @@ struct DepositLayer {
     std::vector<float> depth_m;      // to the top
 
     std::size_t size() const { return type.size(); }
+};
+
+// Land that rivers have built out into the sea since it came to rest at its present height.
+// Places are in km on the flat around the river's old mouth, x out to sea and y to the left.
+// The ground bends with the small bends of rivers, so ask Terrain for real places.
+struct DeltaLayer {
+    // Entry i of these describes one delta.
+    std::vector<uint32_t> cell;  // where its river reaches the sea
+    std::vector<double> latitude_deg, longitude_deg, seaward_deg;  // the last from north by east
+    std::vector<float> load_mt_a_year;   // mud and sand that the river brings
+    std::vector<float> waves_mt_a_year;  // the most sand that waves can carry along the shore
+    // Its land: rows of `wide` cells, `spacing_km` apart, from `left` and `bottom`.
+    std::vector<float> spacing_km;
+    std::vector<int16_t> left, bottom, wide, tall;
+    std::vector<uint32_t> first_ground, first_channel;  // where its entries below begin
+    // All cells of all deltas: height above the sea, or 0 where nothing is built.
+    std::vector<float> height_m;
+    // All channels of all deltas, in straight pieces down the river.
+    std::vector<float> from_x_km, from_y_km, to_x_km, to_y_km;
+    std::vector<float> from_level_m, to_level_m, flow_m3s;
+
+    std::size_t size() const { return cell.size(); }
 };
 
 // Planet-wide results. Everything here follows from the spec.
@@ -152,6 +177,7 @@ struct WorldAtlas {
     PhysicalLayer physical;
     std::vector<DepositType> deposit_types;
     DepositLayer deposits;
+    DeltaLayer deltas;
     PlanetSummary summary;
 
     std::size_t cell_count() const { return physical.cell.size(); }
@@ -165,7 +191,8 @@ struct WorldAtlas {
 uint64_t content_hash(const WorldAtlas& atlas);
 
 // Writes manifest.json, plates.json, deposit_types.csv and one little-endian array
-// per column in physical/ and deposits/, described in the manifest so any language can read them.
+// per column in physical/, deposits/ and deltas/, described in the manifest so any language can
+// read them.
 void save_atlas(const WorldAtlas& atlas, const std::string& directory);
 // Refuses missing files, unknown versions and contents that fail their hash.
 WorldAtlas load_atlas(const std::string& directory);

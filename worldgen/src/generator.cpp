@@ -27,6 +27,7 @@ WorldAtlas generate(const WorldSpec& spec, const std::vector<DepositType>& depos
     build_geology(spec, grid, traces, atlas);
     cut_gorges(grid, traces, atlas);
     carve_ice(spec, grid, climate, atlas);
+    build_deltas(climate, atlas);
     build_deposits(spec, grid, deposit_types, atlas);
     return atlas;
 }
