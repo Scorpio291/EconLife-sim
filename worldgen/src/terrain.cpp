@@ -166,10 +166,11 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
         const double down_a_year = static_cast<double>(p.gorge_depth_m[i]) /
                                    (static_cast<double>(kGorgeSteps) * kGorgeStepMyr * 1.0e6);
         const double flow_m2 = static_cast<double>(runoff_m3s_km2_[i]) * 3.156e7;
-        keeps_up_[i] = static_cast<float>(
-            1000.0 * down_a_year /
-            (kCutPerYear * strength_of(static_cast<Rock>(p.rock[i])).cut * std::sqrt(flow_m2) +
-             down_a_year));
+        if (down_a_year > 0.0)
+            keeps_up_[i] = static_cast<float>(
+                1000.0 * down_a_year /
+                (kCutPerYear * strength_of(static_cast<Rock>(p.rock[i])).cut * std::sqrt(flow_m2) +
+                 down_a_year));
         // Layers lie flat where no mountain belt has folded them; lava flows do too.
         const auto rock = static_cast<Rock>(p.rock[i]);
         const bool layers =
