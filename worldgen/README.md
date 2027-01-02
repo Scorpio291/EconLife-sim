@@ -20,6 +20,7 @@ For every cell of the planet, and then for the ground beneath it:
 | Sunlight | Yearly mean from star, distance and tilt | `src/insolation.cpp` |
 | Seasons | Warmth by month: land follows the sun quickly, the sea slowly, a stormy sea slowest | `src/seasons.cpp` |
 | Winds | By month, from pressure belts that follow the sun and from warm and cold land | `src/seasons.cpp` |
+| Day and air | How the length of the day and the thickness of the air set those belts, and warmth and rain with them | `src/air.cpp` |
 | Ocean currents | Warm ones along the western shores of oceans, cold water drawn up along the eastern | `src/seasons.cpp` |
 | Rain | By month: water leaves sea and soil, travels with the wind, and falls where air is full or rises | `src/rain.cpp` |
 | Craters | What comes down from space, how large a hole it leaves and what time has left of it | `src/craters.cpp` |
@@ -84,6 +85,28 @@ How high hills stand for their width, how steep slopes are and how little valley
 was compared with elevation maps of eight regions of Earth, at 200 m, 500 m and 2 km a
 point (Terrain Tiles on AWS, from SRTM and GMTED2010 among others). The maps are not part
 of the library.
+
+### The length of the day and the thickness of the air
+
+Both are settings. Nothing is drawn for them: they change numbers that the winds, the
+warmth and the rain already follow.
+
+- **Belts of wind.** Air that rises at the equator keeps its spin on the way to the pole and
+  gets ahead of the ground, until storms break up the wind (Held 2000). Where the ground turns
+  faster that happens sooner. So a short day makes deserts close to the equator and many narrow
+  belts, and on a day of 240 hours the air goes nearly to the pole and there are no deserts
+  between. In summer the rising air strays further from the equator on a slow planet (Hill,
+  Bordoni and Mitchell 2021).
+- **Cold poles.** Storms carry warmth poleward better on a slow planet, in thick air and on a
+  small planet (Komacek and others 2019). The poles are cold where the day is short or the air
+  is thin.
+- **Warmth.** Twice the nitrogen warms a planet by 4.4 K, because carbon dioxide and vapour
+  catch more light under pressure (Goldblatt and others 2009). Thick air also cools faster with
+  height, so its mountains are colder.
+- **Rain.** The sun's heat lifts the water, so winds move rain about but cannot make more of
+  it. How much of the heat goes into vapour depends on warmth and on the weight of the air
+  (Priestley and Taylor 1972). Thick air carries off heat by itself, and makes a planet dry.
+- **Craters.** Thin air stops fewer of the small bodies.
 
 ### Gorges and canyons
 
@@ -399,6 +422,8 @@ build of the generator is dropped. Any other program can keep tiles the same way
 | `planet.radius_km` | 6371 | Size, and so the number of mountain ranges that fit |
 | `planet.surface_gravity_ms2` | 9.81 | Lower gravity carries higher mountains |
 | `planet.axial_tilt_degrees` | 23.44 | How sunlight is shared between equator and poles |
+| `planet.day_hours` | 24 | From noon to noon, 6 to 240. Sets how many belts of wind there are, and how cold the poles get |
+| `planet.air_bar` | 1 | Weight of the air on the ground, 0.25 to 4. More or less nitrogen; carbon dioxide stays as on Earth |
 | `planet.solar_distance_au` | 1 | Sunlight, by the inverse square |
 | `planet.star_luminosity_solar` | 1 | Sunlight |
 | `planet.impact_rate` | 1 | How often comets and asteroids fall, next to Earth. 0 = never |
@@ -493,8 +518,10 @@ Congo 41,000.
 - Oceans hold about 1.6 billion km3 with Earth's settings; Earth has 1.33.
 - Peaks are averages over a cell. At resolution 3 a cell is about 12,400 km2, so
   the highest value is a plateau, not a summit.
-- Three wind belts on each side of the equator are assumed, as on Earth. How fast
-  a planet turns is not a setting yet.
+- Days longer than about three of Earth's lie outside what the laws for storms were tested
+  on, and so does air thicker than Earth's: those planets are reasoned out, not checked.
+  Nights cool nothing extra, and a fast planet does not bulge.
+- There is no moon and there are no tides yet.
 - Different resolutions of one seed are not the same planet in every detail: a
   finer grid can open or close a strait.
 - The climate is held against Earth's own; see "How close to Earth". It is a model of

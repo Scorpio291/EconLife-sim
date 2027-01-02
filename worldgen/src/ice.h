@@ -24,6 +24,7 @@ struct IceAgeInput {
     std::vector<uint32_t> downstream;  // kNoCell where none
     std::vector<double> form;          // of the troughs, by the rock: trough_form
     double gravity_ms2 = 9.81;
+    double lapse_k_per_km = 4.5;
     const Climate* warm = nullptr;  // between ice ages, at the ground
     const Climate* cold = nullptr;  // in the middle of one
     std::vector<double> cold_at_m;  // the height for which that one is given; empty: the ground

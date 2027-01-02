@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 
+#include "air.h"
 #include "craters.h"
 #include "grid.h"
 #include "growth.h"
@@ -260,7 +261,7 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
     const PhysicalLayer& p = atlas.physical;
     const std::size_t n = atlas.cell_count();
     const double radius = atlas.spec.planet.radius_km;
-    lapse_c_per_m_ = kLapseKPerKm / 1000.0 * atlas.spec.planet.surface_gravity_ms2 / 9.81;
+    lapse_c_per_m_ = lapse_k_per_km(atlas.spec.planet) / 1000.0;
     center_.assign(n, {0.0, 0.0, 0.0});
     around_.assign(n, {});
     slope_.assign(n, {0.0, 0.0, 0.0});

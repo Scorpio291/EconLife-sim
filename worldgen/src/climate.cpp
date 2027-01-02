@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "air.h"
 #include "growth.h"
 #include "stages.h"
 
@@ -133,9 +134,10 @@ Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
     PhysicalLayer& layer = atlas.physical;
     const std::size_t n = grid.size();
     const double solar_constant = atlas.summary.solar_constant_wm2;
-    const double mean = std::pow(solar_constant / 4.0 * (1.0 - kAlbedo) / kStefanBoltzmann, 0.25) +
-                        kGreenhouseK - 273.15 - cooler_k;
-    const double lapse = kLapseKPerKm * spec.planet.surface_gravity_ms2 / 9.81;
+    const double bare = std::pow(solar_constant / 4.0 * (1.0 - kAlbedo) / kStefanBoltzmann, 0.25);
+    const double mean =
+        bare + thick_air_warms_k(spec.planet, bare) + kGreenhouseK - 273.15 - cooler_k;
+    const double lapse = lapse_k_per_km(spec.planet);
 
     Ground ground;
     ground.height_km.resize(n);

@@ -22,7 +22,8 @@ struct Arrival {
     double speed_ms = 0.0;
     double size_m = 0.0;
 };
-Arrival through_the_air(const Impactor& body, double gravity_ms2, double sea_m);
+Arrival through_the_air(const Impactor& body, double gravity_ms2, double sea_m,
+                        double air_bar = 1.0);
 
 // The fresh crater, rim to rim, its depth below the rim and the rim's height above the land.
 struct Hole {

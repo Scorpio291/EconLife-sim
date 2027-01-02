@@ -29,6 +29,9 @@ constexpr double kStormRain = 0.776;   // times fullness to the 2.5th
 // column and m/s of wind.
 constexpr double kSeaGives = 0.0191;
 constexpr double kSeaReach = 1.62;
+// All the rain of a planet: see yearly_rain_mm. The model gives Earth's map, at this warmth,
+// this much.
+constexpr double kYearlyRainMm = 1161.0, kRainAtC = 15.0;
 constexpr double kBreeze = 5.67, kStormWind = 5.9;  // m/s on top of the mean wind
 
 constexpr double kMoistWind = 1.57;      // where the vapour is, against near the ground
@@ -51,6 +54,23 @@ constexpr int kSteps = 6;  // in a month
 double column_mm(double temperature_c) {
     return kColumnAtFreezingMm *
            std::exp(kColumnGrowthPerK * std::clamp(temperature_c, -60.0, 45.0));
+}
+
+// Of the heat that wet ground gives the air, the share that goes as vapour (Priestley and
+// Taylor 1972, without their constant). Little in the cold, and less in thick air, which
+// carries off more heat of its own.
+double as_vapour(double temperature_c, double air_bar) {
+    const double over = 237.3 + temperature_c;
+    const double full_hpa = 6.108 * std::exp(17.27 * temperature_c / over);
+    const double steeper = full_hpa * 17.27 * 237.3 / (over * over);  // hPa for each K
+    return steeper / (steeper + 0.665 * air_bar);                     // Allen and others 1998
+}
+
+// The sun sets how much heat the ground has to give, and that and its warmth how much water
+// that heat lifts, whatever the winds: where they would lift more, the air over the sea grows
+// damp and takes up less.
+double yearly_rain_mm(double temperature_c, double air_bar, double sunlight) {
+    return kYearlyRainMm * sunlight * as_vapour(temperature_c, air_bar) / as_vapour(kRainAtC, 1.0);
 }
 
 // Potential evaporation from sunlight and warmth alone: Oudin and others (2005).
@@ -107,6 +127,7 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
     Balance<double> missing(grid);
     std::vector<Pull> pull(grid.neighbor.size());
     std::vector<float> full(n), leaves(n), gives(n);
+    double fell = 0.0, warmth = 0.0, weight = 0.0;  // in the year so far
     for (int turn = 0; turn < years * kMonths; ++turn) {
         const auto m = static_cast<std::size_t>(turn % kMonths);
         const auto before = (m + kMonths - 1) % kMonths;
@@ -142,8 +163,8 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
                 const double above_up = std::exp(-std::max(0.0, up) / kMoistureHeightKm);
                 const double above_down = std::exp(-std::max(0.0, -up) / kMoistureHeightKm);
                 const double mixing =
-                    (kSteadyMixing +
-                     kStormMixing * 0.5 * static_cast<double>(storms[i] + storms[j])) /
+                    (kSteadyMixing + kStormMixing * seasons.storms_mix * 0.5 *
+                                         static_cast<double>(storms[i] + storms[j])) /
                     step_m;
                 pull[e].out = static_cast<float>(
                     side * (std::max(0.0, wind) * (kClimbs + (1.0 - kClimbs) * above_up) +
@@ -168,7 +189,7 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
                     static_cast<float>(thirst * drinks(static_cast<double>(water.soil_mm[i])));
             else
                 gives[i] = static_cast<float>(
-                    kSeaGives * static_cast<double>(full[i]) *
+                    water.sea_gives * kSeaGives * static_cast<double>(full[i]) *
                     (kBreeze + kStormWind * static_cast<double>(storms[i]) +
                      std::hypot(static_cast<double>(east[i]), static_cast<double>(north[i]))));
         }
@@ -231,6 +252,9 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
                 static_cast<double>(full[i]) *
                 falls(i, static_cast<double>(vapour[i]) / static_cast<double>(full[i]));
             water.rain[m][i] = static_cast<float>(rain);
+            fell += rain * grid.area_km2[i];
+            warmth += static_cast<double>(t[i]) * grid.area_km2[i];
+            weight += grid.area_km2[i];
             if (ground.ocean[i] != 0)
                 continue;
             const auto warm = static_cast<double>(t[i]);
@@ -262,6 +286,11 @@ void carry_water(const Grid& grid, const Ground& ground, const Seasons& seasons,
             water.snow_mm[i] = static_cast<float>(snow);
             water.runoff[m][i] = static_cast<float>(away / kDaysPerMonth);
             water.dry[m][i] = static_cast<float>(1.0 - quenched);
+        }
+        if (m + 1 == kMonths) {
+            const double lifts = yearly_rain_mm(warmth / weight, seasons.air_bar, seasons.sunlight);
+            water.sea_gives *= lifts / (fell / weight * kDaysPerMonth * kMonths);
+            fell = warmth = weight = 0.0;
         }
     }
 }

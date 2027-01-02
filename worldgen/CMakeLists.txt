@@ -24,6 +24,7 @@ endforeach()
 
 add_library(worldgen STATIC
     src/atlas_io.cpp
+    src/air.cpp
     src/climate.cpp
     src/csv.cpp
     src/delta_stage.cpp
@@ -77,6 +78,7 @@ if(ECONLIFE_BUILD_TESTS)
     add_executable(worldgen_tests
         tests/made_test.cpp
         tests/atlas_test.cpp
+        tests/air_test.cpp
         tests/climate_test.cpp
         tests/earth_test.cpp
         tests/geology_test.cpp

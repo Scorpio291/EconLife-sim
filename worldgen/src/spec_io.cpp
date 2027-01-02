@@ -88,6 +88,10 @@ std::vector<std::string> problems_with(const WorldSpec& spec) {
     range("planet.radius_km", spec.planet.radius_km, 2000.0, 12000.0);
     range("planet.surface_gravity_ms2", spec.planet.surface_gravity_ms2, 2.0, 30.0);
     range("planet.axial_tilt_degrees", spec.planet.axial_tilt_degrees, 0.0, 90.0);
+    // As far as the climate models reach that the winds are scaled by. On longer days the
+    // night side freezes, which months cannot show; on shorter ones the planet bulges.
+    range("planet.day_hours", spec.planet.day_hours, 6.0, 240.0);
+    range("planet.air_bar", spec.planet.air_bar, 0.25, 4.0);
     range("planet.solar_distance_au", spec.planet.solar_distance_au, 0.01, 100.0);
     range("planet.star_luminosity_solar", spec.planet.star_luminosity_solar, 0.0001, 1000.0);
     range("planet.impact_rate", spec.planet.impact_rate, 0.0, 100.0);
@@ -130,6 +134,8 @@ WorldSpec spec_from_json(const std::string& text) {
         r.number("radius_km", spec.planet.radius_km);
         r.number("surface_gravity_ms2", spec.planet.surface_gravity_ms2);
         r.number("axial_tilt_degrees", spec.planet.axial_tilt_degrees);
+        r.number("day_hours", spec.planet.day_hours);
+        r.number("air_bar", spec.planet.air_bar);
         r.number("solar_distance_au", spec.planet.solar_distance_au);
         r.number("star_luminosity_solar", spec.planet.star_luminosity_solar);
         r.number("impact_rate", spec.planet.impact_rate);
@@ -170,6 +176,8 @@ std::string spec_to_json(const WorldSpec& spec) {
          {{"radius_km", spec.planet.radius_km},
           {"surface_gravity_ms2", spec.planet.surface_gravity_ms2},
           {"axial_tilt_degrees", spec.planet.axial_tilt_degrees},
+          {"day_hours", spec.planet.day_hours},
+          {"air_bar", spec.planet.air_bar},
           {"solar_distance_au", spec.planet.solar_distance_au},
           {"star_luminosity_solar", spec.planet.star_luminosity_solar},
           {"impact_rate", spec.planet.impact_rate}}},
