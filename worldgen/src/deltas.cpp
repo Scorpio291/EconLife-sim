@@ -16,7 +16,7 @@ constexpr int kSide = 128;
 constexpr int kMouthX = kSide / 4, kMouthY = kSide / 2;
 constexpr double kCellsBuilt = 1600.0;  // about as many, which sets the spacing
 constexpr int kSteps = 240;
-constexpr int kLooksAgain = 10;  // steps until a mouth that is shut in seeks a way out again
+constexpr int kLooksAgain = 10;  // steps until the last mouth, if shut in, seeks a way out again
 
 // A bed of sand stays in place where its slope times its depth stays at this many times the
 // weight and size of a grain: 1.86 on average in sand-bed rivers in flood (Parker and others
@@ -87,6 +87,21 @@ class Growth {
         const int mouth = kMouthY * kSide + kMouthX;
         if (dry_[at(mouth)] == 0)
             turn(mouth, true);
+        // The river itself, on its way here: no branch of it can cross it.
+        river_.assign(kSide * kSide, 0);
+        for (std::size_t k = 0; k + 1 < in.river_km.size(); ++k) {
+            const auto [x0, y0] = in.river_km[k];
+            const auto [x1, y1] = in.river_km[k + 1];
+            const int steps = 1 + static_cast<int>(2.0 * std::hypot(x1 - x0, y1 - y0) / km_);
+            for (int j = 0; j <= steps; ++j) {
+                const double t = static_cast<double>(j) / steps;
+                const auto a = static_cast<int>(std::lround((x0 + (x1 - x0) * t) / km_));
+                const auto b = static_cast<int>(std::lround((y0 + (y1 - y0) * t) / km_));
+                if (std::abs(a) + std::abs(b) > 1 && a + kMouthX >= 0 && a + kMouthX < kSide &&
+                    b + kMouthY >= 0 && b + kMouthY < kSide)
+                    river_[at((b + kMouthY) * kSide + a + kMouthX)] = 1;
+            }
+        }
         Branch first;
         first.way = {mouth};
         branches_.push_back(first);
@@ -107,6 +122,9 @@ class Growth {
             waves_wait_km3_ += in_.waves_km3_a_year * step;
             reshape();
         }
+        for (std::size_t b = 0; b < branches_.size() && fits_; ++b)
+            if (branches_[b].open && !comes_out(b))
+                give_up(b);
         return fits_;
     }
 
@@ -152,6 +170,8 @@ class Growth {
     double length_km(std::size_t b) const;  // of the river, down to this mouth
     void bring(std::size_t b, double km3);
     void break_out(std::size_t b);
+    bool comes_out(std::size_t b);
+    bool give_up(std::size_t b);
     void split(std::size_t b);
     void spill();
     void reshape();
@@ -161,7 +181,7 @@ class Growth {
     const DeltaInput& in_;
     double km_, depth_m_, slope_;
     std::vector<double> ground_;
-    std::vector<uint8_t> dry_, built_;
+    std::vector<uint8_t> dry_, built_, river_;
     std::vector<int> near_, around_;
     std::vector<Branch> branches_;
     double waves_wait_km3_ = 0.0, spills_km3_ = 0.0;
@@ -180,10 +200,46 @@ double Growth::length_km(std::size_t b) const {
         for (std::size_t i = 0; i < last; ++i)
             sum += std::hypot(x(branch.way[i + 1]) - x(branch.way[i]),
                               y(branch.way[i + 1]) - y(branch.way[i]));
-        last = branch.leaves;
         k = branch.parent;
+        if (k >= 0)
+            last = std::min(branch.leaves, branches_[at(k)].way.size() - 1);
     }
     return sum * km_;
+}
+
+// Water has to get to the sea: where others have filled it in front of a mouth, the channel
+// goes on through the new mud. False if it finds no way.
+bool Growth::comes_out(std::size_t b) {
+    Branch& me = branches_[b];
+    const int mouth = me.way.back();
+    if (near_[at(mouth)] < 8)
+        return true;
+    const std::vector<int> way = way_out(&mouth, 1, kBreaksOut * depth_m_);
+    if (way.size() < 2)
+        return false;
+    me.way.insert(me.way.end(), way.begin() + 1, way.end());
+    const int end = way.back(), prior = way[way.size() - 2];
+    const double dx = x(end) - x(prior), dy = y(end) - y(prior);
+    me.dx = dx / std::hypot(dx, dy);
+    me.dy = dy / std::hypot(dx, dy);
+    return true;
+}
+
+// A channel without a way out silts up, and the others take its water. Not if it is the last.
+bool Growth::give_up(std::size_t b) {
+    double rest = 0.0;
+    for (std::size_t c = 0; c < branches_.size(); ++c)
+        rest += branches_[c].open && c != b ? branches_[c].share : 0.0;
+    if (rest <= 0.0)
+        return false;
+    const double lost = branches_[b].share;
+    spills_km3_ += branches_[b].waits_km3;
+    branches_[b].open = false;
+    branches_[b].share = branches_[b].waits_km3 = 0.0;
+    for (Branch& other : branches_)
+        if (other.open)
+            other.share += lost * other.share / rest;
+    return true;
 }
 
 void Growth::bring(std::size_t b, double km3) {
@@ -192,6 +248,10 @@ void Growth::bring(std::size_t b, double km3) {
         return;
     }
     branches_[b].waits_km3 += km3;
+    if (!comes_out(b)) {
+        break_out(b);
+        return;
+    }
     while (fits_ && branches_[b].open) {
         Branch& me = branches_[b];
         const int mouth = me.way.back();
@@ -259,7 +319,7 @@ void Growth::bring(std::size_t b, double km3) {
 }
 
 std::vector<uint8_t> Growth::in_use() const {
-    std::vector<uint8_t> used(kSide * kSide, 0);
+    std::vector<uint8_t> used = river_;
     for (const Branch& b : branches_) {
         if (!b.open)
             continue;
@@ -269,7 +329,8 @@ std::vector<uint8_t> Growth::in_use() const {
                 used[at(here->way[i])] = 1;
             if (here->parent < 0)
                 break;
-            last = here->leaves + 1;
+            // (Waves may have cut the other one back.)
+            last = std::min(here->leaves + 1, branches_[at(here->parent)].way.size());
         }
     }
     return used;
@@ -340,6 +401,9 @@ std::vector<int> Growth::way_out(const int* from, std::size_t count, double leve
                 const int k = i + dy * kSide + dx;
                 if (k == i || taken[at(k)] != 0)
                     continue;
+                // Nor can it slip between two cells of a channel that lie corner to corner.
+                if (dx != 0 && dy != 0 && taken[at(i + dx)] != 0 && taken[at(i + dy * kSide)] != 0)
+                    continue;
                 // It cannot climb the old land, and seldom takes to what is nearly as high.
                 const double up = built_[at(k)] != 0 || dry_[at(k)] == 0
                                       ? 0.0
@@ -377,6 +441,7 @@ void Growth::break_out(std::size_t b) {
                 break;
             i = branches_[k].leaves;
             k = static_cast<std::size_t>(branches_[k].parent);
+            i = std::min(i, branches_[k].way.size() - 1);
             continue;
         }
         left -= km_ * std::hypot(x(branches_[k].way[i]) - x(branches_[k].way[i - 1]),
@@ -394,6 +459,8 @@ void Growth::break_out(std::size_t b) {
         const std::vector<int>& own = branches_[b].way;
         way = way_out(own.data(), own.size(), over);
         if (way.size() < 2) {
+            if (give_up(b))
+                return;
             branches_[b].shut_until = now_ + kLooksAgain;
             spills_km3_ += branches_[b].waits_km3;
             branches_[b].waits_km3 = 0.0;
@@ -604,6 +671,8 @@ DeltaShape Growth::shape() const {
                 way[at(i)].x += dx * (1.0 - i / 4.0);
                 way[at(i)].y += dy * (1.0 - i / 4.0);
             }
+            way[0].x = start.x;  // without an error of rounding
+            way[0].y = start.y;
         }
         for (int round = 0; round < 4; ++round) {
             Node before = way[0];

@@ -182,21 +182,28 @@ TEST_CASE("worldgen: layered rock makes cliffs and benches", "[worldgen]") {
     std::fill(massive.physical.setting.begin(), massive.physical.setting.end(),
               static_cast<uint16_t>(kOldBelt));
     const Terrain with(layered), without(massive);
-    std::vector<double> a, b;
+    // Each place with itself: a hard layer makes it steeper than rock of one kind would be, and
+    // a soft one flatter. The steepest places of all are no measure, as brooks make those too.
+    std::vector<double> all, cliffs;
+    std::size_t benches = 0;
     for (std::size_t k = 0; k < dry.size(); k += 1 + dry.size() / 60) {
         const auto lat = static_cast<double>(p.latitude_deg[dry[k]]);
         const auto lng = static_cast<double>(p.longitude_deg[dry[k]]);
         for (int j = 0; j < 60; ++j) {
-            const double off = 0.002 * j;
-            a.push_back(with.at(lat + off, lng, 0.3).slope);
-            b.push_back(without.at(lat + off, lng, 0.3).slope);
+            const double a = with.at(lat + 0.002 * j, lng, 0.3).slope;
+            const double b = without.at(lat + 0.002 * j, lng, 0.3).slope;
+            all.push_back(a);
+            if (a > 1.25 * b)
+                cliffs.push_back(a);
+            benches += a < 0.8 * b ? 1U : 0U;
         }
     }
-    std::sort(a.begin(), a.end());
-    std::sort(b.begin(), b.end());
-    const auto at = [](const std::vector<double>& v, double share) {
-        return v[static_cast<std::size_t>(share * static_cast<double>(v.size()))];
+    const auto median = [](std::vector<double>& v) {
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
     };
-    CHECK(at(a, 0.98) > 1.1 * at(b, 0.98));  // the cliffs
-    CHECK(at(a, 0.5) < at(b, 0.5));          // the benches
+    INFO(cliffs.size() << " on cliffs and " << benches << " on benches of " << all.size());
+    REQUIRE(cliffs.size() > all.size() / 50);
+    CHECK(median(cliffs) > 1.5 * median(all));
+    CHECK(benches > 2 * cliffs.size());  // as a cliff stands steep, it takes little land
 }
