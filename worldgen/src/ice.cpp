@@ -298,7 +298,8 @@ IceAges follow_ice(const Grid& grid, const IceAgeInput& in) {
             const double fall = to == kNoCell ? 0.0 : std::max(0.0, surface[i] - top(to));
             // Thin ice lies in the valleys only. Thick ice lies over everything, and only a
             // part of it finds its way through the valley, where it is thickest and fastest.
-            const double over = ice[i] * ice[i] / (ice[i] + in.rough_m[i]);
+            // (None may be left at the end of a warm time.)
+            const double over = ice[i] > 0.0 ? ice[i] * ice[i] / (ice[i] + in.rough_m[i]) : 0.0;
             const double side_m = std::sqrt(grid.area_km2[i]) * 1000.0;
             const double down = std::max(0.01, feeds[i] / (grid.area_km2[i] * 1.0e6));
             for (int part = 0; part < kCarveSteps; ++part) {

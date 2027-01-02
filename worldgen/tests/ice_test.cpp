@@ -79,6 +79,24 @@ TEST_CASE("worldgen: ice piles up where snow lasts, highest in the middle", "[wo
         REQUIRE(ice == 0.0);
 }
 
+TEST_CASE("worldgen: ice that melts away on flat land leaves a bed of some depth", "[worldgen]") {
+    Island flat(-15.0F, 1.0F);
+    const Island thaw(20.0F, 1.0F);
+    flat.in.warm = &thaw.climate;
+    const Grid& grid = flat.grid;
+    for (uint32_t i = 0; i < grid.size(); ++i)
+        for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e)
+            if (flat.in.ocean[i] == 0 && grid.latitude_deg[grid.neighbor[e]] < grid.latitude_deg[i])
+                flat.in.downstream[i] = grid.neighbor[e];
+    const IceAges ages = follow_ice(grid, flat.in);
+    double deepest = 0.0;
+    for (std::size_t i = 0; i < grid.size(); ++i) {
+        REQUIRE(std::isfinite(ages.bed_m2[i]));
+        deepest = std::max(deepest, ages.bed_m2[i]);
+    }
+    REQUIRE(deepest > 0.0);
+}
+
 TEST_CASE("worldgen: under a brighter star ice keeps to the highest land", "[worldgen]") {
     const WorldAtlas cool = planet(3), warm = planet(3, 1.3);
     const auto iced_km2 = [](const PhysicalLayer& p, float below_m) {
