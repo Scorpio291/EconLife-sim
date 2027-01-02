@@ -28,6 +28,10 @@ constexpr double kUneven = 1.2;
 // How far up the land that a stream drains is counted.
 constexpr int kStepsUp = 3;
 
+// A stream takes this much land to gather. What is smaller only gullies the slopes
+// (Montgomery and Dietrich 1988 find 0.01 to 1 km2, the most in dry country).
+constexpr double kSmallestStreamKm2 = 1.0;
+
 // How steep the sides of one size of valley may become. Valleys of several sizes add up to
 // cliffs, as in real mountains.
 constexpr double kSteepest = 0.7;
@@ -53,6 +57,7 @@ struct Point {
     Vec3 at;
     double height_m = 0.0;
     double relief_m = 0.0, above_m = 0.0;
+    double late_m = 0.0, late_rise_m = 0.0, wall_m_km = 0.0, wall_km = 0.0;
     bool joined = false;  // lies on a coarser stream
 };
 struct Link {
@@ -64,7 +69,8 @@ struct Link {
 struct Bed {
     H3Index cell = 0;
     double height_m = 0.0;
-    double cells = 1.0;  // how many cells' land it drains, counted some steps up
+    double late_m = 0.0;  // the depth of its gorge below that
+    double cells = 1.0;   // how many cells' land it drains, counted some steps up
 };
 struct Home {
     H3Index cell = 0;
@@ -146,7 +152,8 @@ class Finder {
             if (dot(gap, gap) < within * within) {
                 const double own = std::sqrt(0.75) * level_.apart_km * level_.apart_km;
                 const Bed high = bed(c), low = bed(from.down);
-                Stretch s{from.at, to.at, high.height_m, low.height_m, 0.0, 0.0};
+                Stretch s{from.at,     to.at,      high.height_m, low.height_m,
+                          high.late_m, low.late_m, 0.0,           0.0};
                 if (!from.joined && level_.apart_km > kBrooksKm) {
                     s.from_km2 = (high.cells - 0.7) * own;  // it starts inside its own land
                     s.to_km2 = high.cells * own;
@@ -230,6 +237,10 @@ class Finder {
         out.height_m = g.height_m;
         out.relief_m = g.relief_m;
         out.above_m = g.above_m;
+        out.late_m = g.late_m;
+        out.late_rise_m = g.late_rise_m;
+        out.wall_m_km = g.wall_m_km;
+        out.wall_km = g.wall_km;
         // Rock is uneven: where it is weak the ground lies lower, and streams gather there
         // instead of running side by side.
         if (out.above_m > 0.0 && !out.joined) {
@@ -278,6 +289,15 @@ class Finder {
         return cells;
     }
 
+    // How far a stream has followed its river down into a gorge.
+    double followed(const Point& here, double cells) const {
+        const double km2 = cells * std::sqrt(0.75) * level_.apart_km * level_.apart_km;
+        if (km2 < kSmallestStreamKm2)
+            return 0.0;
+        const double rise = here.late_rise_m / std::sqrt(km2);
+        return std::max(0.0, std::min(here.late_m, here.above_m) - rise);
+    }
+
     // How deep a stream would cut here if it ran nowhere.
     Bed cut(H3Index cell) {
         const Point here = point(cell);
@@ -291,13 +311,21 @@ class Finder {
         // The more land a stream drains, the wider the country it has shaped: depth follows
         // the width of its basin just as the height of hills follows their width.
         const double sides = kSteepest * level_.reach_km * 1000.0;
-        const double wanted = here.relief_m * level_.relief * kHeadwater *
+        // On the wall of a gorge the ground falls by far more over the same width, if the
+        // valley is narrow enough to fit on it.
+        const double fits = here.wall_km > 0.0 ? level_.apart_km / here.wall_km : 0.0;
+        const double relief = std::hypot(here.relief_m * level_.relief,
+                                         here.wall_m_km * level_.apart_km / (1.0 + fits * fits));
+        const double wanted = relief * kHeadwater *
                               hill_height(level_.apart_km * std::sqrt(out.cells)) /
                               hill_height(level_.apart_km);
         const double depth = wanted / std::hypot(1.0, wanted / sides);
         // No stream cuts below the water it runs to.
         const double room = here.above_m;
         out.height_m = here.height_m + room * std::expm1(-depth / room);
+        const double late = followed(here, out.cells);
+        out.late_m =
+            std::min(late / std::hypot(1.0, late / sides), out.height_m - (here.height_m - room));
         return out;
     }
 
@@ -308,10 +336,11 @@ class Finder {
         if (const Bed* const known = kept_.beds.find(cell))
             return *known;
         std::vector<Bed> way;
-        double next_m = -1.0e9;
+        double next_m = -1.0e9, next_low_m = -1.0e9;
         for (H3Index c = cell; c != 0;) {
             if (const Bed* const known = kept_.beds.find(c)) {
                 next_m = known->height_m;
+                next_low_m = next_m - known->late_m;
                 break;
             }
             way.push_back(cut(c));
@@ -321,6 +350,8 @@ class Finder {
         for (std::size_t k = way.size(); k-- > 0;) {
             way[k].height_m = std::max(way[k].height_m, next_m);
             next_m = way[k].height_m;
+            way[k].late_m = std::min(way[k].late_m, next_m - next_low_m);
+            next_low_m = next_m - way[k].late_m;
             kept_.beds.keep(Bed(way[k]));
         }
         return way.front();

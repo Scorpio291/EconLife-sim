@@ -92,6 +92,10 @@ class Terrain {
     std::vector<float> runoff_m3s_km2_;
     std::vector<float> lowest_m_;  // where the cell's water ends
     std::vector<uint8_t> can_flood_;
+    // How steep a stream of 1 km2 must run, in m per km, to cut as fast as the cell's river.
+    std::vector<float> keeps_up_;
+    std::vector<float> layered_;    // how far flat layers of rock show as steps, 0 to 1
+    std::vector<double> layers_m_;  // how thick they are, soft and hard by turns, upwards
 };
 
 // What a river of this mean flow looks like in soft ground.

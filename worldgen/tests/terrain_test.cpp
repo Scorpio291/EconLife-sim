@@ -194,6 +194,38 @@ TEST_CASE("worldgen: no stream runs uphill where the relief changes", "[worldgen
     }
 }
 
+TEST_CASE("worldgen: rivers leave no ridges in the lakes they cross", "[worldgen]") {
+    const WorldAtlas atlas = planet(15, 4);
+    const Terrain terrain(atlas);
+    const PhysicalLayer& p = atlas.physical;
+    const auto deep = [&](uint32_t i) {
+        return p.surface[i] != static_cast<uint8_t>(Surface::ocean) &&
+               p.water_level_m[i] > p.elevation_m[i] + 200.0F;
+    };
+    int looked = 0, dry = 0;
+    for (uint32_t i = 0; i < atlas.cell_count(); ++i) {
+        const uint32_t to = p.downstream[i];
+        if (to == kNowhere || p.discharge_m3s[i] < 100.0F || !deep(i) || !deep(to))
+            continue;
+        // All of the way from the middle of one deep cell to the middle of the next.
+        const float away = p.longitude_deg[to] - p.longitude_deg[i];
+        if (std::abs(away) > 90.0F)
+            continue;
+        for (int k = 0; k <= 40; ++k) {
+            const auto t = static_cast<double>(k) / 40.0;
+            const GroundPoint g = terrain.at(
+                static_cast<double>(p.latitude_deg[i]) * (1.0 - t) +
+                    static_cast<double>(p.latitude_deg[to]) * t,
+                static_cast<double>(p.longitude_deg[i]) + static_cast<double>(away) * t, 0.5, i);
+            ++looked;
+            dry += g.water == Water::lake ? 0 : 1;
+        }
+    }
+    CAPTURE(looked, dry);
+    REQUIRE(looked > 400);
+    REQUIRE(dry < looked / 100);
+}
+
 TEST_CASE("worldgen: a view shows the ground below it", "[worldgen]") {
     const WorldAtlas atlas = planet(5);
     const Terrain terrain(atlas);

@@ -15,7 +15,7 @@
 
 namespace worldgen {
 
-inline constexpr uint32_t kAtlasSchemaVersion = 4;
+inline constexpr uint32_t kAtlasSchemaVersion = 5;
 
 // Stored values: append new ones at the end, never renumber.
 enum class CrustType : uint8_t { oceanic = 0, continental = 1 };
@@ -102,6 +102,10 @@ struct PhysicalLayer {
     std::vector<float> rock_age_myr;   // since it was laid down, cooled or squeezed
     std::vector<float> sediment_km;    // depth of layered rock
     std::vector<uint16_t> setting;     // Setting bits
+    // How far the cell's river has cut below the land around it, and from there to the
+    // rim on either side. Cuts too old to show as such are part of elevation_m.
+    std::vector<float> gorge_depth_m;
+    std::vector<float> gorge_side_km;
 };
 
 // Entry i of every column describes one deposit.

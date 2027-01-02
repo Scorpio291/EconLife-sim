@@ -7,6 +7,7 @@
 #include <limits>
 #include <tuple>
 
+#include "random.h"
 #include "stages.h"
 #include "store.h"
 
@@ -17,14 +18,14 @@ namespace {
 constexpr double kSecondsPerYear = 3.156e7;
 constexpr double kM3sPerMmKm2 = 1000.0 / kSecondsPerYear;  // 1 mm a year on 1 km2
 
-// Rivers cut in proportion to slope and to the square root of their flow (the
-// stream-power law). With a flow of 1 m a year from the area above, a common
-// rate for hard rock is 2e-6 of slope times the root of that area, a year.
-constexpr double kCutPerYear = 2.0e-6;
 // Uplift and rebound keep replacing most of what is cut away. This is how long
 // rivers have cut deeper than that, all told.
 constexpr double kNetYears = 0.45e6;
 constexpr int kSteps = 5;
+// How fast rock wears differs by far more than three times either way between kinds (Stock
+// and Montgomery 1999); this is for the mix that one river crosses in a cell.
+constexpr double kUnevenRock = 1.1;
+constexpr double kRollingM = 70.0;        // even plains roll by some tens of metres
 constexpr double kHollowFillM = 700.0;    // mud and gravel laid down in hollows
 constexpr double kMuddyRunoffMm = 150.0;  // a year: country wetter than this fills them so
 
@@ -293,6 +294,17 @@ void cut_valleys(const Grid& grid, const Climate& climate, WorldAtlas& atlas) {
     const std::vector<uint8_t> ocean = ocean_of(layer);
     const Supply supply = supply_of(grid, climate, ocean);
 
+    // Rock is uneven from place to place. Where it is weak rivers cut deeper and draw in
+    // their neighbours, which would otherwise run side by side down an even slope.
+    std::vector<double> weak(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double u = random_unit(atlas.spec.seed, Stage::weak_rock, grid.cell[i]);
+        weak[i] = std::exp(kUnevenRock * (2.0 * u - 1.0));
+        if (ocean[i] == 0)
+            height[i] +=
+                kRollingM * (random_unit(atlas.spec.seed, Stage::weak_rock, grid.cell[i], 1) - 0.5);
+    }
+
     // Solved downstream first with the new height below, which stays stable for any
     // step (Braun and Willett 2013).
     for (int step = 0; step < kSteps; ++step) {
@@ -313,7 +325,7 @@ void cut_valleys(const Grid& grid, const Climate& climate, WorldAtlas& atlas) {
             if (height[i] <= below)
                 continue;
             const double area_m2 = w.flow[i] * kSecondsPerYear;  // at 1 m a year
-            const double cut = kCutPerYear * std::sqrt(area_m2) * (kNetYears / kSteps) /
+            const double cut = kCutPerYear * weak[i] * std::sqrt(area_m2) * (kNetYears / kSteps) /
                                (grid.distance_km(i, w.d.down[i]) * 1000.0);
             height[i] = (height[i] + cut * below) / (1.0 + cut);
         }

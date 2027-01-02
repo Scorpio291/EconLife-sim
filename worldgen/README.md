@@ -66,6 +66,7 @@ a smooth surface through the atlas cells and adds what is smaller than a cell:
 
 - valleys along the atlas's own rivers, with width and depth from their flow;
 - fractal hills;
+- gorges, where a river has cut down through land that was rising (see below);
 - small valleys, down to about a hundred metres wide, that branch, join and run into those
   rivers, with brooks in the larger ones (`src/streams.h`).
 
@@ -80,6 +81,30 @@ How high hills stand for their width, how steep slopes are and how little valley
 was compared with elevation maps of eight regions of Earth, at 200 m, 500 m and 2 km a
 point (Terrain Tiles on AWS, from SRTM and GMTED2010 among others). The maps are not part
 of the library.
+
+### Gorges and canyons
+
+No canyon is placed. `src/gorges.cpp` follows the last ten million years, and a gorge is left
+where these meet:
+
+- **Land that rises.** Mountain belts do, and so does any land that drifts over the hot rock
+  of a mantle plume: by 0.5 to 1.2 km, 1000 to 1500 km wide (Crough 1983).
+- **A river with the water to cut.** Rivers cut in proportion to slope and the square root of
+  flow. What the land gained and the river has not yet cut away makes it steeper, first near
+  the mouth and later upstream.
+- **Rock whose walls stand.** They wear back by 0.2 to 1 mm a year, depending on the rock. So
+  granite gives narrow gorges and soft layers wide ones, and a cut older than that is a
+  broad valley.
+
+Streams beside a gorge follow it down if they carry enough water. In wet country they cut up
+the land between; in dry country it stays a high plain. Where layers of rock lie flat and
+little rain falls, hard layers stand as cliffs and soft ones as slopes. The atlas keeps the
+depth of each cell's gorge and how far its rim is (`gorge_depth_m`, `gorge_side_km`).
+
+Real valleys were used as a check, not as a model to copy: seven gorges, from the Rhine to the
+Grand Canyon and Colca, are 200 to 1700 m deep and 6 to 12 km from rim to rim.
+
+Lakes do not yet empty when a river cuts through their rim.
 
 The `natural` map colours the ground by climate and slope. Its woods and trees are
 part of the picture and are not stored either.
