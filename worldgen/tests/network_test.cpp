@@ -123,15 +123,19 @@ TEST_CASE("worldgen: a period builds only what it can", "[worldgen][roads]") {
     }
 }
 
-TEST_CASE("worldgen: roads run from town to town over gentler ground", "[worldgen][roads]") {
-    const WorldAtlas atlas = made(planet(2));
-    const double radius = atlas.spec.planet.radius_km;
-    const Terrain terrain(atlas);
-    Places places(terrain, in(atlas, "industrial"));
-    Ways ways(places, connect(atlas, places.habitation()));
+namespace {
+
+// The ways of a planet, and how much its lines climb.
+struct Lines {
+    WorldAtlas atlas = made(planet(2));
+    double radius = atlas.spec.planet.radius_km;
+    Terrain terrain{atlas};
+    Places places{terrain, in(atlas, "industrial")};
+    Ways ways{places, connect(atlas, places.habitation())};
+
     // The sum of squared slopes, over km. Cuttings and banks carry a line over what is
     // smaller than `over` steps of about half a km.
-    const auto climb = [&](const Ways::Line& line, std::size_t over) {
+    double climb(const Ways::Line& line, std::size_t over) const {
         double sum = 0.0;
         for (std::size_t k = 0; k + over < line.size(); k += over) {
             const auto height = [&](const Ways::Point& p) {
@@ -144,27 +148,43 @@ TEST_CASE("worldgen: roads run from town to town over gentler ground", "[worldge
             sum += slope * slope * km;
         }
         return sum;
-    };
-    double road = 0.0, direct = 0.0, road_grade = 0.0, rail_grade = 0.0;
-    std::size_t tried = 0;
-    const std::vector<Leg>& legs = ways.network().legs;
-    // One line in rough country can outweigh dozens, so it takes hundreds to compare.
-    for (uint32_t k = 0; k < legs.size() && tried < 400; k += 3) {
-        if (!legs[k].railway)
-            continue;
-        ++tried;
-        const Ways::Line line = ways.road(k, true), track = ways.railway(k, true);
-        for (const Ways::Line* l : {&line, &track}) {
-            const Place a = places.city(legs[k].a), b = places.city(legs[k].b);
-            const auto at = [](const Place& p) {
-                const double lat = p.latitude_deg * 3.14159265358979 / 180.0;
-                const double lng = p.longitude_deg * 3.14159265358979 / 180.0;
-                return Ways::Point{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng),
-                                   std::sin(lat)};
-            };
-            REQUIRE(km_between(l->front(), at(a), radius) < 0.01);
-            REQUIRE(km_between(l->back(), at(b), radius) < 0.01);
+    }
+
+    void joins_its_towns(const Ways::Line& line, const Leg& leg) {
+        const auto at = [](const Place& p) {
+            const double lat = p.latitude_deg * 3.14159265358979 / 180.0;
+            const double lng = p.longitude_deg * 3.14159265358979 / 180.0;
+            return Ways::Point{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng),
+                               std::sin(lat)};
+        };
+        REQUIRE(km_between(line.front(), at(places.city(leg.a)), radius) < 0.01);
+        REQUIRE(km_between(line.back(), at(places.city(leg.b)), radius) < 0.01);
+    }
+
+    // One line in rough country can outweigh dozens, so it takes many to compare. On this
+    // planet both comparisons come out alike from 50 lines to 400.
+    template <typename Try>
+    void over_legs_with_railways(Try&& look) {
+        const std::vector<Leg>& legs = ways.network().legs;
+        std::size_t tried = 0;
+        for (uint32_t k = 0; k < legs.size() && tried < 200; k += 6) {
+            if (!legs[k].railway)
+                continue;
+            ++tried;
+            look(k, legs[k]);
         }
+        REQUIRE(tried == 200);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("worldgen: roads run from town to town over gentler ground", "[worldgen][roads]") {
+    Lines on;
+    double road = 0.0, direct = 0.0;
+    on.over_legs_with_railways([&](uint32_t k, const Leg& leg) {
+        const Ways::Line line = on.ways.road(k, true);
+        on.joins_its_towns(line, leg);
         Ways::Line straight = line;
         for (std::size_t i = 0; i < straight.size(); ++i) {
             const double t = static_cast<double>(i) / static_cast<double>(straight.size() - 1);
@@ -176,14 +196,23 @@ TEST_CASE("worldgen: roads run from town to town over gentler ground", "[worldge
             for (double& v : straight[i])
                 v /= std::sqrt(size);
         }
-        road += climb(line, 1);
-        direct += climb(straight, 1);
-        road_grade += climb(line, 4);
-        rail_grade += climb(track, 4);
-    }
-    REQUIRE(tried > 200);
+        road += on.climb(line, 1);
+        direct += on.climb(straight, 1);
+    });
     REQUIRE(road < 0.8 * direct);
-    REQUIRE(rail_grade < road_grade);
+}
+
+TEST_CASE("worldgen: railways run from town to town and climb less than roads",
+          "[worldgen][roads]") {
+    Lines on;
+    double road = 0.0, rail = 0.0;
+    on.over_legs_with_railways([&](uint32_t k, const Leg& leg) {
+        const Ways::Line track = on.ways.railway(k, true);
+        on.joins_its_towns(track, leg);
+        road += on.climb(on.ways.road(k, true), 4);
+        rail += on.climb(track, 4);
+    });
+    REQUIRE(rail < road);
 }
 
 TEST_CASE("worldgen: every village has a lane, whatever was asked before", "[worldgen][roads]") {
