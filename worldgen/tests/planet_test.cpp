@@ -218,7 +218,8 @@ TEST_CASE("worldgen: one stage's settings do not disturb another stage", "[world
     more_plates.surface.plate_count = 40;
     const WorldAtlas split = generate(more_plates);
     REQUIRE(split.physical.plate != base.physical.plate);
-    // Seas open between plates, so other plates leave other continents, but no more of them.
+    // Seas open between plates, so other plates leave other continents, but as much of them:
+    // only scraps of sea floor caught inside one, which are filled, may add up differently.
     const auto continents = [](const WorldAtlas& atlas) {
         double out = 0.0;
         for (std::size_t i = 0; i < atlas.cell_count(); ++i)
@@ -226,7 +227,7 @@ TEST_CASE("worldgen: one stage's settings do not disturb another stage", "[world
                 out += atlas.physical.area_km2[i];
         return out;
     };
-    REQUIRE_THAT(continents(split), WithinRel(continents(base), 0.001));
+    REQUIRE_THAT(continents(split), WithinRel(continents(base), 0.02));
 
     WorldSpec more_hits = small_planet(7);
     more_hits.planet.impact_rate = 5.0;

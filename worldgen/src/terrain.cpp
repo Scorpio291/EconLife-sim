@@ -89,6 +89,8 @@ constexpr double kUnevenRim = 0.06, kUnevenHills = 1.5;
 // A crater wipes out the valleys of streams less than half its width apart: those it has now have
 // run since it was made.
 constexpr double kStreamsInCrater = 2.0;
+// Over this height above a wide lake, mud beside a trough comes to its full height.
+constexpr double kBanksGrowM = 10.0;
 constexpr double kDropOffM = 60.0;  // a river's floor ends over this much depth of still water
 
 // The rim of a gorge lies at most this share of a cell away, since a river runs up to half
@@ -1193,7 +1195,35 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             const double distance = radius * length(gap);
             // The river itself winds from side to side of its valley floor.
             const double scale_km = river_width_km(way.even_flow(best_t));
-            const double wound = way.wound(best_t);
+            const double flow = way.flow(best_t);
+            const double width = river_width_km(flow);
+            // Ice gathers on the way down from a spring, so a trough has a head.
+            const double gathered = way.spring ? smooth(best_t / kTroughHead) : 1.0;
+            const double deep = gathered * along(way.trough, best_t);
+            const double half_km = std::min(kWidestGorge * spacing_km_,
+                                            deep / (2000.0 * along(way.form, best_t)) * wider) +
+                                   1e-6;
+            // Where ice has been, the bed can lie lower than farther down, under a lake or an
+            // arm of the sea.
+            const double depth = along(way.gorge, best_t);
+            const double ground =
+                along(way.level, best_t) - std::max(depth, gathered * along(way.bed, best_t));
+            const bool ice = way.bed[0] + way.bed[1] + way.bed[2] > 0.0 || way.beyond > ground;
+            const double water =
+                ice ? std::max(
+                          {ground, way.beyond, highest_bed(way.level, way.gorge, way.bed, best_t)})
+                    : ground;
+            // Between the walls of a trough there is only so much room for its bends, on the floor
+            // or on the water that stands there.
+            double wound = way.wound(best_t);
+            if (wound > 0.0 && deep > 0.0) {
+                const double rim = along(way.level, best_t);
+                const double stands = std::max(water, rim - gathered * along(way.bed, best_t));
+                const double room_km =
+                    half_km * std::sqrt(std::clamp(1.0 - (rim - stands) / deep, 0.0, 1.0));
+                const double free = room_km / std::hypot(room_km, wound * kMeanderReach * scale_km);
+                wound *= 1.0 + smooth(deep / kNotchM) * (free - 1.0);
+            }
             const Vec3 ahead = normalized(flat(way.ahead(best_t)));
             const Vec3 left = cross(point, ahead);
             Vec3 outwards = gap;
@@ -1224,31 +1254,13 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             const double stretched = std::max(0.3, length(away));
             away = away * (1.0 / stretched);
             const double river_km = radius * on_map / stretched;
-            const double flow = way.flow(best_t);
-            const double width = river_width_km(flow);
             const double floor_km =
                 std::min(kWidestFloor * spacing_km_, scale_km * along(way.floor, best_t));
-            // Ice gathers on the way down from a spring, so a trough has a head.
-            const double gathered = way.spring ? smooth(best_t / kTroughHead) : 1.0;
-            const double deep = gathered * along(way.trough, best_t);
-            const double half_km = std::min(kWidestGorge * spacing_km_,
-                                            deep / (2000.0 * along(way.form, best_t)) * wider) +
-                                   1e-6;
             double sides_km = std::min(0.27 * spacing_km_, 1.0 + 0.9 * std::pow(flow, 0.25));
             // A large glacier has worn away the gentle sides that the river had made.
             const double gone = deep * deep / (deep * deep + kWornSidesM * kWornSidesM);
             sides_km += gone * (std::min(sides_km, 0.5 * half_km) - sides_km) + floor_km;
             const double inside = 1.0 - smooth((distance - floor_km) / sides_km);
-            // Where ice has been, the bed can lie lower than farther down, under a lake or an
-            // arm of the sea.
-            const double depth = along(way.gorge, best_t);
-            const double ground =
-                along(way.level, best_t) - std::max(depth, gathered * along(way.bed, best_t));
-            const bool ice = way.bed[0] + way.bed[1] + way.bed[2] > 0.0 || way.beyond > ground;
-            const double water =
-                ice ? std::max(
-                          {ground, way.beyond, highest_bed(way.level, way.gorge, way.bed, best_t)})
-                    : ground;
             const double out_km = std::max(0.0, river_km - 0.5 * width - kGorgeBankKm);
             const double shown = 1.0 - smooth(2.0 * out_km / (kWidestGorge * spacing_km_) - 1.0);
             if (inside > 0.0) {
@@ -1398,11 +1410,15 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     // No ground beside the water lies below it, or the water would stand there as well: hollows
     // that the hills leave are full of what came down. By the open coast they are bays.
     const double unfilled = height;
+    // Nor is the floor of a wide lake filled where a trough leads into it.
+    const double fills =
+        (1.0 - open) *
+        (lake > 0.0 ? std::clamp((unfilled - waterline) / kBanksGrowM, 0.0, 1.0) : 1.0);
     for (const Flood& f : floods) {
         if (unfilled < f.water + kDropOffM) {
             const double filled =
                 f.water + kDropOffM * std::exp((unfilled - f.water) / kDropOffM - 1.0);
-            height = std::max(height, unfilled + (filled - unfilled) * f.near * (1.0 - open));
+            height = std::max(height, unfilled + (filled - unfilled) * f.near * fills);
         }
     }
     const bool dug = trough_m < height;
