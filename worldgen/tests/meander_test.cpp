@@ -3,6 +3,7 @@
 #include <cmath>
 #include <vector>
 
+#include "made.h"
 #include "meanders.h"
 #include "streams.h"
 #include "vec3.h"
@@ -96,7 +97,7 @@ TEST_CASE("distances to rivers are true, and large rivers wind where the land is
     WorldSpec spec;
     spec.seed = 2;
     spec.base_resolution = 3;
-    const WorldAtlas atlas = generate(spec);
+    const WorldAtlas atlas = made(spec);
     REQUIRE(atlas.meanders.x.size() > 1000);
     const Terrain terrain(atlas);
     const PhysicalLayer& p = atlas.physical;
