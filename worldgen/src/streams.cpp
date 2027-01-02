@@ -625,14 +625,16 @@ class Finder {
             }
             c = here.joined ? 0 : here.down;
         }
+        Bed first;
         for (std::size_t k = way.size(); k-- > 0;) {
             way[k].height_m = std::max(way[k].height_m, next_m);
             next_m = way[k].height_m;
             way[k].late_m = std::min(way[k].late_m, next_m - next_low_m);
             next_low_m = next_m - way[k].late_m;
-            kept_.beds.keep(Bed(way[k]));
+            first = way[k];
+            kept_.beds.keep(Bed(first));
         }
-        return way.front();
+        return first;
     }
 
     const Streams& streams_;

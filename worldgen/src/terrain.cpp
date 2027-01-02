@@ -1566,6 +1566,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     };
     // The lake of a hollow: its level where the ground is within its shore.
     double pond_level = -1.0e9;
+    double lip_m = -1.0e9;  // no stream cuts a lake open above this
     bool steps_done = false;
     for (std::size_t l = 0; l < stream_levels; ++l) {
         const StreamLevel& level = streams_->levels()[l];
@@ -1593,7 +1594,6 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             }
         }
         const Vec3 place = streams_->bent(point, l, bends_km);
-        double lip_m = -1.0e9;  // no stream cuts a lake open above this
         for (const Pond& pond : streams_->ponds(point, l, cell, ground)) {
             Vec3 off = (place - pond.at) * (radius / pond.shore_km);
             if (length(off) >= kBanksEnd * (1.0 + kRaggedShore))
