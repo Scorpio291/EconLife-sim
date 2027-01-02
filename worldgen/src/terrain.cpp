@@ -59,6 +59,9 @@ constexpr double kStepsOverKm = 1.0;  // the sides of valleys wider than this ha
 // Rivers bend at every size, by this share of the length of each bend.
 constexpr double kRiversBend = 0.125;
 constexpr int kRiverPieces = 8;
+// The head of a trough, as a share of the way through its first cell: some ten kilometres, as
+// far as the peaks reach that feed a glacier from both sides.
+constexpr double kTroughHead = 0.3;
 // The floor of a river's valley on flat land, and how it narrows where hills crowd in.
 constexpr double kFloorWidths = 1300.0, kFloorHillsM = 50.0;
 constexpr double kWidestFloor = 0.12;  // of a cell
@@ -150,12 +153,13 @@ struct Terrain::Built {
 // are bent between them like the way itself.
 struct Course {
     std::array<Vec3, 4> way{};  // the corners of a smooth curve
-    std::array<double, 3> level{}, gorge{}, side{}, keeps_up{}, trough{}, bed{};
+    std::array<double, 3> level{}, gorge{}, side{}, keeps_up{}, trough{}, form{}, bed{};
     std::array<double, 3> floor{}, winds{};  // the valley floor in widths, and how far it winds
     double ends = 1.0;                       // where a delta goes on from it, as a share of the way
     double beyond = 0.0;                     // the water where it ends
     double flow_a = 0.0, flow_b = 0.0;
-    bool stops = false;  // ends in another river, a delta or the sea
+    bool spring = false;  // begins here
+    bool stops = false;   // ends in another river, a delta or the sea
     // How many of its widths the river has come, from some place upstream.
     std::array<double, kRiverPieces + 1> come{};
     std::array<Vec3, kRiverPieces + 1> corners{};  // places on the curve as far as it `ends`
@@ -762,10 +766,15 @@ Course Terrain::main_course(uint32_t c, double come) const {
     out.side = column(p.gorge_side_km);
     out.keeps_up = column(keeps_up_);
     out.trough = column(p.trough_depth_m);
+    out.form = through([&](uint32_t i) { return trough_form(static_cast<Rock>(p.rock[i])); });
     out.bed = column(p.trough_bed_m);
     out.floor = through([&](uint32_t i) { return floor_widths(i); });
-    if (mouth)
+    out.spring = from == kNoCell;
+    if (mouth) {
         out.floor[2] = out.floor[1];
+        out.form[2] = out.form[1];
+        out.trough[2] = out.trough[1];  // as wide as before, while its bed rises to a sill
+    }
     out.winds = through([&](uint32_t i) { return winds(i); });
     // Before the deltas are made no cell has an end of its river.
     out.ends = p.river_ends.empty() ? 1.0 : static_cast<double>(p.river_ends[c]);
@@ -890,6 +899,8 @@ const Terrain::Courses& Terrain::courses(uint32_t c) const {
         side.side = down_to(of(p.gorge_side_km), main.side);
         side.keeps_up = down_to(of(keeps_up_), main.keeps_up);
         side.trough = hangs(p.trough_depth_m);
+        side.form = down_to([&](uint32_t i) { return trough_form(static_cast<Rock>(p.rock[i])); },
+                            main.form);
         side.bed = hangs(p.trough_bed_m);
         side.floor = down_to([&](uint32_t i) { return floor_widths(i); }, main.floor);
         const double bends = 0.5 * (winds(from) + winds(c));
@@ -1175,9 +1186,12 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             const double width = river_width_km(flow);
             const double floor_km =
                 std::min(kWidestFloor * spacing_km_, scale_km * along(way.floor, best_t));
-            const double deep = along(way.trough, best_t);
-            const double half_km =
-                std::min(kWidestGorge * spacing_km_, deep / (2000.0 * kTroughForm) * wider) + 1e-6;
+            // Ice gathers on the way down from a spring, so a trough has a head.
+            const double gathered = way.spring ? smooth(best_t / kTroughHead) : 1.0;
+            const double deep = gathered * along(way.trough, best_t);
+            const double half_km = std::min(kWidestGorge * spacing_km_,
+                                            deep / (2000.0 * along(way.form, best_t)) * wider) +
+                                   1e-6;
             double sides_km = std::min(0.27 * spacing_km_, 1.0 + 0.9 * std::pow(flow, 0.25));
             // A large glacier has worn away the gentle sides that the river had made.
             const double gone = deep * deep / (deep * deep + kWornSidesM * kWornSidesM);
@@ -1187,10 +1201,11 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             // arm of the sea.
             const double depth = along(way.gorge, best_t);
             const double ground =
-                along(way.level, best_t) - std::max(depth, along(way.bed, best_t));
+                along(way.level, best_t) - std::max(depth, gathered * along(way.bed, best_t));
             const bool ice = way.bed[0] + way.bed[1] + way.bed[2] > 0.0 || way.beyond > ground;
             const double water =
-                ice ? std::max(way.beyond, highest_bed(way.level, way.gorge, way.bed, best_t))
+                ice ? std::max(
+                          {ground, way.beyond, highest_bed(way.level, way.gorge, way.bed, best_t)})
                     : ground;
             const double out_km = std::max(0.0, river_km - 0.5 * width - kGorgeBankKm);
             const double shown = 1.0 - smooth(2.0 * out_km / (kWidestGorge * spacing_km_) - 1.0);
@@ -1216,7 +1231,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                 const double off = distance / half_km;
                 const double rim = along(way.level, best_t);
                 const double wall_m = rim - deep * (1.0 - off * off);
-                const double floor_m = rim - along(way.bed, best_t);
+                const double floor_m = rim - gathered * along(way.bed, best_t);
                 if (std::max(wall_m, floor_m) < trough_m) {
                     trough_m = std::max(wall_m, floor_m);
                     trough_slope = wall_m > floor_m
