@@ -42,6 +42,18 @@ constexpr double kSmallestStreamKm2 = 1.0;
 // cliffs, as in real mountains.
 constexpr double kSteepest = 0.7;
 
+// Ice has worn this much off the land that it covered, over all ice ages (Bell and Laine 1985:
+// 120 m under the North American one), and unlike a river it digs below its way out: deeper
+// where the rock is weaker, in patches of every size.
+constexpr double kIceDigsM = 120.0;
+// Ground that is frozen for good sinks by about so much where the ice in it melts.
+constexpr double kThawSinksM = 3.0;
+constexpr double kPondReach = 0.6;     // of the distance between points
+constexpr double kPondKeepsOff = 0.8;  // of the way to the nearest stream that runs past
+constexpr double kPondSides = 2.5;     // how far its banks go, in reaches
+constexpr double kLeavesBy = 0.9;      // the shore lies within this share of the way to the next
+constexpr int kFollows = 12;           // steps down the way out, to see that it leads away
+
 constexpr std::size_t kKeptPoints = 8192, kKeptHomes = 2048;
 
 Vec3 centre_of(H3Index cell) {
@@ -66,6 +78,10 @@ struct Point {
     double late_m = 0.0, late_rise_m = 0.0, wall_m_km = 0.0, wall_km = 0.0;
     bool joined = false;  // lies on a coarser stream or a river
     bool by_delta = false;
+    double dug_m = 0.0;   // by ice, below that height, or sunk in where frozen ground thawed
+    double most_m = 0.0;  // that either can do
+    double mud_m = 0.0, evaporates = 0.0;
+    Vec3 ice_way;
     Vec3 from_stream;  // from the nearest of those to here
     double stream_km = 1.0e9;
 };
@@ -84,9 +100,17 @@ struct Bed {
     double late_m = 0.0;  // the depth of its gorge below that
     double cells = 1.0;   // how many cells' land it drains, counted some steps up
 };
+struct Hollow {
+    H3Index cell = 0;
+    bool holds = false;
+    Pond pond;
+    H3Index out = 0;     // the next point on the way out; 0 if the lake has none
+    double cells = 0.0;  // that drain to it
+};
 struct Home {
     H3Index cell = 0;
     std::vector<Stretch> stretches;
+    std::vector<Pond> ponds;
 };
 
 // Keeps what was asked for lately, by cell. What does not fit takes the place of the
@@ -119,6 +143,7 @@ struct KeptLevel {
     Lately<Point, kKeptPoints> points;
     Lately<Link, kKeptPoints> links;
     Lately<Bed, kKeptPoints> beds;
+    Lately<Hollow, kKeptHomes> hollows;
     Lately<Home, kKeptHomes> homes;
     H3Index last = 0;
 };
@@ -154,16 +179,29 @@ class Finder {
         for (const H3Index c : ring) {
             if (c == 0)
                 continue;
-            const Link from = link(c);
-            if (from.down == 0)
-                continue;
+            Link from = link(c);
+            double leaves_km = 0.0;
+            const double own = std::sqrt(0.75) * level_.apart_km * level_.apart_km;
+            if (from.down == 0) {
+                const Hollow lake = hollow(c);
+                if (!lake.holds)
+                    continue;
+                if (radius_km_ * length(centre - from.at) <
+                    0.75 * level_.apart_km + kPondSides * lake.pond.shore_km) {
+                    out.ponds.push_back(lake.pond);
+                    out.ponds.back().at = streams_.bent(from.at, index_, 0.0);
+                }
+                from.down = lake.out;
+                leaves_km = lake.pond.shore_km;
+                if (from.down == 0)
+                    continue;
+            }
             const Vec3 ends = from.meets ? from.end.at : link(from.down).at;
             const Vec3 line = ends - from.at;
             const double part = std::clamp(
                 dot(centre - from.at, line) / std::max(1e-18, dot(line, line)), 0.0, 1.0);
             const Vec3 gap = centre - (from.at + line * part);
             if (dot(gap, gap) < within * within) {
-                const double own = std::sqrt(0.75) * level_.apart_km * level_.apart_km;
                 const Bed high = bed(c);
                 const Bed low = from.meets ? cut(from.end, high.cells) : bed(from.down);
                 // Streams lie in their own bends, and have to end where those of others are.
@@ -178,6 +216,17 @@ class Finder {
                 if (!from.joined && level_.apart_km > kBrooksKm) {
                     s.from_km2 = (high.cells - 0.7) * own;  // it starts inside its own land
                     s.to_km2 = high.cells * own;
+                }
+                if (leaves_km > 0.0) {
+                    // Out of a lake, the way falls from its shore on.
+                    const double whole_km = radius_km_ * length(line);
+                    Stretch over = s;
+                    over.to = streams_.bent(
+                        from.at + line * std::min(kLeavesBy, leaves_km / whole_km), index_, 0.0);
+                    over.from_m = over.to_m = s.from_m = high.height_m;
+                    over.to_km2 = s.from_km2 = s.to_km2;
+                    s.from = over.to;
+                    out.stretches.push_back(over);
                 }
                 out.stretches.push_back(s);
             }
@@ -260,6 +309,12 @@ class Finder {
                                                            out.relief_m / out.above_m);
             out.height_m -= lower;
             out.above_m -= lower;
+            const double u = random_unit(seed_, Stage::lakes, cell);
+            if (u < g.iced)
+                out.most_m = kIceDigsM;
+            else if (u < g.iced + (1.0 - g.iced) * g.thawed)
+                out.most_m = kThawSinksM;
+            out.dug_m = out.most_m * weak * (out.most_m == kIceDigsM ? level_.relief : 1.0);
         }
         return kept_.points.keep(std::move(out));
     }
@@ -289,14 +344,18 @@ class Finder {
     }
     void describe(Point& out, const StreamGround& g) {
         near_ = g.cell;
-        out.height_m = g.height_m;
+        out.height_m = g.height_m - std::min(0.0, g.above_m);
         out.relief_m = g.relief_m;
-        out.above_m = g.above_m;
+        // Of ground under water only the water counts.
+        out.above_m = std::max(0.0, g.above_m);
         out.late_m = g.late_m;
         out.late_rise_m = g.late_rise_m;
         out.wall_m_km = g.wall_m_km;
         out.wall_km = g.wall_km;
         out.by_delta = g.by_delta;
+        out.mud_m = g.mud_m;
+        out.evaporates = g.evaporates;
+        out.ice_way = g.ice_way;
         if (g.by_stream) {
             out.from_stream = out.at - g.stream;
             out.stream_km = g.stream_km;
@@ -366,15 +425,16 @@ class Finder {
         out.cell = cell;
         out.at = here.at;
         out.joined = here.joined;
-        double lowest = here.height_m;
+        double lowest = here.height_m - here.dug_m;
         const std::array<H3Index, 6> around = place(cell).around;
         for (const H3Index c : around) {
             if (c == 0)
                 continue;
             const Point there = point(c);
             // Water that has come to a river stays in it.
-            if (there.height_m < lowest && (there.joined || !here.joined)) {
-                lowest = there.height_m;
+            const double height_m = there.height_m - there.dug_m;
+            if (height_m < lowest && (there.joined || !here.joined)) {
+                lowest = height_m;
                 out.down = c;
             }
         }
@@ -383,6 +443,101 @@ class Finder {
         if (out.down != 0)
             meet(out, here, point(out.down));
         return kept_.links.keep(std::move(out));
+    }
+
+    // The lake in a place where water gathers.
+    Hollow hollow(H3Index cell) {
+        if (const Hollow* const known = kept_.hollows.find(cell))
+            return *known;
+        Hollow out;
+        out.cell = cell;
+        fill(out, point(cell));
+        return kept_.hollows.keep(std::move(out));
+    }
+    void fill(Hollow& out, const Point& here) {
+        // Rivers have long since filled hollows or cut them open, but for those of the ice age.
+        if (here.dug_m <= 0.0 || here.by_delta || here.above_m <= 0.0)
+            return;
+        // Water leaves over the lowest place from which it does not come back.
+        double brim = 0.0;
+        for (const H3Index c : place(here.cell).around) {
+            if (c == 0)
+                continue;
+            const Point there = point(c);
+            if ((out.out != 0 && there.height_m >= brim) || !leads_away(c, here.cell))
+                continue;
+            // Where a stream runs between, this is a side of its valley.
+            Link way;
+            meet(way, here, there);
+            if (way.meets)
+                continue;
+            out.out = c;
+            brim = there.height_m;
+        }
+        if (out.out == 0)
+            return;
+        const double bottom = here.height_m - here.dug_m;
+        double deep = brim - bottom;
+        if (deep > here.most_m) {
+            if (here.most_m > kThawSinksM)
+                return;
+            deep = here.most_m;
+            out.out = 0;  // the water seeps away through the thawed ground
+        }
+        if (deep <= 0.0)
+            return;
+        // It keeps clear of streams that run past.
+        double shore = kPondReach * level_.apart_km;
+        if (here.stream_km < 1.0e9)
+            shore = std::min(shore, kPondKeepsOff * here.stream_km);
+        std::array<H3Index, 19> ring{};
+        if (gridDisk(here.cell, 2, ring.data()) != E_SUCCESS)
+            throw WorldGenError("H3 failed: gridDisk");
+        for (const H3Index c : ring) {
+            if (c == 0 || c == here.cell)
+                continue;
+            const Link from = link(c);
+            if (from.down == 0 || (from.down == here.cell && !from.meets))
+                continue;
+            const Vec3 line = (from.meets ? from.end.at : link(from.down).at) - from.at;
+            const double part = std::clamp(
+                dot(here.at - from.at, line) / std::max(1e-18, dot(line, line)), 0.0, 1.0);
+            shore = std::min(
+                shore, kPondKeepsOff * radius_km_ * length(here.at - (from.at + line * part)));
+        }
+        // What the land around has shed since lies on its floor, and in dry country it loses
+        // more to the air than comes in. A hollow is a bowl: its water is half its surface
+        // times its depth, and the surface shrinks with the depth.
+        out.cells = drained(here.cell, kStepsUp);
+        const double land_km2 = out.cells * std::sqrt(0.75) * level_.apart_km * level_.apart_km;
+        const double lake_km2 = kPi * shore * shore;
+        const double mud = 2.0 * here.mud_m * land_km2 / lake_km2;
+        const double full = land_km2 / (here.evaporates * lake_km2);
+        if (full < 1.0) {
+            deep *= full;
+            out.out = 0;
+        }
+        if (mud >= deep)
+            return;  // a bog, or a dry flat
+        out.holds = true;
+        out.pond = {here.at,
+                    bottom + deep,
+                    deep,
+                    here.dug_m,
+                    bottom + mud,
+                    shore,
+                    here.most_m > kThawSinksM ? here.ice_way : Vec3{}};
+    }
+    bool leads_away(H3Index from, H3Index cell) {
+        for (int k = 0; k < kFollows; ++k) {
+            const Link way = link(from);
+            if (way.down == cell)
+                return way.meets;
+            if (way.joined || way.meets || way.down == 0)
+                return k > 0 || way.joined || way.meets;
+            from = way.down;
+        }
+        return true;
     }
 
     // How many cells drain through this one, itself included, counted `steps` cells up.
@@ -462,6 +617,11 @@ class Finder {
                 next_m = end.height_m;
                 next_low_m = next_m - end.late_m;
                 break;
+            }
+            if (here.down == 0 && !here.joined) {
+                const Hollow lake = hollow(c);
+                if (lake.holds)
+                    next_m = next_low_m = lake.pond.level_m;
             }
             c = here.joined ? 0 : here.down;
         }
@@ -546,6 +706,14 @@ const std::vector<Stretch>& Streams::near(const Vec3& at, std::size_t level, uin
                   ground)
         .home(at)
         .stretches;
+}
+
+const std::vector<Pond>& Streams::ponds(const Vec3& at, std::size_t level, uint32_t cell,
+                                        const Ground& ground) const {
+    return Finder(*this, kept().levels[level], levels_[level], level, seed_, radius_km_, cell,
+                  ground)
+        .home(at)
+        .ponds;
 }
 
 }  // namespace worldgen

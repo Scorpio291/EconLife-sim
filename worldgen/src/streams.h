@@ -40,6 +40,18 @@ struct Stretch {
     double from_km2 = 0.0, to_km2 = 0.0;
 };
 
+// A lake in a hollow that ice has left. Where the ground within its shore lies below its level,
+// there is water; the rest is islands.
+struct Pond {
+    Vec3 at;
+    double level_m = 0.0;
+    double depth_m = 0.0;   // at its deepest
+    double dug_m = 0.0;     // of that, below the ground as it was
+    double floor_m = 0.0;   // the mud that has settled since
+    double shore_km = 0.0;  // the farthest that it reaches
+    Vec3 along;             // the way that the ice went, or zero
+};
+
 // What the streams need to know of the ground that the coarser ones have cut.
 struct StreamGround {
     double height_m = 0.0;
@@ -50,7 +62,12 @@ struct StreamGround {
     double late_m = 0.0, late_rise_m = 0.0;
     // How steep the wall of a gorge is here, if this is one, and how far it is to its rim.
     double wall_m_km = 0.0, wall_km = 0.0;
-    uint32_t cell = 0;  // of the atlas
+    // The chances that a hollow here was dug by ice, or has sunk in where frozen ground thawed.
+    double iced = 0.0, thawed = 0.0;
+    double mud_m = 0.0;       // washed off the land since, over all of it
+    double evaporates = 0.0;  // the land whose water one km2 of lake loses to the air, in km2
+    Vec3 ice_way;             // where the ice went, or zero
+    uint32_t cell = 0;        // of the atlas
     bool by_stream = false;
     bool by_delta = false;     // whose channels lie close together and show only from nearby
     Vec3 stream;               // the nearest point of the coarser streams and the rivers
@@ -82,6 +99,9 @@ class Streams {
     // on the same thread.
     const std::vector<Stretch>& near(const Vec3& at, std::size_t level, uint32_t cell,
                                      const Ground& ground) const;
+    // The same for lakes, whose places are on the bent map as well.
+    const std::vector<Pond>& ponds(const Vec3& at, std::size_t level, uint32_t cell,
+                                   const Ground& ground) const;
 
    private:
     struct Kept;

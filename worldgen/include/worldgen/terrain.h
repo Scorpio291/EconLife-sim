@@ -135,6 +135,7 @@ class Terrain {
     std::vector<std::array<float, 3>> center_;
     std::vector<std::array<uint32_t, 7>> around_;
     std::vector<std::array<float, 3>> slope_;
+    std::vector<std::array<float, 3>> ice_slope_;  // of the ice's surface, in its direction only
     std::vector<float> reach_;
     std::vector<float> roughness_m_;
     std::vector<float> runoff_m3s_km2_;

@@ -26,7 +26,7 @@ For every cell of the planet, and then for the ground beneath it:
 | Craters | What comes down from space, how large a hole it leaves and what time has left of it | `src/craters.cpp` |
 | Climate zones | Köppen's, from warmth and rain by month | `src/climate.cpp` |
 | Rivers | Where water runs, its flow by month, and the valleys it cuts | `src/rivers.cpp` |
-| Lakes | Hollows filled to the brim, or salt lakes where the air takes more than flows in | `src/rivers.cpp` |
+| Lakes | Hollows filled to the brim, or salt lakes where the air takes more than flows in; small ones where ice has been | `src/rivers.cpp`, `src/streams.cpp` |
 | Rock | Kind and age of the rock, depth of layered rock, and what shaped the ground | `src/geology.cpp` |
 | Deposits | Ore, coal, oil, gas, salt and more, each with place, tonnage, grade and depth | `src/geology.cpp` |
 
@@ -187,6 +187,32 @@ Not here yet: what the ice leaves behind, such as moraines, and land that still 
 
 The `natural` map colours the ground by climate and slope. Its woods and trees are
 part of the picture and are not stored either.
+
+### Lakes that the ice has left
+
+Lakes as wide as a cell come with the rivers. Smaller ones, which are nearly all lakes, are
+found while zooming in, like the small valleys (`src/streams.cpp`). HydroLAKES counts 1.42
+million natural lakes of 0.1 km2 or more on Earth, 1.8% of the land, and two thirds of all
+lakes lie in Canada and Alaska
+([Messager and others 2016](https://link.springer.com/10.1038/ncomms13603)). The reason is ice:
+
+- **Hollows.** Rivers fill hollows or cut them open. Ice digs below its own way out, deeper
+  where rock is weak: 120 m over all ice ages, the mean for North America
+  ([Bell and Laine 1985](https://pubs.usgs.gov/publication/70013007)), shared among patches of
+  every size as the heights of hills are. Thin ice lies in the valleys only, so it leaves fewer.
+- **Thaw.** Where the year is colder than about -2 C ground stays frozen in patches, and colder
+  than about -8 C everywhere. It sinks by up to 3 m where its ice melts.
+- **Water** rises to the lowest place from which it does not come back, and leaves there.
+- **Mud.** What the land around has shed in the 11,700 years since fills the shallow ones. Land
+  wears down by 0.15 mm a year for each km between ridges and valleys (Ahnert 1970).
+- **Dry air.** A lake that loses more than it gets shrinks, and has no way out.
+- **Shape.** Shores are ragged at every size, and lakes longer the way that the ice went. By how
+  much (1.8 times) is a guess.
+
+On seed 711707 3.7% of the land that had ice is small lakes, at points 300 m apart, and 0.03%
+of the rest. Written from memory and still to be checked: Ahnert's figure, the two temperatures
+and the 3 m. Not here yet: lakes behind landslides, and lakes between a cell's width and about
+200 km2, of which there are too few.
 
 ### Winding rivers
 
