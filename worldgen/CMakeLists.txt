@@ -93,6 +93,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/habitation_test.cpp
         tests/magic_test.cpp
         tests/meander_test.cpp
+        tests/mouth_test.cpp
         tests/network_test.cpp
         tests/lake_test.cpp
         tests/parting_test.cpp

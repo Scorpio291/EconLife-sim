@@ -44,11 +44,17 @@ struct DeltaShape {
     double spacing_km = 0.0;
     std::vector<float> height_m;
     std::vector<DeltaChannel> channels;  // down the river, each after the one it leaves
+    // The first of them begins at this place of `river_km`, a little above the old mouth.
+    std::size_t begins = 0;
 };
 
 // True where the waves leave nothing of a delta.
 bool waves_take_all(double load_km3_a_year, double waves_km3_a_year);
 
 DeltaShape grow_delta(const DeltaInput& in);
+
+// Lets more water into channels where one of them ends, from there down to the sea. Where they
+// part, each takes as much of it as of the water that it had before.
+void pour(std::vector<DeltaChannel>& channels, double x_km, double y_km, double flow_m3s);
 
 }  // namespace worldgen

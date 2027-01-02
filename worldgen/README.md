@@ -272,27 +272,44 @@ and what the sea does to it, and `src/deltas.cpp` lets the land grow from that:
   drains, its rock, its ice and the lakes that hold mud back (Syvitski and Milliman 2007).
   Planets get 8 to 10 billion tonnes a year, where Earth gets 12 to 19. Half of it is taken
   to stay near the mouth; that is a round figure.
-- **Time**: the 7,000 years since the sea came to rest at its height.
+- **Time**: the 7,000 years since the sea came to rest at its height. Lakes have been there since
+  the ice went, 11,700 years.
 - **A mouth that moves out.** The load fills the sea around the mouth, deep water slowly and
   shallow water fast. The longer way makes the river run less steeply and lifts its bed, until
   it breaks out and takes a shorter way, about where still water reaches up its bed (Ganti and
   others 2019). It cannot climb older land that is higher than its floods. In calm water a
   mouth also splits around its own bar, after ten widths (Jerolmack and Swenson 2007). Water
   has to reach the sea: a branch goes on through mud that others have laid in front of it, and
-  silts up if it finds no way.
+  silts up if it finds no way. Where the way along the channel is five times as long as the one
+  straight to the sea, the river takes the short one (Slingerland and Smith 2004; from memory,
+  still to be checked).
 - **Waves**, from the wind and the open water it blows over. They carry away what sticks out
   more sharply than the river can keep up with (Nienhuis and others 2015), so a delta on a
-  stormy coast is smooth and small, or not there at all.
+  stormy coast is smooth and small, or not there at all. They only count where the water is wider
+  than 10 km.
 
 So a large river in a sheltered sea makes a bird's foot, a steady swell makes an arc, and a
 river in a deep or stormy sea makes little. A planet gets some 240 deltas at resolution 4. The
 largest are 10,000 to 20,000 km2, like the Nile's and the Mississippi's. The atlas keeps them
 in `deltas` (one row each), `delta_ground` (the height of their land) and `delta_channels`
-(their branches with flow and level), and `river_ends` tells where a cell's river comes to one.
-Lesser rivers that come to a channel of a larger one end in it, and where they come to its land
-they run on to the nearest channel.
+(their branches with flow and level).
 
-Not here yet: tides, and the funnels that they make of river mouths, deltas in lakes, and
+**Where rivers meet still water.** Every river ends where it first comes to the sea or to a wide
+lake, and not at the border of a cell. Its level comes down to that of the water, and no valley,
+gorge or stream by the shore cuts below it. What it brings fills its bay from the head
+seawards, in lakes too. `river_ends` and `river_meets_m` tell where a cell's river ends and how
+high the water stands there, `through_lake` whether that is a lake, and `side_ends` and
+`side_meets_m` the same of a lesser river in the next cell. Lesser rivers that come to a channel
+of a larger one end in it, and where they come to its land they run on to the nearest channel. The
+shore itself lies where the ground meets the water.
+
+**Valleys that the sea has drowned.** In the ice age the sea lay some 120 m lower, and rivers ran
+on over its floor by the lowest way. They cut through the hills that stand in the sea near the
+coast, and when the sea rose it came up into those valleys. `drowned_to` gives the next cell on
+such a way out to open water and `drowned_m3s` what ran there. Large rivers have filled theirs
+since, and run over that land with lagoons beside it; small ones still end in a bay.
+
+Not here yet: tides, and the funnels that they make of river mouths, and
 land that sinks under its own weight. An arm of the sea that is narrow for its river stays as
 it is. A cell that a delta has covered whole is still `ocean` in the table of cells.
 

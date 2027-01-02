@@ -15,7 +15,7 @@
 
 namespace worldgen {
 
-inline constexpr uint32_t kAtlasSchemaVersion = 10;
+inline constexpr uint32_t kAtlasSchemaVersion = 11;
 
 // Stored values: append new ones at the end, never renumber.
 enum class CrustType : uint8_t { oceanic = 0, continental = 1 };
@@ -118,9 +118,16 @@ struct PhysicalLayer {
     std::vector<float> trough_depth_m;
     std::vector<float> trough_bed_m;
     std::vector<float> trough_water_m;
-    // Where the cell's river comes to a delta, as a share of its way through the cell. The
-    // channels of the delta take it on from there. 1 elsewhere.
-    std::vector<float> river_ends;
+    // Where the cell's river ends in the sea, a lake or a delta, as a share of its way through
+    // the cell: 1 if it runs on, 0 if it has ended farther up. And the height of the water there.
+    std::vector<float> river_ends, river_meets_m;
+    std::vector<uint8_t> through_lake;  // 1 if it ended in a lake, through which it runs on
+    // The same for its way through the next cell, where it joins a larger river.
+    std::vector<float> side_ends, side_meets_m;
+    // When the sea lay lower, rivers ran on over its floor and cut valleys that it has drowned
+    // since: the next cell on such a river's way out, or kNowhere, and what it carried.
+    std::vector<uint32_t> drowned_to;
+    std::vector<float> drowned_m3s;
     // What the craters of impacts that are wider than cells have added to elevation_m.
     std::vector<float> crater_m;
 };
@@ -138,20 +145,22 @@ struct DepositLayer {
     std::size_t size() const { return type.size(); }
 };
 
-// Land that rivers have built out into the sea since it came to rest at its present height.
+// Land that rivers have built out into the sea since it came to rest at its present height, and
+// into lakes.
 // Places are in km on the flat around the river's old mouth, x out to sea and y to the left.
 // The ground bends with the small bends of rivers, so ask Terrain for real places.
 struct DeltaLayer {
     // Entry i of these describes one delta.
     std::vector<uint32_t> cell;  // where its river reaches the sea
     std::vector<double> latitude_deg, longitude_deg, seaward_deg;  // the last from north by east
+    std::vector<float> water_level_m;    // heights below are above this: 0, or that of a lake
     std::vector<float> load_mt_a_year;   // mud and sand that the river brings
     std::vector<float> waves_mt_a_year;  // the most sand that waves can carry along the shore
     // Its land: rows of `wide` cells, `spacing_km` apart, from `left` and `bottom`.
     std::vector<float> spacing_km;
     std::vector<int16_t> left, bottom, wide, tall;
     std::vector<uint32_t> first_ground, first_channel;  // where its entries below begin
-    // All cells of all deltas: height above the sea, or 0 where nothing is built.
+    // All cells of all deltas: height above the water, or 0 where nothing is built.
     std::vector<float> height_m;
     // All channels of all deltas, in straight pieces down the river.
     std::vector<float> from_x_km, from_y_km, to_x_km, to_y_km;

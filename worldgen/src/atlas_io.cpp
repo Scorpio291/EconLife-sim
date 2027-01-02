@@ -63,6 +63,12 @@ void for_each_column(Layer& p, Visitor&& visit) {
     visit("trough_bed_m", p.trough_bed_m);
     visit("trough_water_m", p.trough_water_m);
     visit("river_ends", p.river_ends);
+    visit("river_meets_m", p.river_meets_m);
+    visit("through_lake", p.through_lake);
+    visit("side_ends", p.side_ends);
+    visit("side_meets_m", p.side_meets_m);
+    visit("drowned_to", p.drowned_to);
+    visit("drowned_m3s", p.drowned_m3s);
     visit("crater_m", p.crater_m);
 }
 
@@ -84,6 +90,7 @@ void for_each_delta_column(Layer& d, Visitor&& visit) {
     visit("latitude_deg", d.latitude_deg);
     visit("longitude_deg", d.longitude_deg);
     visit("seaward_deg", d.seaward_deg);
+    visit("water_level_m", d.water_level_m);
     visit("load_mt_a_year", d.load_mt_a_year);
     visit("waves_mt_a_year", d.waves_mt_a_year);
     visit("spacing_km", d.spacing_km);
