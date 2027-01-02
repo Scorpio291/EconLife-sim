@@ -152,6 +152,7 @@ Climate build_climate(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas
 
     Moisture water;
     Climate climate;
+    climate.month_days = spec.planet.year_days / kMonths;
     // Calm months count as windy ones do: gusts come from all sides.
     const auto speeds = [n](const Seasons& seasons) {
         std::vector<float> out(n, 0.0f);

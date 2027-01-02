@@ -17,6 +17,7 @@
 #include "worldgen/magic.h"
 #include "worldgen/map_image.h"
 #include "worldgen/network.h"
+#include "worldgen/origin.h"
 
 namespace {
 worldgen::WorldAtlas g_atlas;
@@ -90,7 +91,8 @@ std::string planet_json() {
         << ",\"highest\":" << s.max_elevation_m << ",\"deepest\":" << s.min_elevation_m
         << ",\"mean_land\":" << s.mean_land_elevation_m << ",\"warmth\":" << s.mean_temperature_c
         << ",\"rain\":" << s.mean_land_precipitation_mm << ",\"river\":" << s.largest_river_m3s
-        << ",\"inland\":" << s.inland_drainage_fraction;
+        << ",\"inland\":" << s.inland_drainage_fraction
+        << ",\"radius\":" << g_atlas.spec.planet.radius_km;
     write_craters(out);
     out << ",\"deposits\":" << g_atlas.deposits.size() << ",\"hash\":\"" << std::hex
         << worldgen::content_hash(g_atlas) << "\"}";
@@ -197,6 +199,34 @@ int wg_generate(const char* spec_json) {
         g_atlas = worldgen::generate(worldgen::spec_from_json(spec_json));
         g_terrain.emplace(g_atlas);
         g_text = planet_json();
+        return 1;
+    } catch (const std::exception& e) {
+        g_text = e.what();
+        return 0;
+    }
+}
+
+// What follows from a planet's causes, as JSON in wg_text(). Makes nothing. Returns 0 and the
+// reason where no such planet can be made.
+int wg_follow(const char* spec_json) {
+    try {
+        const worldgen::WorldSpec spec = worldgen::spec_from_json(spec_json);
+        const worldgen::Followed f = worldgen::follow(spec.origin.value(), spec);
+        const worldgen::PlanetSpec& p = f.planet;
+        std::ostringstream out;
+        out << "{\"radius\":" << p.radius_km << ",\"gravity\":" << p.surface_gravity_ms2
+            << ",\"air\":" << p.air_bar << ",\"day\":" << p.day_hours << ",\"year\":" << p.year_days
+            << ",\"light\":"
+            << p.star_luminosity_solar / (p.solar_distance_au * p.solar_distance_au)
+            << ",\"moons\":[";
+        const char* mark = "";
+        for (const worldgen::Moon& m : f.moons) {
+            out << mark << "{\"mass\":" << m.mass << ",\"away\":" << m.away_km
+                << ",\"month\":" << m.month_days << '}';
+            mark = ",";
+        }
+        out << "]}";
+        g_text = out.str();
         return 1;
     } catch (const std::exception& e) {
         g_text = e.what();

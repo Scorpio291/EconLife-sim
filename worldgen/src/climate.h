@@ -13,6 +13,7 @@
 namespace worldgen {
 
 inline constexpr int kMonths = 12;
+// Yearly sums are for Earth's year everywhere, so that planets can be compared.
 inline constexpr double kDaysPerMonth = 365.25 / kMonths;
 using Monthly = std::array<std::vector<float>, kMonths>;
 
@@ -31,6 +32,7 @@ struct Seasons {
     std::vector<float> current;  // K that ocean currents add to the yearly mean
     // Next to Earth: how well a storm mixes the air, its weight, and the sunlight.
     double storms_mix = 1.0, air_bar = 1.0, sunlight = 1.0;
+    double month_days = kDaysPerMonth;  // a twelfth of the planet's own year
 };
 // Takes the yearly sunlight of each cell, the planet's yearly mean warmth, and how far the
 // ground falls short of what plants would drink (0 to 1), which may be empty.
@@ -67,6 +69,7 @@ struct Climate {
     Monthly runoff;
     Monthly thirst;
     std::vector<float> wind_ms;  // yearly mean speed near the ground, gusts included
+    double month_days = kDaysPerMonth;
 };
 
 }  // namespace worldgen

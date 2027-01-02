@@ -149,7 +149,7 @@ double upwind(const Frame& f, const Wind& wind, std::size_t i, uint32_t e) {
     return std::max(0.0, -towards) * (2.0 / 3.0) / f.step_m;
 }
 
-// One turn of the year, or half of one, as an amplitude and a delay.
+// One turn of the year, or half of one, as an amplitude and a delay. `turns` in Earth's year.
 std::vector<Complex> swing(const Frame& f, const Air& air, const std::vector<double>& keeps,
                            const std::vector<double>& absorbed, const std::vector<Complex>& light,
                            const std::vector<Complex>& also, const Wind& wind, double turns) {
@@ -418,6 +418,7 @@ Seasons build_seasons(const WorldSpec& spec, const Grid& grid, const Ground& gro
     Seasons s;
     s.storms_mix = storms_mix(spec.planet);
     s.air_bar = spec.planet.air_bar;
+    s.month_days = spec.planet.year_days / kMonths;
     s.sunlight = sun / (1361.0 / 4.0);
 
     // Sunlight by month, and its yearly and half-yearly swing.
@@ -488,8 +489,10 @@ Seasons build_seasons(const WorldSpec& spec, const Grid& grid, const Ground& gro
             absorbed[i] = kIceAbsorbs;
         }
     }
-    std::vector<Complex> a = swing(f, air, keeps, absorbed, once, dry_once, wind, 1.0);
-    std::vector<Complex> b = swing(f, air, keeps, absorbed, twice, dry_twice, wind, 2.0);
+    // Ground and sea have less time to warm and cool in a short year.
+    const double turns = 365.25 / spec.planet.year_days;
+    std::vector<Complex> a = swing(f, air, keeps, absorbed, once, dry_once, wind, turns);
+    std::vector<Complex> b = swing(f, air, keeps, absorbed, twice, dry_twice, wind, 2.0 * turns);
     // On land snow melts in any summer warm enough, however cold the winter. Only where
     // none is does ice build up, as on Greenland and Antarctica.
     bool ice = false;
@@ -511,8 +514,8 @@ Seasons build_seasons(const WorldSpec& spec, const Grid& grid, const Ground& gro
         absorbed[i] = kIceAbsorbs;
     }
     if (ice) {
-        a = swing(f, air, keeps, absorbed, once, dry_once, wind, 1.0);
-        b = swing(f, air, keeps, absorbed, twice, dry_twice, wind, 2.0);
+        a = swing(f, air, keeps, absorbed, once, dry_once, wind, turns);
+        b = swing(f, air, keeps, absorbed, twice, dry_twice, wind, 2.0 * turns);
     }
     for (int m = 0; m < kMonths; ++m) {
         const auto month = static_cast<std::size_t>(m);

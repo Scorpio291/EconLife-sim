@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Generated planets</title>
-<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, size and gravity, and turn the new planet on a large 3D globe. Zooms smoothly from the whole planet to 1 km and keeps finished planets in the browser, with forests, deserts, snow, winding rivers, deltas, fjords, canyons, meteor craters, height, temperature, rain, rock, plates and mineral deposits. Optional layers add people with towns and roads, by time period, and magic. Dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
+<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, mass, suns, distance and moons, and turn the new planet on a large 3D globe. Zooms smoothly from the whole planet to 1 km and keeps finished planets in the browser, with forests, deserts, snow, winding rivers, deltas, fjords, canyons, meteor craters, height, temperature, rain, rock, plates and mineral deposits. Optional layers add people with towns and roads, by time period, and magic. Dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;min-width:0}
@@ -34,7 +34,7 @@ aside{padding:28px 24px 32px;background:#0d2f52}
 h1{font-weight:300;font-size:38px;line-height:1.05;margin:0 0 18px}
 h2{font-weight:600;font-size:16px;margin:24px 0 8px;color:#8fd3ff}
 p{margin:0 0 8px}
-label{display:block}
+label{display:block}[hidden]{display:none!important}
 #seedform{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 #seedform label{grid-column:1/-1;color:#8fd3ff;font-weight:600;margin-bottom:-4px}
 #seed{font:inherit;min-height:48px;padding:0 12px;border:0;border-radius:6px;background:#fff;color:#0a2540;width:100%}
@@ -61,7 +61,7 @@ dd{margin:0;font-weight:600;text-align:right}
 <aside>
 <h1>Planet generator</h1>
 <form id="seedform"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off" maxlength="15" pattern="[0-9]{1,15}" title="A whole number, up to 15 digits"><button id="make">Make</button><button id="random" type="button">Random planet</button></form>
-<h2>Settings</h2><div id="dials"></div><button id="reset" type="button">Earth's settings</button>
+<div id="dials"><h2>What made the planet</h2><div id="by-cause"></div><h2>What follows from that</h2><dl id="follows"></dl><p class="note" id="cannot" role="status"></p><h2>Land and life</h2><div id="by-rest"></div></div><button id="reset" type="button">Earth's settings</button>
 <button id="finest" type="button" aria-pressed="false">Finest map</button><p class="note" id="fine" role="status"></p>
 <h2>Show</h2><div class="two" id="layers"></div>
 <h2>Reading the map</h2><div id="key"></div>
@@ -94,24 +94,28 @@ const layers=[
  {id:'plates',name:'Plates',key:[['#8fd3ff','Each colour is one moving plate; land is brighter']]},
  {id:'boundaries',name:'Boundaries',key:[['#f05a3c','Plates part'],['#fad246','Plates slide past'],['#aa50dc','Continents collide'],['#3cc878','Upper plate, the other dives under'],['#2882e6','Lower plate, diving']]},
  {id:'crust_age',name:'Sea floor age',key:[['#be2828','New, at a ridge'],['#f0e678','90 million years'],['#28468c','200 million years'],['#aaaaa6','Continent']]}];
+// What made the planet, and what is laid on it. Size, gravity, air, day and year follow.
 const dials=[
- {id:'land',name:'Land',min:5,max:90,step:1,earth:29,show:v=>v+'%'},
- {id:'plates',name:'Plates',min:0,max:40,step:1,earth:0,show:v=>v?String(Math.max(2,v)):'Seed decides'},
- {id:'radius',name:'Planet size',min:2500,max:10000,step:100,earth:6400,show:v=>num(v)+' km radius'},
- {id:'gravity',name:'Gravity',min:3,max:20,step:.1,earth:9.8,show:v=>num(v/9.8*100)+'% of Earth'},
- {id:'sun',name:'Sunlight',min:.7,max:1.3,step:.01,earth:1,show:v=>num(v*100)+'% of Earth'},
- {id:'tilt',name:'Tilt of the axis',min:0,max:60,step:1,earth:23,show:v=>v+'°'},
- {id:'day',name:'Length of the day',min:6,max:240,step:2,earth:24,show:v=>v<48?v+' hours':num(Math.round(v/2.4)/10)+' Earth days'},
- {id:'air',name:'Thickness of the air',min:.25,max:4,step:.05,earth:1,show:v=>num(Math.round(v*100))+'% of Earth'},
- {id:'plants',name:'Plants on land for',min:0,max:600,step:10,earth:400,show:v=>v?num(v)+' million years':'Never'},
- {id:'impacts',name:'Meteor strikes',min:0,max:20,step:1,earth:1,show:v=>v?v===1?'As on Earth':num(v)+' times Earth':'None'}];
+ {id:'mass',by:'cause',name:'Mass of the planet',min:.25,max:4.5,step:.05,earth:1,show:v=>v===1?'As Earth':num(v,2)+' × Earth'},
+ {id:'star',by:'cause',name:'Mass of the sun',min:.6,max:1.3,step:.01,earth:1,show:v=>v===1?'As our Sun':num(v,2)+' × our Sun'},
+ {id:'star2',by:'cause',name:'Second sun',min:0,max:1.3,step:.1,earth:0,show:v=>v?num(v,1)+' × our Sun':'None'},
+ {id:'far',by:'cause',name:'Distance from the sun',min:.3,max:2.5,step:.01,earth:1,show:v=>v===1?'As Earth':num(v,2)+' × Earth\'s'},
+ {id:'moon',by:'cause',name:'Mass of the moon',min:0,max:4,step:.05,earth:1,show:v=>v?v===1?'As our Moon':num(v,2)+' × our Moon':'No moon'},
+ {id:'moon2',by:'cause',name:'Second moon',min:0,max:1,step:.05,earth:0,show:v=>v?num(v,2)+' × our Moon':'None'},
+ {id:'moon2km',by:'cause',name:'Second moon began',min:50,max:700,step:10,earth:700,show:v=>num(v)+',000 km out'},
+ {id:'age',by:'cause',name:'Age of the planet',min:.5,max:10,step:.1,earth:4.5,show:v=>num(v,1)+' billion years'},
+ {id:'tilt',by:'rest',name:'Tilt of the axis',min:0,max:60,step:1,earth:23,show:v=>v+'°'},
+ {id:'land',by:'rest',name:'Land',min:5,max:90,step:1,earth:29,show:v=>v+'%'},
+ {id:'plates',by:'rest',name:'Plates',min:0,max:40,step:1,earth:0,show:v=>v?String(Math.max(2,v)):'Seed decides'},
+ {id:'plants',by:'rest',name:'Plants on land for',min:0,max:600,step:10,earth:400,show:v=>v?num(v)+' million years':'Never'},
+ {id:'impacts',by:'rest',name:'Meteor strikes',min:0,max:20,step:1,earth:1,show:v=>v?v===1?'As on Earth':num(v)+' times Earth':'None'}];
 let set=Object.fromEntries(dials.map(d=>[d.id,d.earth])),seed=0,recent=[];
 const periods=[['','Nobody'],['neolithic','Neolithic'],['bronze_age','Bronze Age'],['iron_age','Iron Age'],['classical','Classical'],['medieval','Medieval'],['early_modern','Early Modern'],['industrial','Industrial'],['modern','Modern']];
 let period='',cities=[],local=[],magic=false,zones=[];
 let layer=0,lon=.6,lat=.25,zoom=1,spin=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 const calm=!spin,cv=$('globe'),wait=t=>{if($('wait').textContent!==t)$('wait').textContent=t};
 const phone=matchMedia('(max-width:640px)').matches||(navigator.deviceMemory||8)<=4;
-const planetKm=()=>set.radius===6400?6371:set.radius;
+let radiusKm=6371;const planetKm=()=>radiusKm;
 const globeRadius=()=>Math.min(cv.clientWidth,cv.clientHeight)*.43*zoom; // CSS pixels
 // Everything that moves the view ends here; the globe draws itself at the next frame.
 function draw(){if(planet)planet.view={lat,lon,radius:globeRadius(),goal:heading()};near()}
@@ -224,7 +228,7 @@ function facts(f){
 }
 let finest=false,finer=false;
 const background=t=>{$('fine').textContent=t};
-const spec=r=>JSON.stringify({schema_version:1,base_resolution:r,planet:{radius_km:planetKm(),surface_gravity_ms2:set.gravity===9.8?9.81:set.gravity,axial_tilt_degrees:set.tilt===23?23.44:set.tilt,star_luminosity_solar:set.sun,day_hours:set.day,air_bar:set.air,impact_rate:set.impacts},surface:{land_fraction:set.land/100,plate_count:set.plates&&Math.max(2,set.plates)},life:{land_plants_myr_ago:set.plants}}).replace('{','{"seed":'+seed+',');
+const spec=r=>JSON.stringify({schema_version:1,base_resolution:r,origin:{mass_earths:set.mass,sun_mass:set.star,second_sun_mass:set.star2,distance_au:set.far,moons:[{mass:set.moon},...set.moon2?[{mass:set.moon2,born_at_km:set.moon2km*1e3}]:[]],age_gyr:set.age},planet:{axial_tilt_degrees:set.tilt===23?23.44:set.tilt,impact_rate:set.impacts},surface:{land_fraction:set.land/100,plate_count:set.plates&&Math.max(2,set.plates)},life:{land_plants_myr_ago:set.plants}}).replace('{','{"seed":'+seed+',');
 // How many tiles can be made at once. The finest planet takes seven times the memory.
 const hands=()=>{const all=Math.max(1,Math.min(phone?3:7,(navigator.hardwareConcurrency||4)-1));return finer?Math.min(all,phone?1:3):all};
 const looks=()=>{const id=layers[layer].id;return{layer:id,period,magic,lived:['natural','people','roads','magic'].includes(id),flat:layer>1}};
@@ -236,7 +240,7 @@ const planet=globe(cv,store,{
  busy(n){if(planet.opened)wait(n>0?'Adding detail':'')},
  stored(s,level){if(Math.abs(s-share)>.002||s===1&&share!==1){share=s;down=level;keeping()}},
  found(){wait('Opening planet '+seed)},
- planet(m){facts(m.summary);stock(m.deposits,m.types);keeping();draw()},
+ planet(m){radiusKm=m.summary.radius;facts(m.summary);stock(m.deposits,m.types);keeping();draw()},
  people:peopled,
  fail(t){fail('No planet: '+t)}
 });
@@ -258,7 +262,22 @@ function improve(){
  finer=true;const mine=seed;
  planet.replace(asked(5),hands()).then(ok=>{if(ok)background('This is the finest map.');else if(mine===seed)finer=false},()=>{finer=false;background('The finest map did not fit on this device.')});
 }
-function make(){
+// What follows from the causes is worked out at once, before any planet is made.
+const causes=new Worker('worker.js'),asks=new Map();let asking=0;
+causes.onmessage=({data})=>{asks.get(data.id)?.(data);asks.delete(data.id)};
+async function follow(){
+ const id=++asking,f=await new Promise(yes=>{asks.set(id,yes);causes.postMessage({id,job:'follow',spec:spec(3)})});
+ if(id!==asking)return null;
+ $('cannot').textContent=f.error?(f.error.includes('\n  - ')?f.error.split('\n  - ').slice(1):[f.error]).map(t=>plain(t)+'.').join(' '):'';
+ const made=(set.moon>0)+(set.moon2>0),days=h=>h<48?num(h,1)+' hours':num(h/24,1)+' Earth days',share=(v,n=0)=>num(v*100,n)+'% of Earth';
+ $('follows').replaceChildren(...f.error?[]:[['Size',num(f.radius)+' km radius'],['Gravity',share(f.gravity/9.81)],['Thickness of the air',share(f.air)],['Length of the day',days(f.day)],['Length of the year',num(f.year)+' Earth days'],['Sunlight',share(f.light)],
+  ...f.moons.flatMap((m,i)=>{const n=f.moons.length>1?['Nearer moon','Farther moon'][i]:'Moon';return[[n,num(m.away/1e3)+',000 km away'],[n+' goes round in',num(m.month,1)+' days']]}),...f.moons.length<made?[['Moons lost',f.moons.length?'Two met and became one':'None is left']]:[]]
+  .flatMap(([a,b])=>[['dt',a],['dd',b]]).map(([t,x])=>{const e=document.createElement(t);e.textContent=x;return e}));
+ return f.error?null:f;
+}
+async function make(){
+ const f=await follow();if(!f)return;
+ radiusKm=f.radius;
  share=0;down=-1;finer=false;localAt=null;local=[];$('seed').value=seed;background('');wait('Making planet '+seed);
  cities=[];zones=[];ores={};picked=null;tell();draw();
  planet?.show(asked(4),looks(),hands()).then(improve);
@@ -292,9 +311,10 @@ const roll=()=>plant(1+crypto.getRandomValues(new Uint32Array(1))[0]%999999);
 $('random').addEventListener('click',roll);
 $('seedform').addEventListener('submit',e=>{e.preventDefault();const v=$('seed').value.trim();if(/^[0-9]{1,15}$/.test(v))plant(Number(v));else $('seed').focus()});
 $('recent').addEventListener('click',e=>{const b=e.target.closest('button');if(b)plant(+b.dataset.seed)});
-$('dials').innerHTML=dials.map(d=>`<label class="dial" for="d-${d.id}"><span>${d.name}<b id="v-${d.id}"></b></span><input type="range" id="d-${d.id}" min="${d.min}" max="${d.max}" step="${d.step}"></label>`).join('');
-const dial=()=>{for(const d of dials){$('d-'+d.id).value=set[d.id];$('v-'+d.id).textContent=d.show(set[d.id])}};
-$('dials').addEventListener('input',e=>{const d=dials.find(d=>'d-'+d.id===e.target.id);set[d.id]=+e.target.value;$('v-'+d.id).textContent=d.show(set[d.id])});
+for(const by of['cause','rest'])$('by-'+by).innerHTML=dials.filter(d=>d.by===by).map(d=>`<label class="dial" for="d-${d.id}"><span>${d.name}<b id="v-${d.id}"></b></span><input type="range" id="d-${d.id}" min="${d.min}" max="${d.max}" step="${d.step}"></label>`).join('');
+const dial=()=>{for(const d of dials){$('d-'+d.id).value=set[d.id];$('v-'+d.id).textContent=d.show(set[d.id])}only()};
+const only=()=>{$('d-moon2km').parentElement.hidden=!set.moon2};
+$('dials').addEventListener('input',e=>{const d=dials.find(d=>'d-'+d.id===e.target.id);set[d.id]=+e.target.value;$('v-'+d.id).textContent=d.show(set[d.id]);only();follow()});
 $('dials').addEventListener('change',make);
 const pick=()=>$('finest').setAttribute('aria-pressed',finest);pick();
 $('finest').addEventListener('click',()=>{finest=!finest;pick();if(finest)improve();else if(finer){planet.cancel();make()}});
@@ -305,7 +325,7 @@ function menu(){
 }
 $('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];menu();$(b.id).focus();paint()});
 window.claude?.hot?.snapshot(()=>({seed,set,layer,recent,chosen,period,magic}));
-const start=d=>{if(d&&d.seed){set={...set,...d.set};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[];period=d.period??period;magic=!!d.magic;if(absent(layers[layer]?.id))layer=0;$('extras').open=!!(period||magic)}dial();ages();spells();menu();if(d&&d.seed)plant(d.seed);else roll()};
+const start=d=>{if(d&&d.seed){set={...set,...Object.fromEntries(Object.entries(d.set||{}).filter(([k])=>k in set))};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[];period=d.period??period;magic=!!d.magic;if(absent(layers[layer]?.id))layer=0;$('extras').open=!!(period||magic)}dial();ages();spells();menu();if(d&&d.seed)plant(d.seed);else roll()};
 const clampLat=v=>Math.max(-1.55,Math.min(1.55,v));
 const turn=(x,y)=>{lon=(lon-x)%(2*Math.PI);lat=clampLat(lat+y);draw()};
 const touch=new Map();let gap=0,moved=0;
