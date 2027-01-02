@@ -14,6 +14,7 @@
 
 #include "worldgen/generator.h"
 #include "worldgen/habitation.h"
+#include "worldgen/hexagons.h"
 #include "worldgen/magic.h"
 #include "worldgen/map_image.h"
 #include "worldgen/network.h"
@@ -463,6 +464,66 @@ const uint8_t* wg_tile(const char* layer, uint32_t face, uint32_t level, uint32_
     } catch (const std::exception& e) {
         g_text = e.what();
         return nullptr;
+    }
+}
+
+// The sides of hexagons around a place, for any planet: how many pieces there are. Seven
+// numbers for each, at wg_hexagons(): both ends, and 1 between two of the next larger ones.
+static std::vector<double> g_hexagons;
+uint32_t wg_hexagon_lines(double latitude_deg, double longitude_deg, double reach_deg,
+                          int resolution) {
+    try {
+        const worldgen::HexagonLines lines =
+            worldgen::hexagon_lines(latitude_deg, longitude_deg, reach_deg, resolution);
+        g_hexagons.clear();
+        for (std::size_t k = 0; k < lines.between_sets.size(); ++k) {
+            for (std::size_t i = 0; i < 6; ++i)
+                g_hexagons.push_back(lines.ends[6 * k + i]);
+            g_hexagons.push_back(lines.between_sets[k]);
+        }
+        return static_cast<uint32_t>(lines.between_sets.size());
+    } catch (const std::exception& e) {
+        g_text = e.what();
+        return 0;
+    }
+}
+const double* wg_hexagons() {
+    return g_hexagons.data();
+}
+
+// The hexagon that holds a place, and what is in it on the kept planet, as JSON in wg_text().
+int wg_hexagon(double latitude_deg, double longitude_deg, int resolution) {
+    try {
+        const worldgen::Hexagon h = worldgen::look_at_hexagon(
+            g_terrain.value(), worldgen::hexagon_at(latitude_deg, longitude_deg, resolution));
+        std::ostringstream out;
+        out.precision(10);
+        out << "{\"name\":\"" << worldgen::hexagon_name(h.cell) << "\",\"level\":" << h.resolution
+            << ",\"pentagon\":" << (h.pentagon ? "true" : "false") << ",\"lat\":" << h.latitude_deg
+            << ",\"lon\":" << h.longitude_deg << ",\"area\":" << h.area_km2
+            << ",\"land\":" << h.land << ",\"lowest\":" << h.lowest_m << ",\"mean\":" << h.mean_m
+            << ",\"highest\":" << h.highest_m << ",\"warmth\":" << h.temperature_c
+            << ",\"rain\":" << h.precipitation_mm << ",\"climate\":" << static_cast<int>(h.climate)
+            << ",\"rock\":" << static_cast<int>(h.rock) << ",\"river\":" << h.river_m3s
+            << ",\"deposits\":[";
+        const char* mark = "";
+        for (const uint32_t k : h.deposits) {
+            const worldgen::DepositType& type = g_atlas.deposit_types[g_atlas.deposits.type[k]];
+            out << mark << '"' << type.commodity << '"';
+            mark = ",";
+        }
+        out << "],\"outline\":[";
+        mark = "";
+        for (const double v : worldgen::hexagon_outline(h.cell)) {
+            out << mark << v;
+            mark = ",";
+        }
+        out << "]}";
+        g_text = out.str();
+        return 1;
+    } catch (const std::exception& e) {
+        g_text = e.what();
+        return 0;
     }
 }
 

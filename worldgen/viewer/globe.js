@@ -400,6 +400,11 @@ function globe(canvas, store, tell) {
       plan();
     },
     // Villages, mines and towns around a place.
+    // What is in a hexagon of the planet.
+    hexagon(place, then) {
+      const mine = planet, w = drawers.find(w => w.open && w.free && !w.broken) || drawers.find(w => w.open && !w.broken);
+      w?.ask('hexagon', place).then(r => { if (planet === mine) then(r.found) }, e => console.error(e));
+    },
     nearby(place, then) { placing = {place, then}; plan() },
     resume: plan
   };

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Generated planets</title>
-<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, mass, suns, distance and moons, and turn the new planet on a large 3D globe. Zooms smoothly from the whole planet to 1 km and keeps finished planets in the browser, with forests, deserts, snow, winding rivers, deltas, fjords, canyons, meteor craters, height, temperature, rain, rock, plates and mineral deposits. Optional layers add people with towns and roads, by time period, and magic. Dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
+<meta name="claude:search" content="A planet generator that runs in the browser. Type a seed or roll a random one, set land share, plates, mass, suns, distance and moons, and turn the new planet on a large 3D globe. Zooms smoothly from the whole planet to 1 km and keeps finished planets in the browser, with forests, deserts, snow, winding rivers, deltas, fjords, canyons, meteor craters, height, temperature, rain, rock, plates and mineral deposits. Optional layers add people with towns and roads, by time period, and magic. A hexagon grid that splits into finer cells on zooming in, and tells what is in each cell. Dark blue atlas look. Also: world generator, random planet map, plate tectonics viewer.">
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;min-width:0}
@@ -13,7 +13,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor
 canvas:active{cursor:grabbing}
 #marks{pointer-events:none}
 #found{position:absolute;left:12px;right:12px;bottom:12px;max-width:420px;margin:0 auto;padding:12px 16px;border-radius:6px;background:#fff;color:#0a2540}
-#found b{display:block}
+#found b,#found small{display:block}
 #stage:has(#found:not([hidden])) #wait{bottom:auto;top:14px;padding:0 72px 0 130px}
 #ores{display:flex;flex-wrap:wrap;gap:6px}
 #ores button{display:flex;align-items:center;gap:8px}
@@ -29,6 +29,7 @@ canvas:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid 
 #bar{display:block;height:6px;border:2px solid #fff;border-top:0}
 #zoom{position:absolute;right:12px;top:12px;display:grid;gap:6px}
 #zoom button{width:48px;min-height:48px;font-size:24px;line-height:1;padding:0}
+#hexes{display:grid;place-items:center}
 #reset,#finest,#clear{width:100%;margin-top:6px}
 aside{padding:28px 24px 32px;background:#0d2f52}
 h1{font-weight:300;font-size:38px;line-height:1.05;margin:0 0 18px}
@@ -57,7 +58,7 @@ dd{margin:0;font-weight:600;text-align:right}
 @media(max-width:640px){main{display:block}#stage{height:52vh;height:52dvh;position:relative}h1{display:none}aside{padding:16px 16px 32px}}
 </style></head><body>
 <main>
-<div id="stage"><canvas id="globe" tabindex="0" role="img" aria-label="Globe. Drag or use the arrow keys to turn it, plus and minus to zoom."></canvas><canvas id="marks" aria-hidden="true"></canvas><div id="found" role="status" hidden></div><div id="bars" aria-hidden="true"><span id="barkm"></span><i id="bar"></i></div><div id="zoom"><button id="in" type="button" aria-label="Zoom in">+</button><button id="out" type="button" aria-label="Zoom out">&minus;</button></div><div id="wait" role="status">Making a planet</div></div>
+<div id="stage"><canvas id="globe" tabindex="0" role="img" aria-label="Globe. Drag or use the arrow keys to turn it, plus and minus to zoom."></canvas><canvas id="marks" aria-hidden="true"></canvas><div id="found" role="status" hidden></div><div id="bars" aria-hidden="true"><span id="barkm"></span><i id="bar"></i></div><div id="zoom"><button id="in" type="button" aria-label="Zoom in">+</button><button id="out" type="button" aria-label="Zoom out">&minus;</button><button id="hexes" type="button" aria-label="Hexagon grid" title="Hexagon grid" aria-pressed="false"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/></svg></button></div><div id="wait" role="status">Making a planet</div></div>
 <aside>
 <h1>Planet generator</h1>
 <form id="seedform"><label for="seed">Seed</label><input id="seed" inputmode="numeric" autocomplete="off" maxlength="15" pattern="[0-9]{1,15}" title="A whole number, up to 15 digits"><button id="make">Make</button><button id="random" type="button">Random planet</button></form>
@@ -169,12 +170,75 @@ function label(f,r,W,H,taken){
   shown.push({x:x+8+w/2,y,wide:w/2,size:6,place:c});
  }
 }
+// Hexagons that split as the view comes nearer. Their sides are worked out for a wider piece
+// than is in view, by the worker that knows the grid, and only drawn here.
+const sideOf=n=>1281.256/6371.007/7**(n/2),finestHex=15; // radii of the planet, in the mean
+let hexes=false,hexSize=0,mesh=null,before=null,hexAsked=false,hexAt=0;
+const asin=v=>Math.asin(Math.min(1,v))*180/Math.PI;
+function sizeNow(r){
+ // A size stays until the next fits better, so that small moves do not make it flicker.
+ const side=sideOf(hexSize)*r;if(side>=28&&side<=86)return hexSize;
+ let n=0;while(n<finestHex&&sideOf(n+1)*r>=31)n++;return n;
+}
+function lines(f,r,W,H){
+ if(!hexes)return;
+ hexSize=sizeNow(r);const reach=asin(Math.hypot(W,H)/2/r),la=lat*180/Math.PI,lo=lon*180/Math.PI;
+ const off=mesh&&Math.acos(Math.min(1,f[0][0]*mesh.up[0]+f[0][1]*mesh.up[1]+f[0][2]*mesh.up[2]))*180/Math.PI;
+ if(!hexAsked&&(!mesh||mesh.size!==hexSize||mesh.reach<180&&off+reach*1.1>mesh.reach)){
+  const want={lat:la,lon:lo,reach:reach>35?180:reach*1.7,size:hexSize},up=f[0];hexAsked=true;
+  ask('hexagons',want).then(({lines,error})=>{hexAsked=false;if(error)return console.error(error);
+   if(mesh&&mesh.size!==want.size){before=mesh;hexAt=performance.now()}
+   mesh={...want,up,lines};planet?.touch()});
+ }
+ const age=calm||!before?1:Math.min(1,(performance.now()-hexAt)/250);
+ if(age>=1)before=null;else{strokes(before,f,r,W,H,1-age);planet.touch()}
+ if(mesh)strokes(mesh,f,r,W,H,age);
+ const h=picked?.hex;
+ if(h){
+  pen.beginPath();let begun=false,whole=true;const o=h.outline;
+  for(let i=0;i<o.length;i+=3){if(o[i]*f[0][0]+o[i+1]*f[0][1]+o[i+2]*f[0][2]<0){whole=false;continue}
+   const x=W/2+r*(o[i]*f[1][0]+o[i+1]*f[1][1]),y=H/2-r*(o[i]*f[2][0]+o[i+1]*f[2][1]+o[i+2]*f[2][2]);
+   if(begun)pen.lineTo(x,y);else pen.moveTo(x,y);begun=true}
+  if(whole)pen.closePath();pen.fillStyle='#ffffff2e';pen.fill();pen.lineJoin='round';pen.lineWidth=6;pen.strokeStyle='#0a2540aa';pen.stroke();pen.lineWidth=3.5;pen.strokeStyle='#ff5c8a';pen.stroke();
+ }
+}
+function strokes({lines:l},f,r,W,H,shown){
+ const[u,e,n]=f,thin=new Path2D(),thick=new Path2D();
+ for(let i=0;i<l.length;i+=7){
+  const a=l[i],b=l[i+1],c=l[i+2],p=l[i+3],q=l[i+4],s=l[i+5];
+  if(a*u[0]+b*u[1]+c*u[2]<0||p*u[0]+q*u[1]+s*u[2]<0)continue;
+  const x=W/2+r*(a*e[0]+b*e[1]),y=H/2-r*(a*n[0]+b*n[1]+c*n[2]),v=W/2+r*(p*e[0]+q*e[1]),w=H/2-r*(p*n[0]+q*n[1]+s*n[2]);
+  if(x<0&&v<0||y<0&&w<0||x>W&&v>W||y>H&&w>H)continue;
+  const path=l[i+6]?thick:thin;path.moveTo(x,y);path.lineTo(v,w);
+ }
+ pen.globalAlpha=shown;pen.lineCap='round';
+ for(const[path,width,color]of[[thin,2.6,'#0a254055'],[thin,1.1,'#ffffffb8'],[thick,4.6,'#0a254088'],[thick,2.4,'#ffd65a']]){pen.lineWidth=width;pen.strokeStyle=color;pen.stroke(path)}
+ pen.globalAlpha=1;
+}
+// What is in the hexagon at a point of the picture.
+function hexagon(at){
+ const here=under(at);if(!here||!planet?.opened)return;
+ const was=picked?.hex?.name,mine=picked={reading:true};
+ planet.hexagon({lat:here[0]*180/Math.PI,lon:here[1]*180/Math.PI,size:hexSize},h=>{if(picked!==mine)return;picked=h.name===was?null:{hex:h};tell();planet.touch()});
+}
+const extent=v=>num(v,v<1?4:v<100?2:0)+' km²';
+function aboutHexagon(h){
+ const name=(id,i)=>layers.find(l=>l.id===id).key[i][1].split(':')[0],heights=`${num(h.lowest)} to ${num(h.highest)} m`,all=[];
+ if(h.land===0)all.push(h.climate||h.highest>0?`Water. The bottom lies at ${heights}.`:`Sea, ${num(-h.mean)} m deep in the mean.`);
+ else all.push(`${h.land<.995?num(Math.max(1,h.land*100))+'% land':'Land'}, ${heights} high and ${num(h.mean)} m in the mean.`);
+ if(h.climate)all.push(name('climate',h.climate-1)+'.');
+ all.push(`${num(h.warmth,1)} °C and ${num(h.rain)} mm of rain a year.`,`Rock: ${h.rock?name('rocks',h.rock-1).toLowerCase():'sea floor'}.`);
+ if(h.river>=.01)all.push(`Largest ${h.river>=2?'river':'stream'}: ${num(h.river,h.river<10?2:0)} m³/s.`);
+ if(h.deposits.length){const many={};for(const d of h.deposits)many[d]=(many[d]||0)+1;const list=Object.entries(many).sort((a,b)=>b[1]-a[1]),rest=list.length-5;all.push('Deposits: '+list.slice(0,rest>1?5:6).map(([d,n])=>plain(d).toLowerCase()+(n>1?' ('+n+')':'')).join(', ')+(rest>1?' and '+rest+' other kinds':'')+'.')}
+ return all.join(' ');
+}
 const marks=$('marks'),pen=marks.getContext('2d');
 function mark(){
  const d=Math.min(devicePixelRatio||1,2),W=cv.clientWidth,H=cv.clientHeight,w=Math.round(W*d),h=Math.round(H*d);
  if(marks.width!==w||marks.height!==h){marks.width=w;marks.height=h}
  pen.setTransform(d,0,0,d,0,0);pen.clearRect(0,0,W,H);shown=[];
- const f=frame(lat,lon),r=globeRadius(),most=Math.round(500/Math.max(1,chosen.length));
+ const f=frame(lat,lon),r=globeRadius();lines(f,r,W,H);
+ const most=Math.round(500/Math.max(1,chosen.length));
  for(const o of chosen){
   let n=0;const l=ores[o]||[];pen.fillStyle=ink[o]||'#8fd3ff';pen.strokeStyle='#0a2540';
   for(let i=0;i<l.length&&n<most;i++){
@@ -187,7 +251,7 @@ function mark(){
  shown.sort((a,b)=>b.size-a.size);
  for(const s of shown){pen.beginPath();pen.arc(s.x,s.y,s.size+1.2,0,7);pen.fillStyle=s.o==='coal'?'#fff':'#0a2540';pen.fill();pen.beginPath();pen.arc(s.x,s.y,s.size,0,7);pen.fillStyle=ink[s.o]||'#8fd3ff';pen.fill();
   if(s.d===picked){pen.beginPath();pen.arc(s.x,s.y,s.size+6,0,7);pen.lineWidth=3;pen.strokeStyle='#ff5c8a';pen.stroke()}}
- const taken=[[0,0,110,44],[W-64,0,W,120]];
+ const taken=[[0,0,110,44],[W-64,0,W,174]];
  if(layers[layer].id==='magic'||zoom>6)omens(f,r,W,H,taken);
  label(f,r,W,H,taken);
 }
@@ -197,7 +261,15 @@ function visit(c){picked=c;const wide=width(c);fly(c.la,c.lo,closest()/wide);tel
 const go=c=>{const b=document.createElement('button');b.type='button';b.textContent=c.kind===3&&!c.what?'Go to '+c.name:'Go there';b.addEventListener('click',()=>visit(c));return b};
 function tell(){
  const e=$('found'),d=picked;e.hidden=!d;if(!d)return;
+ if(d.reading){e.textContent='Reading this hexagon';return}
  const b=document.createElement('b');
+ if(d.hex){
+  const h=d.hex,more=document.createElement('button'),id=document.createElement('small');b.textContent=(h.pentagon?'Pentagon':'Hexagon')+' of '+extent(h.area);
+  id.textContent=`H3 cell ${h.name}, size ${h.level} of ${finestHex}`;more.type='button';more.textContent=h.pentagon?'Split it into six':'Split it into seven';
+  // As near as shows the next smaller ones in the middle of their range.
+  const wide=zoom*50/(sideOf(h.level+1)*globeRadius());
+  more.addEventListener('click',()=>fly(h.lat*Math.PI/180,h.lon*Math.PI/180,wide));
+  e.replaceChildren(b,aboutHexagon(h)+' ',id,...(h.level<finestHex&&wide<=closest()&&zoom<wide*.8?[more]:[]));return}
  if(d.what){const says=(v,more,less)=>v===1?'':` ${v>1?more:less}`;b.textContent=d.what+' at '+d.name;e.replaceChildren(b,`About ${num(2*d.km)} km across.`+(d.food===0?' Nothing grows here, so nobody farms it.':says(d.food,'Harvests are richer here.','Harvests are poorer here.'))+says(d.effort,'Travel is harder, so roads go round where they can.','Travel is easier.')+' ',...(zoom*d.km<closest()*.15?[go(d)]:[]));return}
  if(d.people){b.textContent=d.name;e.replaceChildren(b,['Village','Market town','Mining town','City'][d.kind]+' of '+heads(d.people)+' people. ',...(zoom*200<closest()?[go(d)]:[]));return}
  b.textContent=d.k.name;
@@ -262,12 +334,15 @@ function improve(){
  finer=true;const mine=seed;
  planet.replace(asked(5),hands()).then(ok=>{if(ok)background('This is the finest map.');else if(mine===seed)finer=false},()=>{finer=false;background('The finest map did not fit on this device.')});
 }
-// What follows from the causes is worked out at once, before any planet is made.
+// What follows from the causes is worked out at once, before any planet is made. The same
+// worker knows the grid of hexagons, which needs no planet either.
 const causes=new Worker('worker.js'),asks=new Map();let asking=0;
 causes.onmessage=({data})=>{asks.get(data.id)?.(data);asks.delete(data.id)};
+const ask=(job,what)=>new Promise(yes=>{const id=++asking;asks.set(id,yes);causes.postMessage({...what,id,job})});
+let latest=0;
 async function follow(){
- const id=++asking,f=await new Promise(yes=>{asks.set(id,yes);causes.postMessage({id,job:'follow',spec:spec(3)})});
- if(id!==asking)return null;
+ const mine=++latest,f=await ask('follow',{spec:spec(3)});
+ if(mine!==latest)return null;
  $('cannot').textContent=f.error?(f.error.includes('\n  - ')?f.error.split('\n  - ').slice(1):[f.error]).map(t=>plain(t)+'.').join(' '):'';
  const made=(set.moon>0)+(set.moon2>0),days=h=>h<48?num(h,1)+' hours':num(h/24,1)+' Earth days',share=(v,n=0)=>num(v*100,n)+'% of Earth';
  $('follows').replaceChildren(...f.error?[]:[['Size',num(f.radius)+' km radius'],['Gravity',share(f.gravity/9.81)],['Thickness of the air',share(f.air)],['Length of the day',days(f.day)],['Length of the year',num(f.year)+' Earth days'],['Sunlight',share(f.light)],
@@ -321,11 +396,13 @@ $('finest').addEventListener('click',()=>{finest=!finest;pick();if(finest)improv
 $('reset').addEventListener('click',()=>{for(const d of dials)set[d.id]=d.earth;dial();make()});
 function menu(){
  $('layers').innerHTML=layers.map((l,i)=>absent(l.id)?'':`<button type="button" id="layer-${i}" aria-pressed="${i===layer}">${l.name}</button>`).join('');
- $('key').innerHTML=layers[layer].key.map(k=>`<div><i style="background:${k[0]}"></i>${k[1]}</div>`).join('');
+ $('key').innerHTML=layers[layer].key.map(k=>`<div><i style="background:${k[0]}"></i>${k[1]}</div>`).join('')+(hexes?'<div><i style="background:#fff"></i>Hexagons. Tap one to read what is in it</div><div><i style="background:#ffd65a"></i>The next larger ones, each split into seven</div>':'');
 }
+const net=()=>$('hexes').setAttribute('aria-pressed',hexes);
+$('hexes').addEventListener('click',()=>{hexes=!hexes;if(!hexes&&(picked?.hex||picked?.reading)){picked=null;tell()}mesh=before=null;net();menu();planet?.touch()});
 $('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];menu();$(b.id).focus();paint()});
-window.claude?.hot?.snapshot(()=>({seed,set,layer,recent,chosen,period,magic}));
-const start=d=>{if(d&&d.seed){set={...set,...Object.fromEntries(Object.entries(d.set||{}).filter(([k])=>k in set))};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[];period=d.period??period;magic=!!d.magic;if(absent(layers[layer]?.id))layer=0;$('extras').open=!!(period||magic)}dial();ages();spells();menu();if(d&&d.seed)plant(d.seed);else roll()};
+window.claude?.hot?.snapshot(()=>({seed,set,layer,recent,chosen,period,magic,hexes}));
+const start=d=>{if(d&&d.seed){set={...set,...Object.fromEntries(Object.entries(d.set||{}).filter(([k])=>k in set))};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[];period=d.period??period;magic=!!d.magic;hexes=!!d.hexes;net();if(absent(layers[layer]?.id))layer=0;$('extras').open=!!(period||magic)}dial();ages();spells();menu();if(d&&d.seed)plant(d.seed);else roll()};
 const clampLat=v=>Math.max(-1.55,Math.min(1.55,v));
 const turn=(x,y)=>{lon=(lon-x)%(2*Math.PI);lat=clampLat(lat+y);draw()};
 const touch=new Map();let gap=0,moved=0;
@@ -380,7 +457,7 @@ cv.addEventListener('pointermove',e=>{const was=touch.get(e.pointerId);if(!was)r
 let moveAt=0;
 // A tap picks the nearest deposit, if one is close.
 cv.addEventListener('pointerup',e=>{if(moved>8)return;const b=cv.getBoundingClientRect(),far=s=>Math.hypot(Math.max(0,Math.abs(s.x-e.clientX+b.left)-(s.wide||0)),s.y-e.clientY+b.top);
- let best=null;for(const s of shown)if(far(s)<24&&(!best||far(s)<far(best)))best=s;picked=best&&(best.d||best.place);tell();mark()});
+ let best=null;for(const s of shown)if(far(s)<24&&(!best||far(s)<far(best)))best=s;if(!best&&hexes)return hexagon([e.clientX-b.left,e.clientY-b.top]),tell();picked=best&&(best.d||best.place);tell();mark()});
 for(const t of['pointerup','pointercancel'])cv.addEventListener(t,e=>{touch.delete(e.pointerId);gap=0;if(calm||e.timeStamp-moveAt>60)speed=[0,0];if(!touch.size)go_on()});
 cv.addEventListener('wheel',e=>{e.preventDefault();const b=cv.getBoundingClientRect();setZoom((goal||zoom)*Math.exp(-Math.max(-300,Math.min(300,e.deltaY*(e.deltaMode?30:1)))*.002),[e.clientX-b.left,e.clientY-b.top])},{passive:false});
 cv.addEventListener('keydown',e=>{const s=.12/zoom,k={ArrowLeft:()=>turn(s,0),ArrowRight:()=>turn(-s,0),ArrowUp:()=>turn(0,s),ArrowDown:()=>turn(0,-s),'+':()=>setZoom((goal||zoom)*1.3),'=':()=>setZoom((goal||zoom)*1.3),'-':()=>setZoom((goal||zoom)/1.3)}[e.key];

@@ -23,7 +23,7 @@ wait
 em++ $flags "$out"/obj/*.o -o "$out/generator.js" \
     -sSINGLE_FILE=1 -sMODULARIZE=1 -sEXPORT_NAME=createGenerator -sENVIRONMENT=worker,node \
     -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=1MB \
-    -sEXPORTED_FUNCTIONS=_wg_generate,_wg_follow,_wg_text,_wg_map,_wg_tile,_wg_land,_wg_save,_wg_open,_wg_save_people,_wg_people_bytes,_wg_open_people,_wg_deposits,_wg_deposit_types,_wg_settle,_wg_places,_wg_enchant -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8,FS -sFORCE_FILESYSTEM=1
+    -sEXPORTED_FUNCTIONS=_wg_generate,_wg_follow,_wg_text,_wg_map,_wg_tile,_wg_land,_wg_save,_wg_open,_wg_save_people,_wg_people_bytes,_wg_open_people,_wg_deposits,_wg_deposit_types,_wg_settle,_wg_places,_wg_hexagon_lines,_wg_hexagons,_wg_hexagon,_wg_enchant -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8,FS -sFORCE_FILESYSTEM=1
 rm -r "$out/obj"
 cp "$here/worker.js" "$here/store.js" "$here/globe.js" "$out/"
 # Stored planets and tiles are only good for the program that made them.

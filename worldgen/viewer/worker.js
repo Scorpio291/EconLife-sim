@@ -93,6 +93,16 @@ const jobs = {
   },
   inhabit,
   tile,
+  // Sides of hexagons around a place. Needs no planet.
+  hexagons({lat, lon, reach, size}) {
+    const count = run('wg_hexagon_lines', ['number', 'number', 'number', 'number'], [lat, lon, reach, size]), from = run('wg_hexagons') / 8;
+    return {lines: new Float64Array(g.HEAPU8.buffer).slice(from, from + 7 * count)};
+  },
+  // What is in the one that holds a place.
+  hexagon({lat, lon, size}) {
+    must(run('wg_hexagon', ['number', 'number', 'number'], [lat, lon, size]));
+    return {found: JSON.parse(text())};
+  },
   places({lat, lon, half}) {
     return {list: JSON.parse(run('wg_places', ['number', 'number', 'number'], [lat, lon, half], 'string'))};
   }
