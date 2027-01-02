@@ -360,6 +360,25 @@ That is set below the Roman empire's, about 103,000 km for 55 million people in 
 the world built less. The lengths of other periods, and all of the building costs in
 `src/ways.cpp`, are round typical values without a source that was looked up.
 
+## Hexagons
+
+For games that are played on hexagons, `include/worldgen/hexagons.h` lays H3's grid over a
+planet. There are sixteen sizes, from sides of about 1,300 km to less than a metre, and each
+hexagon splits into seven of the next size. Twelve of every size are pentagons and split into
+six, as no ball can be covered by hexagons alone.
+
+`look_at_hexagon(terrain, cell)` tells what is in one of any size: its share of land, heights,
+warmth, rain, climate, rock, largest river and deposits. It reads the ground at some 340 places
+all over the hexagon, so the finer it is, the finer what it sees. `hexagon_lines` gives the sides
+to draw, each once, and the largest size of hexagons that each of them parts.
+
+Seven small hexagons do not make a large one with straight sides: some of their corners stick out
+and some fall short. So a hexagon here is the ground of all the small ones in it, its sides are
+crinkled as theirs are, and its corners stay where they are. A line that has come into view lies
+still however near the view comes, smaller hexagons only appear between the lines, and a place is
+never in a small hexagon and outside the large one that it came from. `hexagon_lines` and
+`hexagon_outline` take how many splits `finer` to look; 0 gives straight sides.
+
 ## Magic fields and anomalous zones
 
 Optional, and off unless a game asks for it. `enchant(atlas, rules)`
@@ -412,6 +431,9 @@ The finest tiles are 0.6 m a pixel. They are made only around where someone look
 because a whole planet of them would be about a thousand million million pixels. The
 four most recently used planets are kept (two on phones), and a planet made by another
 build of the generator is dropped. Any other program can keep tiles the same way.
+
+The hexagon button lays the grid over any map. Its size follows the zoom, and a tap on a hexagon
+shows what is in it. The button beneath splits it.
 
 ## Settings
 

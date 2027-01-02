@@ -49,6 +49,7 @@ add_library(worldgen STATIC
     src/random.cpp
     src/relief.cpp
     src/gorges.cpp
+    src/hexagons.cpp
     src/ice.cpp
     src/rivers.cpp
     src/seasons.cpp
@@ -87,6 +88,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/gorge_test.cpp
         tests/crater_test.cpp
         tests/delta_test.cpp
+        tests/hexagon_test.cpp
         tests/ice_test.cpp
         tests/habitation_test.cpp
         tests/magic_test.cpp
@@ -96,7 +98,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/spec_test.cpp
         tests/terrain_test.cpp
     )
-    target_link_libraries(worldgen_tests PRIVATE Catch2::Catch2WithMain worldgen)
+    target_link_libraries(worldgen_tests PRIVATE Catch2::Catch2WithMain worldgen h3)
     # earth_test.cpp runs single stages.
     target_include_directories(worldgen_tests PRIVATE src)
     target_compile_definitions(worldgen_tests PRIVATE

@@ -24,7 +24,7 @@ function direction(face, s, t) {
 // `tell` receives what happens: frame(), busy(tiles missing), stored(share, the level that is
 // done), found(), planet(about), people(people, zones), fail(text).
 function globe(canvas, store, tell) {
-  const gl = canvas.getContext('webgl2', {antialias: true, alpha: true, premultipliedAlpha: true});
+  const gl = canvas.getContext('webgl2', {antialias: true, stencil: true, alpha: true, premultipliedAlpha: true});
   if (!gl) return null;
 
   const program = (vertex, fragment) => {
@@ -57,12 +57,27 @@ function globe(canvas, store, tell) {
   in vec2 at;uniform vec3 part;uniform float shown;uniform sampler2D map;
   void main(){vec2 q=(gl_FragCoord.xy-.5*size)/radius;
    color=vec4(lit(texture(map,part.xy+at*part.z).rgb,q,min(1.,length(q))),1.)*shown;}`);
+  // Lines of hexagons: a bar for each piece, `wide` pixels across and rounded off by half of
+  // that, in the ink of the largest size that it parts.
+  const line = program(`in vec2 q;in vec3 a;in vec3 b;in float s;out vec4 inked;
+  uniform vec3 up,east,north,middle;uniform vec2 size;uniform float radius,wide[16];uniform vec4 ink[16];
+  vec3 seen(vec3 v){return middle+vec3(radius*dot(v,east),radius*dot(v,north),dot(v,up));}
+  void main(){int n=int(s);vec3 from=seen(a),to=seen(b);vec2 way=to.xy-from.xy;float far=length(way);
+   way=far>0.?way/far:vec2(1.,0.);vec2 at=mix(from.xy,to.xy,q.x)+.5*wide[n]*(way*(2.*q.x-1.)+vec2(-way.y,way.x)*q.y);
+   inked=ink[n];gl_Position=min(from.z,to.z)<0.||inked.a<=0.?vec4(2.,2.,2.,1.):vec4(2.*at/size,0.,1.);}`, `in vec4 inked;out vec4 color;void main(){color=vec4(inked.rgb*inked.a,inked.a);}`);
+  const lineShape = gl.createVertexArray(), pieces = gl.createBuffer();
   const ballShape = gl.createVertexArray(), sheetShape = gl.createVertexArray(), corners = gl.createBuffer(), order = gl.createBuffer();
   const attribute = (p, name, stride, offset) => { const a = gl.getAttribLocation(p, name); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, stride, offset) };
   gl.bindVertexArray(ballShape);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   attribute(ball.p, 'p', 0, 0);
+  gl.bindVertexArray(lineShape);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  attribute(line.p, 'q', 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, pieces);
+  for (const [name, many, offset] of [['a', 3, 0], ['b', 3, 12], ['s', 1, 24]]) { const a = gl.getAttribLocation(line.p, name); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, many, gl.FLOAT, false, 28, offset); gl.vertexAttribDivisor(a, 1) }
   gl.bindVertexArray(sheetShape);
   gl.bindBuffer(gl.ARRAY_BUFFER, corners);
   attribute(sheet.p, 'p', 16, 0);
@@ -87,6 +102,37 @@ function globe(canvas, store, tell) {
   const nameOf = (l, f, n, x, y) => l + '|' + n + '|' + f + '|' + x + '|' + y;
 
   // ---- Drawing ----
+
+  // Lines never move: a size of hexagons only fades in as it comes to fit the view, and its
+  // lines grow wider and yellow as the next one does.
+  let net = null;
+  const shade = new Float32Array(16); // of every size, 0 to 1
+  function drawLines(radius, d, f, w, h, ms) {
+    const wide = [new Float32Array(16), new Float32Array(16)], ink = [new Float32Array(64), new Float32Array(64)];
+    let more = false;
+    for (let n = 0; n < 16; n++) {
+      const {shown, large} = net.look(n), want = n <= net.size ? shown : 0, left = want - shade[n], most = net.calm ? 1 : ms / 200;
+      if (Math.abs(left) > most) { shade[n] += Math.sign(left) * most; more = true } else shade[n] = want;
+      const mix = (a, b) => a + (b - a) * large;
+      wide[0][n] = mix(2.6, 4.6) * d; wide[1][n] = mix(1.1, 2.4) * d;
+      ink[0].set([.04, .145, .25, mix(.33, .53) * shade[n]], 4 * n);
+      ink[1].set([1, mix(1, .84), mix(1, .353), mix(.72, 1) * shade[n]], 4 * n);
+    }
+    gl.useProgram(line.p); gl.bindVertexArray(lineShape);
+    gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.enable(gl.STENCIL_TEST);
+    gl.uniform2f(line.at.size, w, h); gl.uniform1f(line.at.radius, radius);
+    ['up', 'east', 'north'].forEach((n, i) => gl.uniform3fv(line.at[n], f[i]));
+    gl.uniform3f(line.at.middle, radius * dot(net.middle, f[1]), radius * dot(net.middle, f[2]), dot(net.middle, f[0]));
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    // First the dark edges and then the lines, each pixel once, so that joints don't show.
+    for (const k of [0, 1]) {
+      gl.stencilFunc(gl.NOTEQUAL, k + 1, 255);
+      gl.uniform1fv(line.at['wide[0]'], wide[k]); gl.uniform4fv(line.at['ink[0]'], ink[k]);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, net.count);
+    }
+    gl.disable(gl.STENCIL_TEST);
+    return more;
+  }
 
   const ratio = () => Math.min(devicePixelRatio || 1, 2);
   function texture(source, width, height, format) {
@@ -126,13 +172,14 @@ function globe(canvas, store, tell) {
 
   let room = new Float32Array(0);
   function draw(time) {
-    pending = false; now = time; turn++;
+    const ms = Math.min(50, time - now); pending = false; now = time; turn++;
     const d = ratio(), w = Math.round(canvas.clientWidth * d), h = Math.round(canvas.clientHeight * d);
     if (!w || !h) return;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
     const radius = where.radius * d, f = frame(where.lat, where.lon);
     gl.viewport(0, 0, w, h);
     gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
+    if (net) gl.clear(gl.STENCIL_BUFFER_BIT);
     for (const p of [sheet, ball]) { gl.useProgram(p.p); gl.uniform2f(p.at.size, w, h); gl.uniform1f(p.at.radius, radius); gl.uniform1f(p.at.flatLight, flat ? 1 : 0) }
     gl.uniform1f(ball.at.sketched, sketch ? 1 : 0);
     if (sketch) { gl.uniform1f(ball.at.texels, sketch.width); gl.bindTexture(gl.TEXTURE_2D, sketch.texture) }
@@ -190,6 +237,7 @@ function globe(canvas, store, tell) {
         }
       }
     }
+    if (net && drawLines(radius, d, f, w, h, ms)) again = true;
     tell.frame();
     if (again) touch();
     plan();
@@ -398,6 +446,18 @@ function globe(canvas, store, tell) {
       const coarse = whole.findIndex(t => t.level > 2);
       whole.splice(Math.max(wholeAt, coarse), 0, ...more); wholeSize += more.length;
       plan();
+    },
+    // Lines of hexagons to draw, {middle, lines, size: the smallest in them, look(size): how they
+    // show, calm: at once}, or none.
+    lines(l) {
+      net = l && {...l, count: l.lines.length / 7};
+      if (l) { gl.bindBuffer(gl.ARRAY_BUFFER, pieces); gl.bufferData(gl.ARRAY_BUFFER, l.lines, gl.STATIC_DRAW) } else shade.fill(0);
+      touch();
+    },
+    // What is in a hexagon of the planet.
+    hexagon(place, then) {
+      const mine = planet, w = drawers.find(w => w.open && w.free && !w.broken) || drawers.find(w => w.open && !w.broken);
+      w?.ask('hexagon', place).then(r => { if (planet === mine) then(r.found) }, e => console.error(e));
     },
     // Villages, mines and towns around a place.
     nearby(place, then) { placing = {place, then}; plan() },

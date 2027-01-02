@@ -93,6 +93,27 @@ const jobs = {
   },
   inhabit,
   tile,
+  // Sides of hexagons around a place, those of the largest first. Needs no planet. Ends are
+  // given from the middle, as the card's numbers are too coarse for metres on a planet.
+  hexagons({lat, lon, reach, size, finer}) {
+    const count = run('wg_hexagon_lines', ['number', 'number', 'number', 'number', 'number'], [lat, lon, reach, size, finer]), from = run('wg_hexagons') / 8;
+    const all = new Float64Array(g.HEAPU8.buffer).subarray(from, from + 7 * count), a = lat * Math.PI / 180, b = lon * Math.PI / 180;
+    const middle = [Math.cos(a) * Math.cos(b), Math.cos(a) * Math.sin(b), Math.sin(a)], lines = new Float32Array(7 * count);
+    const many = new Uint32Array(17); // pieces of every size, and then where each size starts
+    for (let i = 6; i < all.length; i += 7) many[all[i] + 1]++;
+    for (let n = 1; n < 17; n++) many[n] += many[n - 1];
+    for (let i = 0; i < all.length; i += 7) {
+      const to = 7 * many[all[i + 6]]++;
+      for (let k = 0; k < 6; k++) lines[to + k] = all[i + k] - middle[k % 3];
+      lines[to + 6] = all[i + 6];
+    }
+    return {middle, lines};
+  },
+  // What is in the one that holds a place.
+  hexagon({lat, lon, size}) {
+    must(run('wg_hexagon', ['number', 'number', 'number'], [lat, lon, size]));
+    return {found: JSON.parse(text())};
+  },
   places({lat, lon, half}) {
     return {list: JSON.parse(run('wg_places', ['number', 'number', 'number'], [lat, lon, half], 'string'))};
   }
