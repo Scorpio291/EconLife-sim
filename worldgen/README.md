@@ -123,7 +123,13 @@ them, and ice carves what its own weight and the weather lead it to:
 - **Ice that carves.** Sliding ice wears its bed by 1e-4 m a year times its speed, in m a year,
   to the power 0.65 (Cook and others 2020), divided by 3.5, as today's shrinking glaciers wear
   that much faster than over a whole ice age (Koppes 2007). Ice frozen to the ground wears
-  nothing. Weak rock gives more.
+  nothing.
+- **Valleys that were there before.** Ice moves with the fourth power of its thickness, so it is
+  fastest in the valleys. What counts is how much more it wears them than the land beside
+  them: much in mountains, next to nothing under a sheet on a plain.
+- **Rock.** Soft rock gives wider troughs, not deeper ones
+  ([Bernard and others 2021](https://pure.au.dk/portal/en/publications/the-impact-of-lithology-on-fjord-morphology/)).
+  How much wider is a guess that stays within the forms measured by Hirano and Aniya (1988).
 - **Water that stands.** Ice can dig below the sea and below the ground farther down, as long
   as its bed climbs no more than 1.45 times as steeply as its surface falls (Hooke 1991). The
   sea and the rivers then fill the trough: a fjord, or a long lake.
@@ -135,7 +141,7 @@ keeps the thickest ice (`ice_age_ice_m`) and, along the cell's river, the trough
 On Earth's own map, at resolution 3, Antarctica gets 30 million km3 of ice (27 today) and the
 whole planet 80, where estimates for the last ice age are 75 to 82. Eastern Siberia gets too
 much ice, southern Canada and Scandinavia too little, and the Alps none, as a cell is wider
-than they are. Fjords come out some hundreds of metres deep, and a few 3,000 to 4,000 m, where
+than they are. Fjords come out some hundreds of metres deep, and the deepest 2,200 to 2,900 m, where
 Earth's deepest are about 2,000 and the deepest trough under Antarctica's ice 3,500.
 
 Not here yet: what the ice leaves behind, such as moraines, and land that still rises after it.

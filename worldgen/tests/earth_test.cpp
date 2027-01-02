@@ -166,7 +166,7 @@ TEST_CASE("worldgen: an ice age on Earth's map covers Canada and spares the trop
     in.height_m.assign(p.elevation_m.begin(), p.elevation_m.end());
     in.rough_m.assign(n, 300.0);
     in.downstream.assign(n, kNoCell);
-    in.cut.assign(n, 1.0);
+    in.form.assign(n, 0.3);
     in.ocean.resize(n);
     for (std::size_t i = 0; i < n; ++i)
         in.ocean[i] = p.surface[i] == static_cast<uint8_t>(Surface::ocean) ? 1 : 0;

@@ -52,8 +52,12 @@ constexpr double kColderAirHolds = 0.07;  // less vapour for each K
 constexpr double kWears = 1.0e-4 / 3.5, kWearsPower = 0.65;
 constexpr int kCarveSteps = 4;       // in kClimateYears of every ice age
 constexpr double kBrookM2 = 1000.0;  // what a brook has cut before the first ice comes
-// The arc of a parabola of form kTroughForm, over the root of its area.
-constexpr double kArc = 2.77;
+constexpr double kTroughForm = 0.3;  // in folded rock
+
+// The arc of a parabola of some form, over the root of its area.
+double arc_of(double form) {
+    return std::sqrt(1.5 / form) * (1.0 + 8.0 / 3.0 * form * form);
+}
 
 // Ice at its melting point slides; frozen to the ground it does not. Heat from below in W/m2
 // and its way through ice: W/m/K and m2 a year.
@@ -96,6 +100,12 @@ double balance(const Weather& w, double higher_m, double lapse_c_per_m) {
 }
 
 }  // namespace
+
+// How much more easily its sides wear is known for rivers only. The root of that gives 0.17 in
+// sandstone to 0.42 in shields, the range that is measured.
+double trough_form(Rock rock) {
+    return kTroughForm / std::sqrt(strength_of(rock).cut);
+}
 
 IceAges follow_ice(const Grid& grid, const IceAgeInput& in) {
     const std::size_t n = grid.size();
@@ -303,12 +313,14 @@ IceAges follow_ice(const Grid& grid, const IceAgeInput& in) {
             const double side_m = std::sqrt(grid.area_km2[i]) * 1000.0;
             const double down = std::max(0.01, feeds[i] / (grid.area_km2[i] * 1.0e6));
             for (int part = 0; part < kCarveSteps; ++part) {
-                const double wide = std::sqrt(1.5 * carved[i] / kTroughForm);
-                const double deep = kTroughForm * wide;
-                const double thick = over + deep;
+                const double wide = std::sqrt(1.5 * carved[i] / in.form[i]);
+                const double deep = in.form[i] * wide;
+                // The valley was there before, as deep as the land is rough.
+                const double old = in.rough_m[i];
+                const double thick = over + old + deep;
                 const double beside = (side_m - wide) * std::pow(over / thick, 5.0);
                 const double speed =
-                    through * wide / (wide + beside) / (wide * (over + 2.0 / 3.0 * deep));
+                    through * wide / (wide + beside) / (wide * (over + old + 2.0 / 3.0 * deep));
                 // Whether its bed melts: cold comes down with the snow, heat from below and
                 // from the ice's own movement.
                 const double rubs = weight * thick * (fall + in.rough_m[i]) /
@@ -318,9 +330,13 @@ IceAges follow_ice(const Grid& grid, const IceAgeInput& in) {
                                                      std::sqrt(kPi) / 2.0 * std::erf(thick / reach);
                 if (bed_c < -kMeltsLowerPerM * thick)
                     break;
-                const double more = kArc * std::sqrt(carved[i]) * kWears * in.cut[i] *
+                // The ice beside it slides too, as its speed goes with the fourth power of its
+                // thickness, and wears the land down. Only what the valley is worn more than
+                // that makes it deeper, so a sheet over flat land cuts no troughs.
+                const double ahead = 1.0 - std::pow(over / thick, 4.0 * kWearsPower);
+                const double more = arc_of(in.form[i]) * std::sqrt(carved[i]) * kWears *
                                     std::pow(kSlides * speed, kWearsPower) * kClimateYears *
-                                    kIceAges / kCarveSteps;
+                                    kIceAges / kCarveSteps * ahead;
                 out.fall_m[i] += more * fall;
                 carved[i] += more;
             }
@@ -362,11 +378,11 @@ void carve_ice(const WorldSpec& spec, const Grid& grid, const Climate& warm, Wor
     in.downstream = p.downstream;
     in.rough_m.assign(n, 0.0);
     in.ocean.assign(n, 0);
-    in.cut.assign(n, 0.0);
+    in.form.assign(n, kTroughForm);
     in.gravity_ms2 = spec.planet.surface_gravity_ms2;
     for (std::size_t i = 0; i < n; ++i) {
         in.ocean[i] = p.surface[i] == static_cast<uint8_t>(Surface::ocean) ? 1 : 0;
-        in.cut[i] = strength_of(static_cast<Rock>(p.rock[i])).cut;
+        in.form[i] = trough_form(static_cast<Rock>(p.rock[i]));
         double square = 0.0;
         for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e)
             square += std::pow(std::max(0.0, in.height_m[grid.neighbor[e]]) - in.height_m[i], 2.0);
@@ -424,7 +440,7 @@ void carve_ice(const WorldSpec& spec, const Grid& grid, const Climate& warm, Wor
         if (in.ocean[i] != 0)
             continue;
         const uint32_t to = p.downstream[i];
-        const double deep = kTroughForm * std::sqrt(1.5 * ages.bed_m2[i] / kTroughForm);
+        const double deep = std::sqrt(1.5 * ages.bed_m2[i] * in.form[i]);
         if (to == kNowhere) {
             p.trough_water_m[i] = static_cast<float>(level(i));
             continue;

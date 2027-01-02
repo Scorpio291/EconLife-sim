@@ -7,6 +7,7 @@
 
 #include "made.h"
 #include "stages.h"
+#include "vec3.h"
 #include "worldgen/generator.h"
 #include "worldgen/terrain.h"
 
@@ -30,7 +31,7 @@ struct Island {
         in.rough_m.assign(n, 0.0);
         in.ocean.assign(n, 1);
         in.downstream.assign(n, kNoCell);
-        in.cut.assign(n, 1.0);
+        in.form.assign(n, 0.3);
         for (std::size_t i = 0; i < n; ++i)
             if (grid.latitude_deg[i] > 80.0) {
                 in.height_m[i] = 200.0;
@@ -98,6 +99,31 @@ TEST_CASE("worldgen: ice that melts away on flat land leaves a bed of some depth
     REQUIRE(deepest > 0.0);
 }
 
+TEST_CASE("worldgen: ice digs valleys deeper in rough land, and none in flat land", "[worldgen]") {
+    const auto deepest_m = [](double rough_m) {
+        Island land(-5.0F, 3.0F);
+        const Grid& grid = land.grid;
+        for (uint32_t i = 0; i < grid.size(); ++i) {
+            if (land.in.ocean[i] != 0)
+                continue;
+            land.in.rough_m[i] = rough_m;
+            for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e)
+                if (grid.latitude_deg[grid.neighbor[e]] < grid.latitude_deg[i])
+                    land.in.downstream[i] = grid.neighbor[e];
+        }
+        const IceAges ages = follow_ice(grid, land.in);
+        double most = 0.0;
+        for (const double m2 : ages.bed_m2)
+            most = std::max(most, std::sqrt(1.5 * 0.3 * m2));
+        return most;
+    };
+    const double flat = deepest_m(0.0), hills = deepest_m(100.0), mountains = deepest_m(600.0);
+    CAPTURE(flat, hills, mountains);
+    CHECK(flat < 0.1 * mountains);
+    CHECK(hills < 0.5 * mountains);
+    CHECK(mountains > 300.0);
+}
+
 TEST_CASE("worldgen: under a brighter star ice keeps to the highest land", "[worldgen]") {
     const WorldAtlas cool = planet(3), warm = planet(3, 1.3);
     const auto iced_km2 = [](const PhysicalLayer& p, float below_m) {
@@ -120,6 +146,13 @@ TEST_CASE("worldgen: ice carves fjords and lakes, and their water runs downhill"
     for (const uint32_t cell : atlas.deltas.cell)
         for (uint32_t c = cell; c != kNowhere && !sea(p, c); c = p.downstream[c])
             filled[c] = 1;
+    std::vector<uint32_t> above(atlas.cell_count(), kNowhere);  // the largest river into a cell
+    for (uint32_t c = 0; c < atlas.cell_count(); ++c) {
+        const uint32_t to = p.downstream[c];
+        if (to != kNowhere && p.discharge_m3s[c] > 2.0F &&
+            (above[to] == kNowhere || p.discharge_m3s[c] > p.discharge_m3s[above[to]]))
+            above[to] = c;
+    }
     std::vector<float> depths;
     int looked = 0, wet = 0;
     for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
@@ -134,15 +167,19 @@ TEST_CASE("worldgen: ice carves fjords and lakes, and their water runs downhill"
         depths.push_back(-bed);
         if (filled[i] != 0)
             continue;
-        // Across the middle of the cell there must be sea as deep as that, or nearly.
+        // Across the middle of the cell there must be sea as deep as that, or nearly. Where a
+        // river begins there, so does its trough, and it is as deep a little farther down.
+        const Vec3 look = normalized(terrain.river_course(static_cast<uint32_t>(i), above[i],
+                                                          above[i] == kNowhere ? 0.35 : 0.5));
+        const double lat = std::asin(look.z) * 180.0 / kPi;
+        const double lng = std::atan2(look.y, look.x) * 180.0 / kPi;
         double deepest = 0.0;
         for (int k = -60; k <= 60; ++k)
             for (const bool along : {false, true}) {
                 const double off = 0.004 * k;
                 const GroundPoint g =
-                    terrain.at(static_cast<double>(p.latitude_deg[i]) + (along ? off : 0.0),
-                               static_cast<double>(p.longitude_deg[i]) + (along ? 0.0 : 2.0 * off),
-                               0.3, static_cast<uint32_t>(i));
+                    terrain.at(lat + (along ? off : 0.0), lng + (along ? 0.0 : 2.0 * off), 0.3,
+                               static_cast<uint32_t>(i));
                 if (g.water == Water::sea)
                     deepest = std::min(deepest, g.elevation_m);
             }

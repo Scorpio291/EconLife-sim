@@ -8,19 +8,21 @@
 
 #include "climate.h"
 #include "grid.h"
+#include "worldgen/world_atlas.h"
 
 namespace worldgen {
 
-// A glacier's bed is carved into a parabola about this deep for its width. Troughs in hard
-// rock lie between 0.2 and 0.45 (Hirano and Aniya 1988).
-inline constexpr double kTroughForm = 0.3;
+// A glacier's bed is carved into a parabola, this deep for its width. Troughs lie between 0.2
+// and 0.45 (Hirano and Aniya 1988). Soft rock gives wider ones than hard rock (Bernard and
+// others 2021), not deeper ones.
+double trough_form(Rock rock);
 
 struct IceAgeInput {
     std::vector<double> height_m;  // of the ground, or the sea floor
     std::vector<double> rough_m;   // how far its peaks and valleys stand from that, rms
     std::vector<uint8_t> ocean;
     std::vector<uint32_t> downstream;  // kNoCell where none
-    std::vector<double> cut;           // how easily the rock wears, against hard folded rock
+    std::vector<double> form;          // of the troughs, by the rock: trough_form
     double gravity_ms2 = 9.81;
     const Climate* warm = nullptr;  // between ice ages, at the ground
     const Climate* cold = nullptr;  // in the middle of one
