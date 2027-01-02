@@ -9,7 +9,9 @@
 
 #include "grid.h"
 #include "growth.h"
+#include "png.h"
 #include "random.h"
+#include "share_out.h"
 #include "town_picture.h"
 #include "way_picture.h"
 
@@ -118,14 +120,25 @@ double wood_share(const GroundPoint& g) {
 
 constexpr double kBeachKm = 0.3, kBeachM = 4.0;  // a wide one, and how high it gets
 
-Color ground_color(const Pixel& px) {
+// `types`, where asked for, gets how much of the ground is of each GroundType.
+Color ground_color(const Pixel& px, GroundShares* types = nullptr) {
     const GroundPoint& g = px.ground;
+    Color c{};
+    // Covers a share of what is there already.
+    const auto lay = [&](GroundType type, const Color& color, double share) {
+        c = mixed(c, color, share);
+        if (types == nullptr)
+            return;
+        for (float& t : *types)
+            t *= static_cast<float>(1.0 - share);
+        (*types)[static_cast<std::size_t>(type)] += static_cast<float>(share);
+    };
     if (g.water != Water::none) {
         const double depth = g.water_level_m - g.elevation_m;
         const Color deep{9, 30, 62};
         const Color shelf = mixed({38, 84, 110}, {52, 132, 142}, step(8.0, 24.0, g.temperature_c));
-        Color c =
-            mixed(shelf, deep, 1.0 - std::exp(-depth / (g.water == Water::sea ? 350.0 : 60.0)));
+        lay(GroundType::bed, c, 1.0);
+        c = mixed(shelf, deep, 1.0 - std::exp(-depth / (g.water == Water::sea ? 350.0 : 60.0)));
         const double shallows = std::exp(-depth / 12.0) * 0.45;
         c = mixed(c, {120, 150, 130}, g.water == Water::sea ? shallows : 0.3 * shallows);
         // The sea freezes over where the year is colder than about -9 C.
@@ -138,9 +151,11 @@ Color ground_color(const Pixel& px) {
     const Color sand = mixed({206, 178, 132}, {184, 142, 100}, 0.5 + 0.5 * px.patches);
     const Color steppe{160, 154, 98};
     const Color meadow = mixed({122, 138, 72}, {104, 132, 62}, 0.5 + 0.5 * px.patches);
-    Color c = mixed(mixed(sand, steppe, step(0.06, 0.2, lush)), meadow, step(0.18, 0.36, lush));
+    lay(GroundType::sand, sand, 1.0);
+    lay(GroundType::dry_grass, steppe, step(0.06, 0.2, lush));
+    lay(GroundType::grass, meadow, step(0.18, 0.36, lush));
     const Color tundra{134, 128, 100};
-    c = mixed(tundra, c, step(-5.0, 2.0, warmth));
+    lay(GroundType::tundra, tundra, 1.0 - step(-5.0, 2.0, warmth));
     const Color taiga{56, 78, 54}, broadleaf{58, 88, 42}, jungle{34, 74, 34};
     Color trees =
         mixed(mixed(taiga, broadleaf, step(3.0, 11.0, warmth)), jungle, step(17.0, 24.0, warmth));
@@ -148,20 +163,20 @@ Color ground_color(const Pixel& px) {
         v *= 0.92 + 0.35 * (px.crowns - 0.4);
     for (double& v : c)
         v *= 1.0 + 0.16 * px.grain;
-    c = mixed(c, trees, px.woods);
-    c = mixed(c, px.cover.color, px.cover.share);
+    lay(GroundType::forest, trees, px.woods);
+    lay(GroundType::grass, px.cover.color, px.cover.share);  // fields
     // Soil slides off steep ground. Seen from afar a pixel is steeper inside than
     // it is as a whole.
     const double hidden = px.ground.slope * std::pow(std::max(1.0, px.km / 0.05), 0.25);
     const Color rock = mixed({126, 116, 104}, {104, 96, 90}, 0.5 + 0.5 * px.patches);
-    c = mixed(c, rock, 0.9 * step(0.5, 0.95, hidden));
-    c = mixed(c, rock, 0.7 * step(-2.0, -7.0, warmth) * step(0.1, 0.4, hidden));
+    lay(GroundType::rock, rock, 0.9 * step(0.5, 0.95, hidden));
+    lay(GroundType::rock, rock, 0.7 * step(-2.0, -7.0, warmth) * step(0.1, 0.4, hidden));
     // Damp ground beside a river is green even in a desert.
     if (g.river_discharge_m3s > 0.0) {
         const double beside = river_nearness(g.river_distance_km, g.river_width_km);
-        c = mixed(c, {86, 116, 58},
-                  0.75 * std::exp(-beside * beside) * step(0.0, 6.0, warmth) *
-                      (1.0 - step(0.3, 0.6, lush)) * px.life);
+        lay(GroundType::grass, {86, 116, 58},
+            0.75 * std::exp(-beside * beside) * step(0.0, 6.0, warmth) *
+                (1.0 - step(0.3, 0.6, lush)) * px.life);
     }
     // Waves throw up sand, but not in the mouth of a stream, where silt settles.
     const double off_stream =
@@ -171,14 +186,15 @@ Color ground_color(const Pixel& px) {
     // On flat land the same few metres of height reach much farther in than the waves do.
     const double shore_km = kBeachM / 1000.0 / std::max(1.0e-9, g.slope);
     if (g.elevation_m < kBeachM && g.elevation_m > -5.0)  // beach
-        c = mixed(c, {214, 200, 160},
-                  0.8 * (1.0 - step(1.5, kBeachM, g.elevation_m)) * step(0.3, 0.6, g.near_sea) *
-                      std::min(1.0, kBeachKm / std::max(px.km, shore_km)) * off_stream);
-    c = mixed(c, {188, 180, 152}, 0.4 * g.old_beach * (1.0 - 0.6 * px.woods));
+        lay(GroundType::sand, {214, 200, 160},
+            0.8 * (1.0 - step(1.5, kBeachM, g.elevation_m)) * step(0.3, 0.6, g.near_sea) *
+                std::min(1.0, kBeachKm / std::max(px.km, shore_km)) * off_stream);
+    lay(GroundType::sand, {188, 180, 152}, 0.4 * g.old_beach * (1.0 - 0.6 * px.woods));
     // Snow stays where even the warmest month hardly melts it, less on steep faces.
     const double cold =
         0.5 - g.warmest_month_c + 2.5 * px.broad + px.patches - 4.0 * step(0.5, 1.2, hidden);
-    return mixed(c, {208, 217, 229}, step(-1.0, 1.5, cold));
+    lay(GroundType::snow, {208, 217, 229}, step(-1.0, 1.5, cold));
+    return c;
 }
 
 // A river narrower than a pixel is still drawn when it is large for the map.
@@ -209,6 +225,7 @@ Color paint(const WorldAtlas& atlas, MapLayer layer, const Pixel& px) {
     Color color{};
     double light = 1.0;
     switch (layer) {
+        case MapLayer::ground:  // drawn as natural, see unlit()
         case MapLayer::natural:
             color = ground_color(px);
             for (std::size_t c = 0; c < 3; ++c)
@@ -427,9 +444,12 @@ MapLayer map_layer_from_name(const std::string& name) {
         return MapLayer::precipitation;
     if (name == "climate")
         return MapLayer::climate;
+    if (name == "ground")
+        return MapLayer::ground;
     throw WorldGenError("unknown map layer '" + name +
                         "'; use natural, elevation, temperature, precipitation, climate, "
-                        "rocks, people, roads, magic, plates, boundaries, crust_age or insolation");
+                        "rocks, people, roads, magic, plates, boundaries, crust_age, insolation "
+                        "or ground");
 }
 
 MapImage render_map(const WorldAtlas& atlas, MapLayer layer, uint32_t width) {
@@ -499,6 +519,30 @@ void add_magic(const Terrain& terrain, const Magic& magic, const Vec3& at, MapLa
     px.cover.share *= food;
 }
 
+// The ground layer is the natural one without light from the side.
+bool unlit(MapLayer& layer) {
+    if (layer != MapLayer::ground)
+        return false;
+    layer = MapLayer::natural;
+    return true;
+}
+
+void make_room(GroundSamples* samples, std::size_t pixels) {
+    if (samples == nullptr)
+        return;
+    samples->points.assign(pixels, {});
+    samples->shares.assign(pixels, {});
+}
+
+// Hands a pixel on to whoever asked for more than the picture.
+void note(GroundSamples* samples, std::size_t pixel, const Pixel& px) {
+    if (samples == nullptr)
+        return;
+    samples->points[pixel] = px.ground;
+    samples->shares[pixel] = {};
+    ground_color(px, &samples->shares[pixel]);
+}
+
 constexpr int kSquare = 24;  // pixels; things are sorted into squares of this size
 constexpr double kTreeM = 14.0;
 
@@ -514,7 +558,9 @@ double lit_height(const Pixel& px, MapLayer layer) {
 
 }  // namespace
 
-MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, const Layers& on) {
+MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, const Layers& on,
+                    GroundSamples* samples) {
+    const bool flat = unlit(layer);
     Places* const people = on.people;
     Ways* const ways = on.ways;
     check_layers(terrain, layer, on);
@@ -555,20 +601,21 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, cons
         });
     }
     std::vector<GroundPoint> ground(std::size_t{width} * height);
-    uint32_t near = 0;
-    for (uint32_t y = 0; y < height; ++y) {
+    share_out(height, 0, [&](uint32_t y) {
         const double lat = 90.0 - (y + 0.5) * 180.0 / height;
+        uint32_t near = 0;
         for (uint32_t x = 0; x < width; ++x) {
             const double lng = (x + 0.5) * 360.0 / width - 180.0;
             GroundPoint& g = ground[std::size_t{y} * width + x];
             g = terrain.at(lat, lng, km_per_row, near);
             near = g.cell;
         }
-        near = ground[std::size_t{y} * width].cell;
-    }
+    });
 
     MapImage image{width, height, std::vector<uint8_t>(ground.size() * 3)};
-    for (uint32_t y = 0; y < height; ++y) {
+    make_room(samples, ground.size());
+    // Towns and roads are worked out as they are asked for, which only one thread may do.
+    share_out(height, people != nullptr || ways != nullptr ? 1 : 0, [&](uint32_t y) {
         const double lat = (90.0 - (y + 0.5) * 180.0 / height) * kPi / 180.0;
         const double km_per_column = km_per_row * std::max(0.05, std::cos(lat));
         const std::size_t row = std::size_t{y} * width;
@@ -584,7 +631,7 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, cons
             px.ground = ground[k];
             px.km = km_per_row;
             const double steeper = exaggeration(km_per_row, ground[k].water == Water::sea);
-            px.relief = shade(dx * steeper, dy * steeper);
+            px.relief = flat ? 1.0 : shade(dx * steeper, dy * steeper);
             const double lng = ((x + 0.5) * 360.0 / width - 180.0) * kPi / 180.0;
             const Vec3 at{std::cos(lat) * std::cos(lng), std::cos(lat) * std::sin(lng),
                           std::sin(lat)};
@@ -604,8 +651,9 @@ MapImage render_map(const Terrain& terrain, MapLayer layer, uint32_t width, cons
                 px.way = roads->at(at, px.ground, px.km, static_cast<int>(x) / kSquare,
                                    static_cast<int>(y) / kSquare);
             put(image, k, paint(atlas, layer, px));
+            note(samples, k, px);
         }
-    }
+    });
     return image;
 }
 
@@ -724,7 +772,8 @@ class OnCube {
 
 template <typename Camera>
 MapImage picture(const Terrain& terrain, MapLayer layer, const Layers& on, const Camera& camera,
-                 uint32_t width, uint32_t rows) {
+                 uint32_t width, uint32_t rows, GroundSamples* samples = nullptr) {
+    const bool flat = unlit(layer);
     Places* const people = on.people;
     Ways* const ways = on.ways;
     const bool with_magic =
@@ -829,6 +878,7 @@ MapImage picture(const Terrain& terrain, MapLayer layer, const Layers& on, const
     }
 
     MapImage image{width, rows, std::vector<uint8_t>(std::size_t{width} * rows * 3)};
+    make_room(samples, std::size_t{width} * rows);
     for (std::size_t y = 0; y < rows; ++y) {
         for (std::size_t x = 0; x < width; ++x) {
             const std::size_t k = (y + 1) * wide + x + 1;
@@ -842,8 +892,9 @@ MapImage picture(const Terrain& terrain, MapLayer layer, const Layers& on, const
                     lit_height(pixels[k + 1], layer), lit_height(pixels[k - wide], layer),
                     lit_height(pixels[k + wide], layer));
             const double steeper = exaggeration(km, px.ground.water == Water::sea);
-            px.relief = shade(fall.x * steeper, fall.y * steeper);
+            px.relief = flat ? 1.0 : shade(fall.x * steeper, fall.y * steeper);
             put(image, y * width + x, paint(atlas, layer, px));
+            note(samples, y * width + x, px);
         }
     }
     return image;
@@ -851,17 +902,21 @@ MapImage picture(const Terrain& terrain, MapLayer layer, const Layers& on, const
 
 }  // namespace
 
-MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, const Layers& on) {
+MapImage render_view(const Terrain& terrain, MapLayer layer, const View& view, const Layers& on,
+                     GroundSamples* samples) {
     check_layers(terrain, layer, on);
-    if (view.width < 16 || view.width > 4096 || view.height < 16 || view.height > 4096)
-        throw WorldGenError("view width and height must be between 16 and 4096");
+    if (view.width < 16 || view.width > 16384 || view.height < 16 || view.height > 16384)
+        throw WorldGenError("view width and height must be between 16 and 16384");
     if (!(view.half_width > 0.0 && view.half_width <= 2.0) ||
         !(std::abs(view.latitude_deg) <= 90.0) || !std::isfinite(view.longitude_deg))
         throw WorldGenError("view must have a half width in (0, 2] and a real place");
     if (view.top >= view.height || view.rows > view.height - view.top)
         throw WorldGenError("view rows must lie inside its height");
+    const uint32_t rows = view.rows != 0 ? view.rows : view.height - view.top;
+    if (uint64_t{view.width} * rows > uint64_t{4096} * 4096)
+        throw WorldGenError("a view this large must be made in parts");
     return picture(terrain, layer, on, FromAbove(view, terrain.atlas().spec.planet.radius_km),
-                   view.width, view.rows != 0 ? view.rows : view.height - view.top);
+                   view.width, rows, samples);
 }
 
 MapImage render_tile(const Terrain& terrain, MapLayer layer, const Tile& tile, const Layers& on) {
@@ -875,62 +930,7 @@ MapImage render_tile(const Terrain& terrain, MapLayer layer, const Tile& tile, c
 }
 
 void write_png(const MapImage& image, const std::string& file) {
-    std::vector<uint8_t> out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    const auto put32 = [](std::vector<uint8_t>& to, uint32_t v) {
-        for (int shift = 24; shift >= 0; shift -= 8)
-            to.push_back(static_cast<uint8_t>(v >> shift));
-    };
-    std::array<uint32_t, 256> table{};
-    for (uint32_t n = 0; n < 256; ++n) {
-        uint32_t c = n;
-        for (int k = 0; k < 8; ++k)
-            c = (c & 1u) != 0u ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-        table[n] = c;
-    }
-    const auto chunk = [&](const char* type, const std::vector<uint8_t>& data) {
-        put32(out, static_cast<uint32_t>(data.size()));
-        const std::size_t begin = out.size();
-        out.insert(out.end(), type, type + 4);
-        out.insert(out.end(), data.begin(), data.end());
-        uint32_t crc = 0xFFFFFFFFu;
-        for (std::size_t i = begin; i < out.size(); ++i)
-            crc = table[(crc ^ out[i]) & 0xFFu] ^ (crc >> 8);
-        put32(out, crc ^ 0xFFFFFFFFu);
-    };
-
-    std::vector<uint8_t> header;
-    put32(header, image.width);
-    put32(header, image.height);
-    header.insert(header.end(), {8, 2, 0, 0, 0});  // 8-bit RGB
-    chunk("IHDR", header);
-
-    // Stored, not compressed: larger files, but no compression library.
-    std::vector<uint8_t> raw;
-    const std::size_t stride = std::size_t{image.width} * 3;
-    for (uint32_t y = 0; y < image.height; ++y) {
-        raw.push_back(0);
-        const auto row = image.rgb.begin() + static_cast<std::ptrdiff_t>(y * stride);
-        raw.insert(raw.end(), row, row + static_cast<std::ptrdiff_t>(stride));
-    }
-    std::vector<uint8_t> packed = {0x78, 0x01};
-    uint32_t a = 1, b = 0;
-    for (std::size_t from = 0; from < raw.size(); from += 65535) {
-        const std::size_t size = std::min<std::size_t>(65535, raw.size() - from);
-        packed.push_back(from + size == raw.size() ? 1 : 0);
-        packed.push_back(static_cast<uint8_t>(size & 0xFFu));
-        packed.push_back(static_cast<uint8_t>(size >> 8));
-        packed.push_back(static_cast<uint8_t>(~size & 0xFFu));
-        packed.push_back(static_cast<uint8_t>((~size >> 8) & 0xFFu));
-        for (std::size_t i = from; i < from + size; ++i) {
-            packed.push_back(raw[i]);
-            a = (a + raw[i]) % 65521;
-            b = (b + a) % 65521;
-        }
-    }
-    put32(packed, (b << 16) | a);
-    chunk("IDAT", packed);
-    chunk("IEND", {});
-
+    const std::vector<uint8_t> out = png_file(image.width, image.height, 3, 8, image.rgb);
     std::ofstream stream(file, std::ios::binary | std::ios::trunc);
     stream.write(reinterpret_cast<const char*>(out.data()),
                  static_cast<std::streamsize>(out.size()));

@@ -1,10 +1,12 @@
 // Command-line front end, so a game in any language can use the generator.
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -13,6 +15,7 @@
 #include <sstream>
 #include <string>
 
+#include "worldgen/export.h"
 #include "worldgen/generator.h"
 #include "worldgen/habitation.h"
 #include "worldgen/magic.h"
@@ -29,6 +32,10 @@ constexpr const char* kUsage =
     "             [--period NAME]           with farmland, villages and towns\n"
     "worldgen view DIR --out FILE.png --at LAT,LNG --across KM [--layer NAME] [--width N]\n"
     "             [--period NAME]\n"
+    "worldgen export DIR --out FOLDER --at LAT,LNG --across KM [--engine NAME] [--points N]\n"
+    "                  land for unity, unreal, godot or blender\n"
+    "worldgen export DIR --out FOLDER [--width N]\n"
+    "                  the whole planet, for a ball seen from space\n"
     "worldgen csv DIR --out FILE.csv\n"
     "worldgen deposits DIR --out FILE.csv\n"
     "worldgen people DIR --period NAME [--out CITIES.csv] [--periods FILE.csv]\n"
@@ -40,7 +47,7 @@ constexpr const char* kUsage =
     "        --magic-fields FILE.csv --magic-zones FILE.csv\n"
     "layers: natural, elevation, temperature, precipitation, climate, rocks, people, roads, "
     "magic,\n"
-    "        plates, boundaries, crust_age, insolation\n";
+    "        plates, boundaries, crust_age, insolation, ground\n";
 
 struct Arguments {
     std::string command;
@@ -82,6 +89,7 @@ Arguments parse(int argc, char** argv) {
         {"info", " "},
         {"map", " out layer width period periods magic magic-fields magic-zones "},
         {"view", " out at across layer width period periods magic magic-fields magic-zones "},
+        {"export", " out at across engine points width "},
         {"csv", " out "},
         {"deposits", " out "},
         {"people", " period periods out magic magic-fields magic-zones "},
@@ -263,6 +271,58 @@ void print_info(const worldgen::WorldAtlas& atlas) {
     print_resources(atlas);
 }
 
+// Reads "latitude,longitude".
+void read_place(const Arguments& a, double& latitude_deg, double& longitude_deg) {
+    const std::string place = a.need("at");
+    const char* text = place.c_str();
+    latitude_deg = number("at", text);
+    if (*text++ != ',')
+        throw worldgen::WorldGenError("--at must be latitude,longitude");
+    longitude_deg = number("at", text);
+}
+
+uint32_t size_option(const Arguments& a, const std::string& name, uint32_t otherwise) {
+    if (a.options.count(name) == 0)
+        return otherwise;
+    return static_cast<uint32_t>(std::min<uint64_t>(whole_number(name, a.need(name)), 1000000));
+}
+
+void export_land(const worldgen::WorldAtlas& atlas, const Arguments& a) {
+    const std::filesystem::path folder = a.need("out");
+    const worldgen::Terrain terrain(atlas);
+    const auto take = [&](const std::string& name, const std::vector<uint8_t>& bytes) {
+        std::filesystem::create_directories(folder);
+        const std::filesystem::path file = folder / name;
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        out.close();
+        if (!out)
+            throw worldgen::WorldGenError("cannot write " + file.string());
+        std::printf("%s\n", file.string().c_str());
+    };
+    if (a.options.count("at") == 0) {
+        for (const char* const only : {"across", "engine", "points"}) {
+            if (a.options.count(only) != 0)
+                throw worldgen::WorldGenError("--" + std::string(only) + " needs --at");
+        }
+        worldgen::export_planet(terrain, size_option(a, "width", 4096), take);
+        return;
+    }
+    if (a.options.count("width") != 0)
+        throw worldgen::WorldGenError("--width is for a whole planet; use --points with --at");
+    worldgen::ExportArea area;
+    read_place(a, area.latitude_deg, area.longitude_deg);
+    const std::string across = a.need("across");
+    const char* text = across.c_str();
+    area.across_km = number("across", text);
+    worldgen::ExportOptions options;
+    if (a.options.count("engine") != 0)
+        options.engine = worldgen::engine_from_name(a.need("engine"));
+    options.points = size_option(a, "points", 0);
+    worldgen::export_area(terrain, area, options, take);
+}
+
 int run(int argc, char** argv) {
     const Arguments a = parse(argc, argv);
     if (a.command == "spec") {
@@ -302,6 +362,8 @@ int run(int argc, char** argv) {
         print_magic(atlas, a);
     } else if (a.command == "deposits") {
         worldgen::export_deposits_csv(atlas, a.need("out"));
+    } else if (a.command == "export") {
+        export_land(atlas, a);
     } else if (a.command == "csv") {
         worldgen::export_csv(atlas, a.need("out"));
     } else {
@@ -325,13 +387,9 @@ int run(int argc, char** argv) {
             return 0;
         }
         worldgen::View view;
-        const std::string place = a.need("at"), across = a.need("across");
-        const char* text = place.c_str();
-        view.latitude_deg = number("at", text);
-        if (*text++ != ',')
-            throw worldgen::WorldGenError("--at must be latitude,longitude");
-        view.longitude_deg = number("at", text);
-        text = across.c_str();
+        read_place(a, view.latitude_deg, view.longitude_deg);
+        const std::string across = a.need("across");
+        const char* text = across.c_str();
         view.half_width = 0.5 * number("across", text) / atlas.spec.planet.radius_km;
         view.width = view.height = checked;
         worldgen::write_png(worldgen::render_view(terrain, drawn, view, on), a.need("out"));

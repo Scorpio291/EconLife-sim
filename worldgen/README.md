@@ -53,6 +53,8 @@ worldgen info world
 worldgen view world --at 27.3,-79.6 --across 400 --out region.png
 worldgen csv world --out cells.csv
 worldgen deposits world --out deposits.csv
+worldgen export world --at 27.3,-79.6 --across 60 --engine unity --out land
+worldgen export world --out globe
 worldgen people world --period medieval --out cities.csv
 worldgen map world --layer people --period modern --out people.png
 worldgen map world --layer roads --period modern --out roads.png
@@ -470,6 +472,39 @@ worldgen map seed1 --layer magic --magic-fields my_fields.csv --magic-zones my_z
 ```
 
 Zones don't move or change with time, and the same ones are there in every period.
+
+## Export to game engines
+
+`worldgen export` and `include/worldgen/export.h` write a square of land, or the whole planet, as
+files that other programs read. `README.txt` among them has the numbers to type in for the chosen
+`--engine`, and `export.json` the same for programs.
+
+| File | Holds |
+|---|---|
+| `height.r16`, `height.png` | The ground, and the bed under water, in 16 bits. 0 is `lowest_m` and 65535 `highest_m` of `export.json` |
+| `surface.r16`, `surface.png` | The same with the water on top, so lakes stand at their own height |
+| `water.png` | White where there is water |
+| `color.png` | The land from above, without light and shade. Also `--layer ground` of `map` and `view` |
+| `ground_TYPE.png` | Share of each place that is bed, sand, dry_grass, grass, tundra, forest, rock or snow. Together 255. Types that don't occur have no file |
+| `deposits.csv` | Ore, fuel and salt, with their place in the pictures |
+| `blender_import.py` | For Blender: makes the land and the water |
+
+The first row is the north edge and the first column the west edge.
+
+| Engine | `--points` a side | Default | Tested |
+|---|---|---|---|
+| `unity` | 33, 65 and so on to 4097 | 1025 | No. Written from the source of Unity's importer |
+| `unreal` | 127, 253, 505, 1009, 2017, 4033, 8129 | 1009 | No. Written from Epic's guide |
+| `godot` | 33 to 8129, at most 100 m apart | 1024 | Terrain3D 1.1.0 in Godot 4.5: heights and colours come out the same |
+| `blender` | 33 to 8129 | 1025 | Blender 5.3 |
+
+- Land is laid flat as seen from above the middle. It is at most half a planet radius across,
+  where the corners are stretched by 7%. Heights count from sea level and not from the flat.
+- Finer than some 10 m between points there is little more to see.
+- Rivers narrower than the distance between points are in `color.png` only.
+- One square at a time: there are no tiles that fit together over a larger land yet.
+- People, roads and magic are not in the export.
+- The whole planet is equirectangular, for a ball seen from space.
 
 ## Viewer
 
