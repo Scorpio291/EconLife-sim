@@ -106,6 +106,20 @@ TEST_CASE("worldgen: the channels of a delta share its river and run down to the
             if (gain > 1.0) {
                 out_all += gain;
                 ++mouths;
+                // No branch ends on land: there is open water within two cells of its mouth.
+                const int a = static_cast<int>(std::lround(place.first / d.spacing_km)) - d.left;
+                const int b = static_cast<int>(std::lround(place.second / d.spacing_km)) - d.bottom;
+                bool sea = false;
+                for (int y = b - 2; y <= b + 2; ++y) {
+                    for (int x = a - 2; x <= a + 2; ++x) {
+                        const bool inside = x >= 0 && y >= 0 && x < d.wide && y < d.tall;
+                        const auto at = static_cast<std::size_t>(y * d.wide + x);
+                        const bool built = inside && d.height_m[at] > 0.0F;
+                        sea = sea || (!built && in.ground_m((x + d.left) * d.spacing_km,
+                                                            (y + d.bottom) * d.spacing_km) < 0.0);
+                    }
+                }
+                REQUIRE(sea);
             }
         }
         CAPTURE(in_all, out_all, mouths);
@@ -140,7 +154,7 @@ TEST_CASE("worldgen: the deltas of a planet are low land with rivers that reach 
         const auto look = [&](double x_km, double y_km) {
             const double x = x_km / spec.planet.radius_km, y = y_km / spec.planet.radius_km;
             const Vec3 point = terrain.off_course_map(
-                origin * std::sqrt(1.0 - x * x - y * y) + ahead * x + left * y, 0.05, d.cell[k]);
+                origin * std::sqrt(1.0 - x * x - y * y) + ahead * x + left * y, 0.05);
             return terrain.at_direction(point.x, point.y, point.z, 0.05, d.cell[k]);
         };
         // In the middle of its land: cells with land all around.

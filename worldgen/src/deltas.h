@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 
 namespace worldgen {
@@ -19,6 +20,8 @@ struct DeltaInput {
     double waves_km3_a_year = 0.0;  // the most that waves can carry along the shore
     double years = 0.0;
     uint64_t seed = 0;
+    // Where the river comes from, in km from its mouth, upwards from there.
+    std::vector<std::pair<double, double>> river_km;
     // Height of the ground in m, at a place in km from the mouth: x out to sea, y to its left.
     std::function<double(double x_km, double y_km)> ground_m;
     // The same for a square of side * side places at once, in rows from the lowest y, each

@@ -52,7 +52,8 @@ struct StreamGround {
     double wall_m_km = 0.0, wall_km = 0.0;
     uint32_t cell = 0;  // of the atlas
     bool by_stream = false;
-    Vec3 stream;               // the nearest point of the next coarser streams
+    bool by_delta = false;     // whose channels lie close together and show only from nearby
+    Vec3 stream;               // the nearest point of the coarser streams and the rivers
     double stream_km = 1.0e9;  // how far that is
 };
 
@@ -71,6 +72,10 @@ class Streams {
     Streams(uint64_t seed, double radius_km, double cell_spacing_km, int cell_resolution);
 
     const std::vector<StreamLevel>& levels() const { return levels_; }
+
+    // Stretches are straight lines over a map that is bent a little, for each level its own.
+    // This gives a point's place on it, without the bends too small for `spacing_km`.
+    Vec3 bent(const Vec3& at, std::size_t level, double spacing_km) const;
 
     // All stretches of a level whose valleys may reach `at`. `ground` must give the height
     // with the streams of coarser levels only. Good until the next call for the same level

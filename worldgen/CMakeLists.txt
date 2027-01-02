@@ -37,6 +37,7 @@ add_library(worldgen STATIC
     src/magic.cpp
     src/magic_rules.cpp
     src/map_image.cpp
+    src/meanders.cpp
     src/network.cpp
     src/periods.cpp
     src/places.cpp
@@ -83,6 +84,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/ice_test.cpp
         tests/habitation_test.cpp
         tests/magic_test.cpp
+        tests/meander_test.cpp
         tests/network_test.cpp
         tests/planet_test.cpp
         tests/spec_test.cpp

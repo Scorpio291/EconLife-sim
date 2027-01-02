@@ -105,6 +105,18 @@ void for_each_delta_channel_column(Layer& d, Visitor&& visit) {
     visit("to_level_m", d.to_level_m);
     visit("flow_m3s", d.flow_m3s);
 }
+template <typename Layer, typename Visitor>
+void for_each_meander_column(Layer& m, Visitor&& visit) {
+    visit("x", m.x);
+    visit("y", m.y);
+}
+template <typename Layer, typename Visitor>
+void for_each_oxbow_column(Layer& m, Visitor&& visit) {
+    visit("oxbow", m.oxbow);
+    visit("x", m.oxbow_x);
+    visit("y", m.oxbow_y);
+    visit("age", m.oxbow_age);
+}
 
 template <typename T>
 const char* type_name() {
@@ -213,6 +225,8 @@ uint64_t content_hash(const WorldAtlas& atlas) {
     for_each_delta_column(atlas.deltas, add);
     for_each_delta_ground_column(atlas.deltas, add);
     for_each_delta_channel_column(atlas.deltas, add);
+    for_each_meander_column(atlas.meanders, add);
+    for_each_oxbow_column(atlas.meanders, add);
     return hash.value();
 }
 
@@ -220,7 +234,8 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
     const fs::path root(directory);
     std::error_code error;
     fs::create_directories(root / "physical", error);
-    for (const char* folder : {"deposits", "deltas", "delta_ground", "delta_channels"})
+    for (const char* folder :
+         {"deposits", "deltas", "delta_ground", "delta_channels", "meanders", "oxbows"})
         if (!error)
             fs::create_directories(root / folder, error);
     if (error)
@@ -241,6 +256,8 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
     for_each_delta_column(atlas.deltas, save("deltas"));
     for_each_delta_ground_column(atlas.deltas, save("delta_ground"));
     for_each_delta_channel_column(atlas.deltas, save("delta_channels"));
+    for_each_meander_column(atlas.meanders, save("meanders"));
+    for_each_oxbow_column(atlas.meanders, save("oxbows"));
     const std::string types = deposit_types_to_csv(atlas.deposit_types);
     write_file(root / "deposit_types.csv", types.data(), types.size());
     const std::string plates = plates_json(atlas).dump(2) + "\n";
@@ -258,6 +275,8 @@ void save_atlas(const WorldAtlas& atlas, const std::string& directory) {
         {"delta_count", atlas.deltas.size()},
         {"delta_ground_count", atlas.deltas.height_m.size()},
         {"delta_channel_count", atlas.deltas.flow_m3s.size()},
+        {"meander_count", atlas.meanders.x.size()},
+        {"oxbow_count", atlas.meanders.oxbow.size()},
         {"byte_order", "little"},
         {"spec", json::parse(spec_to_json(atlas.spec))},
         {"summary", summary_json(atlas.summary)},
@@ -335,6 +354,8 @@ WorldAtlas load_atlas(const std::string& directory) {
         for_each_delta_column(d, load("deltas", count("delta_count")));
         for_each_delta_ground_column(d, load("delta_ground", count("delta_ground_count")));
         for_each_delta_channel_column(d, load("delta_channels", count("delta_channel_count")));
+        for_each_meander_column(atlas.meanders, load("meanders", count("meander_count")));
+        for_each_oxbow_column(atlas.meanders, load("oxbows", count("oxbow_count")));
         for (std::size_t i = 0; i < d.size(); ++i) {
             const auto room = static_cast<std::size_t>(std::max<int>(0, d.wide[i])) *
                               static_cast<std::size_t>(std::max<int>(0, d.tall[i]));

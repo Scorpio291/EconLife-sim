@@ -141,6 +141,35 @@ Not here yet: what the ice leaves behind, such as moraines, and land that still 
 The `natural` map colours the ground by climate and slope. Its woods and trees are
 part of the picture and are not stored either.
 
+### Winding rivers
+
+No bend is placed. `src/meanders.cpp` lets a river wander over a flat plain for a long time
+when the planet is made:
+
+- **The outer bank gives way, and the bends upstream push along.** The bank moves with the
+  bend right there and, more strongly, with all bends upstream, which fade with the friction of
+  the bed (Howard and Knutson 1984). From an almost straight line come bends that grow, lean
+  downstream and close in on themselves.
+- **Cut-offs.** Where two bends come closer than 1.3 widths the river breaks through. What it
+  leaves is an oxbow lake, which slowly fills up, or is washed away when the river comes back.
+
+The plain is 600 river widths long and kept in the atlas, in widths, in `meanders` and
+`oxbows`. Every river follows it from a place of its own and in its own width, from cell to cell
+without a break. How far its bends have grown depends on where it runs:
+
+- **Room.** Steep land crowds the valley floor; where the valley turns sharply, the bends on
+  both sides of the turn share its inside. With less room the bends are smaller, but none is
+  sharper than 1.5 widths, and where they then meet, the river has cut through.
+- **Slope.** Above a certain slope for its flow a river splits around bars instead of winding
+  (Leopold and Wolman 1957). Roots hold banks together and raise that limit up to 3.4 times
+  (after Millar 2000); under a desert or ice they don't.
+
+A lesser river meets a larger one on the outside of a bend, a little downstream, and the large
+one is wider from there on. Small streams end where they come to a river or a larger stream.
+
+Not here yet: braided rivers with their many channels (they are drawn as one straight river),
+and the ridges and mud that winding rivers leave on their plains.
+
 ### River deltas
 
 No delta is placed or drawn. `src/delta_stage.cpp` works out what each river brings to the sea
@@ -155,7 +184,9 @@ and what the sea does to it, and `src/deltas.cpp` lets the land grow from that:
   shallow water fast. The longer way makes the river run less steeply and lifts its bed, until
   it breaks out and takes a shorter way, about where still water reaches up its bed (Ganti and
   others 2019). It cannot climb older land that is higher than its floods. In calm water a
-  mouth also splits around its own bar, after ten widths (Jerolmack and Swenson 2007).
+  mouth also splits around its own bar, after ten widths (Jerolmack and Swenson 2007). Water
+  has to reach the sea: a branch goes on through mud that others have laid in front of it, and
+  silts up if it finds no way.
 - **Waves**, from the wind and the open water it blows over. They carry away what sticks out
   more sharply than the river can keep up with (Nienhuis and others 2015), so a delta on a
   stormy coast is smooth and small, or not there at all.
@@ -165,7 +196,8 @@ river in a deep or stormy sea makes little. A planet gets some 240 deltas at res
 largest are 10,000 to 20,000 km2, like the Nile's and the Mississippi's. The atlas keeps them
 in `deltas` (one row each), `delta_ground` (the height of their land) and `delta_channels`
 (their branches with flow and level), and `river_ends` tells where a cell's river comes to one.
-Lesser rivers that come to the land of a larger one run on to its nearest channel.
+Lesser rivers that come to a channel of a larger one end in it, and where they come to its land
+they run on to the nearest channel.
 
 Not here yet: tides, and the funnels that they make of river mouths, deltas in lakes, and
 land that sinks under its own weight. An arm of the sea that is narrow for its river stays as
@@ -342,7 +374,8 @@ A setting that no step reads is an error, never ignored.
 
 `manifest.json` lists every column with its type, and the meaning of the codes.
 Each column is one little-endian array in `physical/<name>.bin` or
-`deposits/<name>.bin`, and for deltas in `deltas/`, `delta_ground/` and `delta_channels/`.
+`deposits/<name>.bin`, for deltas in `deltas/`, `delta_ground/` and `delta_channels/`, and for
+winding rivers in `meanders/` and `oxbows/`.
 `deposit_types.csv` holds the list the world was made with. In `physical/`, entry *i* of every column describes entry *i* of `cell`, which holds H3 indexes in ascending
 order. The content hash is checked on loading.
 

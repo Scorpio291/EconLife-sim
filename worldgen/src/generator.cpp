@@ -1,6 +1,7 @@
 #include "worldgen/generator.h"
 
 #include "grid.h"
+#include "meanders.h"
 #include "stages.h"
 
 namespace worldgen {
@@ -28,6 +29,7 @@ WorldAtlas generate(const WorldSpec& spec, const std::vector<DepositType>& depos
     cut_gorges(grid, traces, atlas);
     carve_ice(spec, grid, climate, atlas);
     build_deltas(climate, atlas);
+    atlas.meanders = grow_meanders(spec.seed);
     build_deposits(spec, grid, deposit_types, atlas);
     return atlas;
 }

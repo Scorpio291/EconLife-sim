@@ -18,7 +18,9 @@
 
 namespace worldgen {
 
+class Meanders;
 class Streams;
+struct Course;
 struct Vec3;
 
 enum class Water : uint8_t { none, sea, lake, river };
@@ -66,10 +68,11 @@ class Terrain {
     // Rivers run in smooth curves over a map that is bent a little, which gives them their
     // windings. These give a river's place on that map, from 0, where it comes into a cell
     // from the cell `from` (kNowhere: where it springs), to 1, and lead from a point of the
-    // planet to its place there and back. The way back takes some hundred times longer.
+    // planet to its place there and back. The way back takes some hundred times longer. On
+    // flat land the river itself winds to both sides of this way.
     Vec3 river_course(uint32_t cell, uint32_t from, double along) const;
-    Vec3 on_course_map(const Vec3& point, double spacing_km, uint32_t near_cell) const;
-    Vec3 off_course_map(const Vec3& place, double spacing_km, uint32_t near_cell) const;
+    Vec3 on_course_map(const Vec3& point, double spacing_km) const;
+    Vec3 off_course_map(const Vec3& place, double spacing_km) const;
 
     // The cell whose centre is nearest to a unit vector.
     uint32_t nearest_cell(double x, double y, double z, uint32_t near_cell = 0) const;
@@ -87,16 +90,28 @@ class Terrain {
    private:
     struct Shaped;  // a point of ground, and the streams beside it
     Shaped shape(const Vec3& point, double spacing_km, uint32_t near_cell,
-                 std::size_t stream_levels) const;
+                 std::size_t stream_levels, bool for_points) const;
 
-    // How far the map of rivers is bent at a point.
-    Vec3 bends(const Vec3& point, double rough, double spacing_km) const;
+    // A point's place on the map of rivers, and how the map is stretched there.
+    struct Bent;
+    Bent bent(const Vec3& point, double spacing_km) const;
+    bool carries(uint32_t cell) const;  // whether a river runs from it
+    double level_of(uint32_t cell) const;
+    double floor_widths(uint32_t cell) const;  // of the river's valley, in widths of the river
+    double winds(uint32_t cell) const;         // how far the river's bends can grow, 0 to 1
+    Course main_course(uint32_t cell, double come) const;
+    struct Courses;
+    const Courses& courses(uint32_t cell) const;  // good until the thread asks again
     // The deltas around a point of that map: the land they have built, and their channels.
     struct Built;
     Built built(const Vec3& place, uint32_t cell) const;
 
     const WorldAtlas* atlas_;
     std::shared_ptr<const Streams> streams_;
+    std::shared_ptr<const Meanders> meanders_;
+    uint64_t id_ = 0;                // tells planets apart in what each thread keeps
+    std::vector<uint32_t> largest_;  // the cell that sends each its largest river
+    std::vector<double> come_;       // where a cell's river leaves it along the pattern of meanders
     double spacing_km_ = 0.0;
     double lapse_c_per_m_ = 0.0;
     // Per cell: its centre, itself and its neighbours, the slope through them,
@@ -124,5 +139,8 @@ class Terrain {
 // What a river of this mean flow looks like in soft ground.
 double river_width_km(double discharge_m3s);
 double river_depth_m(double discharge_m3s);
+// How far off a river is, next to how far its wet banks reach: 0 at the edge of its water. Of
+// several rivers the one with the least counts as the nearest.
+double river_nearness(double distance_km, double width_km);
 
 }  // namespace worldgen

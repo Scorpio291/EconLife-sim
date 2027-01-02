@@ -158,8 +158,7 @@ Color ground_color(const Pixel& px) {
     c = mixed(c, rock, 0.7 * step(-2.0, -7.0, warmth) * step(0.1, 0.4, hidden));
     // Damp ground beside a river is green even in a desert.
     if (g.river_discharge_m3s > 0.0) {
-        const double beside =
-            (g.river_distance_km - 0.5 * g.river_width_km) / (0.15 + 3.0 * g.river_width_km);
+        const double beside = river_nearness(g.river_distance_km, g.river_width_km);
         c = mixed(c, {86, 116, 58},
                   0.75 * std::exp(-beside * beside) * step(0.0, 6.0, warmth) *
                       (1.0 - step(0.3, 0.6, lush)) * px.life);

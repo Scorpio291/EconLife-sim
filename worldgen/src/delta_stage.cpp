@@ -205,13 +205,49 @@ void build_deltas(const Climate& climate, WorldAtlas& atlas) {
         }
         return 0.0;
     };
+    // Whether the way from a to b crosses a channel of an earlier delta.
+    const auto crosses = [&](const Vec3& a, const Vec3& b) {
+        for (const Done& d : done) {
+            const auto across = [&](const Vec3& at) {
+                const Vec3 off = at - d.flat.origin;
+                return std::array<double, 2>{dot(off, d.flat.ahead) * d.flat.radius_km,
+                                             dot(off, d.flat.left) * d.flat.radius_km};
+            };
+            const std::array<double, 2> from = across(a), to = across(b);
+            if (std::hypot(from[0], from[1]) > 2.0 * d.reach_km || dot(a, d.flat.origin) < 0.0)
+                continue;
+            for (const DeltaChannel& c : d.channels) {
+                // On which side of a line from p to q a place lies.
+                const auto side = [](double px, double py, double qx, double qy, double x,
+                                     double y) {
+                    return (qx - px) * (y - py) - (qy - py) * (x - px) > 0.0;
+                };
+                const auto of_way = [&](std::size_t k) {
+                    return side(from[0], from[1], to[0], to[1], c.x_km[k], c.y_km[k]);
+                };
+                const auto of_channel = [&](const std::array<double, 2>& at) {
+                    return side(c.x_km[0], c.y_km[0], c.x_km[1], c.y_km[1], at[0], at[1]);
+                };
+                if (of_way(0) != of_way(1) && of_channel(from) != of_channel(to))
+                    return true;
+            }
+        }
+        return false;
+    };
     // A river that comes to the land of an earlier delta runs over it to the nearest channel.
+    // Where a channel lies in older land, it ends in that.
     // False if there is no such land on its way.
     const auto join = [&](uint32_t cell) {
         constexpr int kLooks = 64;
+        Vec3 before = normalized(terrain.river_course(cell, largest[cell], 0.0));
         for (int k = 0; k <= kLooks; ++k) {
             const double t = static_cast<double>(k) / kLooks;
             const Vec3 at = normalized(terrain.river_course(cell, largest[cell], t));
+            if (crosses(before, at)) {
+                ends[cell] = static_cast<float>(t);
+                return true;
+            }
+            before = at;
             if (built_m(at) <= 0.0)
                 continue;
             Done& d = done[whose];
@@ -266,7 +302,7 @@ void build_deltas(const Climate& climate, WorldAtlas& atlas) {
                 const double t = static_cast<double>(k) / kLooks;
                 const Vec3 here = terrain.river_course(cell, largest[cell], t);
                 const Water water =
-                    looked(terrain.off_course_map(here, rough_km, cell), rough_km, cell).water;
+                    looked(terrain.off_course_map(here, rough_km), rough_km, cell).water;
                 if (water != Water::sea) {
                     along = t;
                     at = normalized(here);
@@ -295,6 +331,17 @@ void build_deltas(const Climate& climate, WorldAtlas& atlas) {
         in.years = kYears;
         in.seed = random_u64(atlas.spec.seed, Stage::deltas, p.cell[cell]);
         in.waves_km3_a_year = waves / kSandTonnesM3 / 1000.0;
+        in.river_km.emplace_back(0.0, 0.0);
+        for (uint32_t c = cell; c != kNowhere && in.river_km.size() < 40; c = largest[c]) {
+            for (int k = 9; k >= 0; --k) {
+                const double t = 0.1 * k;
+                if (c == cell && t > along)
+                    continue;
+                const Vec3 off = terrain.river_course(c, largest[c], t) - at;
+                in.river_km.emplace_back(flat.radius_km * dot(off, flat.ahead),
+                                         flat.radius_km * dot(off, flat.left));
+            }
+        }
         // Lakes and hollows behind the shore are not the sea's.
         const auto height = [&](const GroundPoint& g) {
             return g.water == Water::sea ? std::min(-0.1, g.elevation_m)
@@ -302,7 +349,7 @@ void build_deltas(const Climate& climate, WorldAtlas& atlas) {
         };
         // The mouth in the landscape, which lies a little beside its place on the rivers' map.
         Flat real = flat;
-        real.origin = terrain.off_course_map(at, rough_km, cell);
+        real.origin = terrain.off_course_map(at, rough_km);
         real.ahead = normalized(flat.ahead - real.origin * dot(flat.ahead, real.origin));
         real.left = cross(real.origin, real.ahead);
         in.ground_m = [&](double x_km, double y_km) {
@@ -319,7 +366,7 @@ void build_deltas(const Climate& climate, WorldAtlas& atlas) {
             for (int b = -beyond; b < side + beyond; ++b) {
                 for (int a = -beyond; a < side + beyond; ++a) {
                     const Vec3 point = real.place((a - mouth_x) * step_km, (b - mouth_y) * step_km);
-                    const Vec3 off = terrain.on_course_map(point, step_km, near) - flat.origin;
+                    const Vec3 off = terrain.on_course_map(point, step_km) - flat.origin;
                     const double x = dot(off, flat.ahead) * flat.radius_km / step_km;
                     const double y = dot(off, flat.left) * flat.radius_km / step_km;
                     const int i = static_cast<int>(std::lround(x)) + mouth_x;

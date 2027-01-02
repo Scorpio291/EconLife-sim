@@ -19,8 +19,14 @@ constexpr double kBrooksKm = 0.8;
 // Of the distance between points. As far as a cell's own border, or valleys would repeat at
 // the spacing of the grid.
 constexpr double kOffCentre = 0.5;
-constexpr double kJoins = 0.35;  // a point this near to a coarser stream lies on it
+constexpr double kNearly = 0.05;
+constexpr int kTries = 8;
+constexpr int kLooksByDelta = 16;
+constexpr double kFarther = 1.5;  // as distances on the bent map are only nearly true
+constexpr double kJoins = 0.35;   // a point this near to a coarser stream lies on it
 constexpr double kValleyReach = 0.5;
+// Small streams wind by this share of the distance between them.
+constexpr double kStreamBends = 0.14;
 // How deep a stream that drains only its own surroundings cuts, next to the relief there.
 constexpr double kHeadwater = 0.4;
 // How much lower the ground lies on the weakest rock than on the hardest, next to the same.
@@ -58,13 +64,19 @@ struct Point {
     double height_m = 0.0;
     double relief_m = 0.0, above_m = 0.0;
     double late_m = 0.0, late_rise_m = 0.0, wall_m_km = 0.0, wall_km = 0.0;
-    bool joined = false;  // lies on a coarser stream
+    bool joined = false;  // lies on a coarser stream or a river
+    bool by_delta = false;
+    Vec3 from_stream;  // from the nearest of those to here
+    double stream_km = 1.0e9;
 };
 struct Link {
     H3Index cell = 0;
     H3Index down = 0;  // 0 where water gathers
     Vec3 at;
     bool joined = false;
+    // Where it comes to a coarser stream on the way there and ends.
+    bool meets = false;
+    Point end;
 };
 struct Bed {
     H3Index cell = 0;
@@ -114,9 +126,10 @@ struct KeptLevel {
 // Works out one level, keeping what the next pixel will ask for again.
 class Finder {
    public:
-    Finder(KeptLevel& kept, const StreamLevel& level, std::size_t index, uint64_t seed,
-           double radius_km, uint32_t near, const Streams::Ground& ground)
-        : kept_(kept),
+    Finder(const Streams& streams, KeptLevel& kept, const StreamLevel& level, std::size_t index,
+           uint64_t seed, double radius_km, uint32_t near, const Streams::Ground& ground)
+        : streams_(streams),
+          kept_(kept),
           level_(level),
           index_(index),
           seed_(seed),
@@ -144,16 +157,24 @@ class Finder {
             const Link from = link(c);
             if (from.down == 0)
                 continue;
-            const Link to = link(from.down);
-            const Vec3 line = to.at - from.at;
+            const Vec3 ends = from.meets ? from.end.at : link(from.down).at;
+            const Vec3 line = ends - from.at;
             const double part = std::clamp(
                 dot(centre - from.at, line) / std::max(1e-18, dot(line, line)), 0.0, 1.0);
             const Vec3 gap = centre - (from.at + line * part);
             if (dot(gap, gap) < within * within) {
                 const double own = std::sqrt(0.75) * level_.apart_km * level_.apart_km;
-                const Bed high = bed(c), low = bed(from.down);
-                Stretch s{from.at,     to.at,      high.height_m, low.height_m,
-                          high.late_m, low.late_m, 0.0,           0.0};
+                const Bed high = bed(c);
+                const Bed low = from.meets ? cut(from.end, high.cells) : bed(from.down);
+                // Streams lie in their own bends, and have to end where those of others are.
+                Stretch s{streams_.bent(from.at, index_, 0.0),
+                          streams_.bent(ends, index_, 0.0),
+                          high.height_m,
+                          std::min(low.height_m, high.height_m),
+                          high.late_m,
+                          low.late_m,
+                          0.0,
+                          0.0};
                 if (!from.joined && level_.apart_km > kBrooksKm) {
                     s.from_km2 = (high.cells - 0.7) * own;  // it starts inside its own land
                     s.to_km2 = high.cells * own;
@@ -228,19 +249,9 @@ class Finder {
         out.at = normalized(centre + (shift - centre * dot(shift, centre)) *
                                          (kOffCentre * level_.apart_km / radius_km_));
         StreamGround g = ground_(out.at, index_, near_);
-        if (g.by_stream && g.stream_km < kJoins * level_.apart_km) {
-            out.at = normalized(g.stream);
-            out.joined = true;
-            g = ground_(out.at, index_, g.cell);
-        }
-        near_ = g.cell;
-        out.height_m = g.height_m;
-        out.relief_m = g.relief_m;
-        out.above_m = g.above_m;
-        out.late_m = g.late_m;
-        out.late_rise_m = g.late_rise_m;
-        out.wall_m_km = g.wall_m_km;
-        out.wall_km = g.wall_km;
+        if (g.by_stream && g.stream_km < kJoins * level_.apart_km)
+            join(out, g);
+        describe(out, g);
         // Rock is uneven: where it is weak the ground lies lower, and streams gather there
         // instead of running side by side.
         if (out.above_m > 0.0 && !out.joined) {
@@ -251,6 +262,100 @@ class Finder {
             out.above_m -= lower;
         }
         return kept_.points.keep(std::move(out));
+    }
+
+    // Moves a point to the stream beside it.
+    void join(Point& out, StreamGround& g) {
+        // From afar the way there is a guess where the stream bends; from closer by a better one,
+        // and from very near it needs no other look.
+        const Vec3 from = out.at;
+        const StreamGround before = g;
+        for (int k = 0; k < kTries; ++k) {
+            out.at = normalized(g.stream);
+            // Led ever farther away, it would end beyond where anybody looks for it.
+            if (radius_km_ * length(out.at - from) > kFarther * kJoins * level_.apart_km)
+                break;
+            if (g.stream_km <= kNearly * level_.apart_km) {
+                g.stream_km = 0.0;
+                out.joined = true;
+                return;
+            }
+            g = ground_(out.at, index_, g.cell);
+            if (!g.by_stream)
+                break;
+        }
+        out.at = from;
+        g = before;
+    }
+    void describe(Point& out, const StreamGround& g) {
+        near_ = g.cell;
+        out.height_m = g.height_m;
+        out.relief_m = g.relief_m;
+        out.above_m = g.above_m;
+        out.late_m = g.late_m;
+        out.late_rise_m = g.late_rise_m;
+        out.wall_m_km = g.wall_m_km;
+        out.wall_km = g.wall_km;
+        out.by_delta = g.by_delta;
+        if (g.by_stream) {
+            out.from_stream = out.at - g.stream;
+            out.stream_km = g.stream_km;
+        }
+    }
+
+    // Where the way from one point to the next crosses a coarser stream, it ends there.
+    void meet(Link& out, const Point& here, const Point& there) {
+        if (here.joined)
+            return;
+        // A stream that the way crosses is no farther from either end than the other end is. Only
+        // the channels of a delta don't show from there.
+        const bool by_delta = here.by_delta || there.by_delta;
+        const double far_km = kFarther * radius_km_ * length(there.at - here.at);
+        if (!by_delta && (here.stream_km > far_km || there.stream_km > far_km))
+            return;
+        struct Look {
+            Vec3 at, off;  // `off` leads here from the nearest point of a stream
+            double stream_km;
+        };
+        const auto crosses = [&](const Look& a, const Look& b, const Look& seen) {
+            const Vec3 way = b.at - a.at;
+            if (seen.stream_km > radius_km_ * length(way))
+                return false;
+            // If the way changes sides at the stream, these are the shares of it on each.
+            const double before = dot(a.at - seen.at + seen.off, seen.off);
+            const double after = dot(b.at - seen.at + seen.off, seen.off);
+            if (before * after >= 0.0)
+                return false;
+            const Vec3 near = normalized(a.at + way * (before / (before - after)));
+            StreamGround g = ground_(near, index_, near_);
+            if (!g.by_stream || g.stream_km > kJoins * level_.apart_km)
+                return false;
+            out.end.at = near;
+            join(out.end, g);
+            out.meets = out.end.joined;
+            if (out.meets)
+                describe(out.end, g);
+            return out.meets;
+        };
+        // On the way another one can be nearer. Not for the small ones, which show no water.
+        int looks = 1;
+        if (level_.apart_km > kBrooksKm)
+            looks = by_delta ? kLooksByDelta : 2;
+        const Look last{there.at, there.from_stream, there.stream_km};
+        Look a{here.at, here.from_stream, here.stream_km};
+        for (int k = 1; k <= looks; ++k) {
+            Look b = last;
+            if (k < looks) {
+                const double part = static_cast<double>(k) / looks;
+                b.at = normalized(here.at + (there.at - here.at) * part);
+                const StreamGround g = ground_(b.at, index_, near_);
+                b.off = b.at - g.stream;
+                b.stream_km = g.by_stream ? g.stream_km : 1.0e9;
+            }
+            if (crosses(a, b, a) || (k < looks && crosses(a, b, b)))
+                return;
+            a = b;
+        }
     }
 
     Link link(H3Index cell) {
@@ -267,13 +372,16 @@ class Finder {
             if (c == 0)
                 continue;
             const Point there = point(c);
-            if (there.height_m < lowest) {
+            // Water that has come to a river stays in it.
+            if (there.height_m < lowest && (there.joined || !here.joined)) {
                 lowest = there.height_m;
                 out.down = c;
             }
         }
         if (here.above_m <= 0.0)
             out.down = 0;  // the sea, or the bottom of a basin
+        if (out.down != 0)
+            meet(out, here, point(out.down));
         return kept_.links.keep(std::move(out));
     }
 
@@ -283,9 +391,13 @@ class Finder {
         if (steps == 0)
             return cells;
         const std::array<H3Index, 6> around = place(cell).around;
-        for (const H3Index c : around)
-            if (c != 0 && link(c).down == cell)
+        for (const H3Index c : around) {
+            if (c == 0)
+                continue;
+            const Link from = link(c);
+            if (from.down == cell && !from.meets)
                 cells += drained(c, steps - 1);
+        }
         return cells;
     }
 
@@ -299,11 +411,11 @@ class Finder {
     }
 
     // How deep a stream would cut here if it ran nowhere.
-    Bed cut(H3Index cell) {
-        const Point here = point(cell);
+    Bed cut(H3Index cell) { return cut(point(cell), drained(cell, kStepsUp)); }
+    Bed cut(const Point& here, double cells) const {
         Bed out;
-        out.cell = cell;
-        out.cells = drained(cell, kStepsUp);
+        out.cell = here.cell;
+        out.cells = cells;
         if (here.above_m <= 0.0) {
             out.height_m = here.height_m - here.above_m;  // at the level of the water there
             return out;
@@ -345,6 +457,12 @@ class Finder {
             }
             way.push_back(cut(c));
             const Link here = link(c);
+            if (here.meets) {
+                const Bed end = cut(here.end, way.back().cells);
+                next_m = end.height_m;
+                next_low_m = next_m - end.late_m;
+                break;
+            }
             c = here.joined ? 0 : here.down;
         }
         for (std::size_t k = way.size(); k-- > 0;) {
@@ -357,6 +475,7 @@ class Finder {
         return way.front();
     }
 
+    const Streams& streams_;
     KeptLevel& kept_;
     const StreamLevel& level_;
     std::size_t index_;
@@ -392,7 +511,9 @@ Streams::Streams(uint64_t seed, double radius_km, double cell_spacing_km, int ce
 }
 
 Streams::Kept& Streams::kept() const {
-    thread_local Kept kept;
+    // For two planets, or a game that compares them would begin anew with every point.
+    thread_local std::array<Kept, 2> lately;
+    Kept& kept = lately[id_ % 2];
     if (kept.id != id_) {
         kept.id = id_;
         kept.levels.clear();
@@ -401,9 +522,28 @@ Streams::Kept& Streams::kept() const {
     return kept;
 }
 
+Vec3 Streams::bent(const Vec3& at, std::size_t level, double spacing_km) const {
+    Vec3 place = at;
+    double wave = 0.8 * levels_[level].apart_km, swing = kStreamBends * levels_[level].apart_km;
+    // Streams wind at every size; ravines run straighter down their slopes.
+    const uint64_t sizes = level < 4 ? 5 - level : 1;
+    for (uint64_t o = 0; o < sizes && (o == 0 || wave > 4.0 * spacing_km); ++o) {
+        const Vec3 q = place * (radius_km_ / wave);
+        const uint64_t field = 3 * (8 * level + o);
+        place = place + Vec3{octave_noise(seed_, Stage::stream_bends, field, q),
+                             octave_noise(seed_, Stage::stream_bends, field + 1, q),
+                             octave_noise(seed_, Stage::stream_bends, field + 2, q)} *
+                            (swing / radius_km_);
+        wave *= 0.5;
+        swing *= 0.5;
+    }
+    return place;
+}
+
 const std::vector<Stretch>& Streams::near(const Vec3& at, std::size_t level, uint32_t cell,
                                           const Ground& ground) const {
-    return Finder(kept().levels[level], levels_[level], level, seed_, radius_km_, cell, ground)
+    return Finder(*this, kept().levels[level], levels_[level], level, seed_, radius_km_, cell,
+                  ground)
         .home(at)
         .stretches;
 }

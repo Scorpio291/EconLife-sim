@@ -15,7 +15,7 @@
 
 namespace worldgen {
 
-inline constexpr uint32_t kAtlasSchemaVersion = 7;
+inline constexpr uint32_t kAtlasSchemaVersion = 8;
 
 // Stored values: append new ones at the end, never renumber.
 enum class CrustType : uint8_t { oceanic = 0, continental = 1 };
@@ -154,6 +154,16 @@ struct DeltaLayer {
     std::size_t size() const { return cell.size(); }
 };
 
+// The windings of the planet's rivers on soft, flat ground: one long stretch that all of them
+// follow, each from a place of its own. In widths of the river, x down the valley and y to the
+// left. Ask Terrain for real places.
+struct MeanderLayer {
+    std::vector<float> x, y;
+    // Bends that the river has cut off, piece by piece, and their age: 0 new, 1 silted up.
+    std::vector<uint32_t> oxbow;  // which one the point belongs to
+    std::vector<float> oxbow_x, oxbow_y, oxbow_age;
+};
+
 // Planet-wide results. Everything here follows from the spec.
 struct PlanetSummary {
     double surface_area_km2 = 0.0;
@@ -178,6 +188,7 @@ struct WorldAtlas {
     std::vector<DepositType> deposit_types;
     DepositLayer deposits;
     DeltaLayer deltas;
+    MeanderLayer meanders;
     PlanetSummary summary;
 
     std::size_t cell_count() const { return physical.cell.size(); }
