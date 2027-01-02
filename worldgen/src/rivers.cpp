@@ -5,6 +5,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <tuple>
 
 #include "random.h"
@@ -42,6 +43,8 @@ constexpr double kThroughGround = 0.5;
 constexpr double kGroundDays = 3.0 * kDaysPerMonth;
 constexpr double kRiverKmPerDay = 0.8 * 86.4;  // 0.8 m/s
 constexpr double kLakeSwingM = 1.0;  // a lake this much above its rim empties at the flow it had
+
+constexpr int kSaltLakeRounds = 5;  // in which salt lakes rise and fall with their rivers
 
 struct Drainage {
     std::vector<uint32_t> order;  // from the outlets up
@@ -92,7 +95,10 @@ Drainage drain(const Grid& grid, const std::vector<double>& height,
         double steepest = 0.0;
         for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e) {
             const uint32_t b = grid.neighbor[e];
-            const double fall = (d.filled[i] - d.filled[b]) / grid.distance_km(i, b);
+            if (d.filled[b] >= d.filled[i])
+                continue;
+            // Down the ground itself: water runs into a hollow, and leaves it at its rim.
+            const double fall = (height[i] - height[b]) / grid.distance_km(i, b);
             if (fall > steepest) {
                 steepest = fall;
                 d.down[i] = b;
@@ -186,32 +192,90 @@ Waters settle(const Grid& grid, const std::vector<double>& height,
     w.closed.assign(n, 0);
     std::vector<double> top = height;  // of the ground, or of a lake without an outlet
     std::vector<double> spill(n, 0.0);
-    std::vector<uint8_t> wet(n, 0);
-    const auto gather = [&] {
-        w.flow.assign(n, 0.0);
-        for (std::size_t k = n; k-- > 0;) {
-            const uint32_t i = w.d.order[k];
-            if (ocean[i] != 0)
-                continue;
-            w.flow[i] = std::max(
-                0.0, w.flow[i] + (wet[i] != 0 ? -supply.dries[i] * grid.area_km2[i] * kM3sPerMmKm2
-                                              : supply.runoff[i]));
-            const uint32_t to = w.d.down[i];
-            if (to != kNoCell && w.outlet[i] == 0)
-                w.flow[to] += after_crossing(w.flow[i], grid.distance_km(i, to),
-                                             supply.dries[i] + supply.leaks[i]);
-        }
-    };
     // Hollows hold lakes. Where a lake would lose more to the air than flows in, it
     // never fills to the brim: it has no outlet and ends as a salt lake. That can
-    // starve the next lake downstream, so look again until nothing changes. Every look
-    // but the last closes at least one lake for good.
+    // starve the next lake downstream, so look again until nothing changes. By then the ways of
+    // the water have changed, and a lake that closed early may get another river or have lost
+    // its own. Those rise or fall to fit the water that does come, and one that now runs over
+    // is no longer closed. Two lakes could pass a river to and fro for ever, so after a few
+    // rounds only those that run over change, each once.
+    struct Closed {
+        std::vector<uint32_t> cells;  // of its whole hollow, in the order in which they flood
+        std::vector<double> floods;   // at which level each does
+        std::size_t under;            // how many are under water
+    };
+    std::map<uint32_t, Closed> salt;  // by its lowest cell
+    // A hollow beside a river, which runs over its rim and not through it, is kept full by the
+    // river, which pays for what the air takes. By the lowest cell, with the cell on the rim.
+    std::map<uint32_t, uint32_t> beside;
+    // How many cells a lake covers when the air takes all that comes.
+    const auto covers = [&](const std::vector<uint32_t>& cells, double comes) {
+        double lost = 0.0;
+        for (std::size_t c = 0; c < cells.size(); ++c) {
+            // Its own runoff no longer runs off once it is under water.
+            const uint32_t i = cells[c];
+            lost +=
+                std::max(0.0, supply.dries[i]) * grid.area_km2[i] * kM3sPerMmKm2 + supply.runoff[i];
+            if (lost > comes)
+                return c;
+        }
+        return cells.size();
+    };
+    int rounds = 0;
+    const auto measure_again = [&] {
+        std::vector<uint32_t> in(n, kNoCell);
+        std::map<uint32_t, double> inflow;
+        for (const auto& [low, lake] : salt) {
+            in[low] = low;
+            inflow[low] += supply.runoff[low];
+            for (std::size_t c = 1; c < lake.under; ++c) {
+                in[lake.cells[c]] = low;
+                inflow[low] += supply.runoff[lake.cells[c]];
+            }
+        }
+        for (uint32_t i = 0; i < n; ++i) {
+            const uint32_t to = w.d.down[i];
+            if (to != kNoCell && w.outlet[i] == 0 && in[to] != kNoCell && in[i] != in[to])
+                inflow[in[to]] += after_crossing(w.flow[i], grid.distance_km(i, to),
+                                                 supply.dries[i] + supply.leaks[i]);
+        }
+        const bool settling = ++rounds <= kSaltLakeRounds;
+        bool changed = false;
+        if (settling)
+            changed = std::erase_if(beside, [&](const auto& b) {
+                          return b.second != kNoCell && w.flow[b.second] <= 0.0;
+                      }) > 0;
+        for (const auto& [low, comes] : inflow) {
+            const auto known = salt.find(low);
+            if (known == salt.end())
+                continue;  // drowned by a lake below
+            Closed& lake = known->second;
+            const std::size_t reach = covers(lake.cells, comes);
+            if (reach == lake.under || (!settling && reach < lake.cells.size()))
+                continue;
+            changed = true;
+            for (std::size_t c = 0; c < lake.under; ++c)
+                top[lake.cells[c]] = height[lake.cells[c]];
+            lake.under = reach;
+            for (std::size_t c = 0; c < reach; ++c) {
+                const uint32_t i = lake.cells[c];
+                if (reach < lake.cells.size())
+                    top[i] = lake.floods[reach];
+                if (i != low && salt.erase(i) != 0)
+                    w.outlet[i] = w.closed[i] = 0;
+            }
+            if (reach == lake.cells.size()) {
+                w.outlet[low] = w.closed[low] = 0;
+                salt.erase(known);
+                beside.emplace(low, kNoCell);
+            }
+        }
+        return changed;
+    };
     for (bool again = true; again;) {
         again = false;
         w.d = drain(grid, top, w.outlet);
         w.level = top;
-        std::fill(wet.begin(), wet.end(), uint8_t{0});
-        gather();
         std::vector<uint32_t> lake_of(n, kNoCell);
         std::vector<std::vector<uint32_t>> lakes;
         for (const uint32_t i : w.d.order) {
@@ -226,39 +290,71 @@ Waters settle(const Grid& grid, const std::vector<double>& height,
             }
             lakes[lake_of[i]].push_back(i);
         }
-        for (uint32_t k = 0; k < lakes.size(); ++k) {
+        // Fills lake k, and returns what runs out of it.
+        const auto fill = [&](uint32_t k, double comes) {
             std::vector<uint32_t>& lake = lakes[k];
-            const double inflow = w.flow[lake.front()];
             const double brim = w.d.filled[lake.front()];
+            const uint32_t rim = w.d.down[lake.front()];
             fill_order(grid, top, lake_of, k, lake, spill);
-            double lost = 0.0;
-            std::size_t reach = 0;
-            while (reach < lake.size()) {
-                const uint32_t i = lake[reach];
-                // Its own runoff no longer runs off once it is under water.
-                lost += std::max(0.0, supply.dries[i]) * grid.area_km2[i] * kM3sPerMmKm2 +
-                        supply.runoff[i];
-                if (lost > inflow)
-                    break;
-                ++reach;
+            const uint32_t low = lake.front();
+            std::size_t reach = covers(lake, comes);
+            if (const auto by = beside.find(low); by != beside.end()) {
+                by->second = rim;
+                reach = lake.size();
             }
             const bool full = reach == lake.size();
             const double level = full ? brim : spill[lake[reach]];
-            for (std::size_t c = 0; c < lake.size(); ++c) {
-                const uint32_t i = lake[c];
-                if (c < reach)
-                    w.level[i] = level;
-                wet[i] = c < reach ? 1 : 0;
-                if (!full && c < reach)
-                    top[i] = level;
+            for (std::size_t c = 0; c < reach; ++c) {
+                w.level[lake[c]] = level;
+                if (!full)
+                    top[lake[c]] = level;
             }
-            if (!full) {
-                w.outlet[lake.front()] = 1;
-                w.closed[lake.front()] = 1;
-                again = true;
+            if (full) {
+                for (const uint32_t i : lake)
+                    comes -= std::max(0.0, supply.dries[i]) * grid.area_km2[i] * kM3sPerMmKm2 +
+                             supply.runoff[i];
+                return comes;
             }
+            w.outlet[low] = w.closed[low] = 1;
+            again = true;
+            std::vector<double> floods(lake.size());
+            for (std::size_t c = 0; c < lake.size(); ++c)
+                floods[c] = spill[lake[c]];
+            salt[low] = {lake, std::move(floods), reach};
+            return 0.0;
+        };
+        // Down every river, lake by lake, as a lake passes on only what it does not lose itself.
+        w.flow.assign(n, 0.0);
+        std::vector<double> inflow(lakes.size(), 0.0);  // at the shores, and its own runoff
+        std::vector<std::size_t> left(lakes.size());
+        for (std::size_t k = 0; k < lakes.size(); ++k)
+            left[k] = lakes[k].size();
+        for (std::size_t o = n; o-- > 0;) {
+            const uint32_t i = w.d.order[o];
+            if (ocean[i] != 0)
+                continue;
+            w.flow[i] += supply.runoff[i];
+            const uint32_t k = lake_of[i], to = w.d.down[i];
+            if (k != kNoCell) {
+                inflow[k] += supply.runoff[i];
+                if (--left[k] == 0)  // the last of its cells is its way out
+                    w.flow[i] = fill(k, inflow[k]);
+            }
+            if (to == kNoCell || w.outlet[i] != 0)
+                continue;
+            const double arrives = w.flow[i] < 0.0
+                                       ? w.flow[i]  // drawn from the river on the rim
+                                       : after_crossing(w.flow[i], grid.distance_km(i, to),
+                                                        supply.dries[i] + supply.leaks[i]);
+            w.flow[to] += arrives;
+            if (lake_of[to] != kNoCell && lake_of[to] != k)
+                inflow[lake_of[to]] += arrives;
         }
+        if (!again)
+            again = measure_again();
     }
+    for (double& flow : w.flow)
+        flow = std::max(0.0, flow);
     std::vector<double> area(n, 0.0);
     w.upstream.assign(n, 0.0);
     for (std::size_t k = n; k-- > 0;) {

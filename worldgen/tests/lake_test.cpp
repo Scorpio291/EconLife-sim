@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 #include "made.h"
@@ -79,6 +80,39 @@ TEST_CASE("worldgen: mud fills shallow lakes and dry air shrinks them", "[worldg
         return most;
     };
     REQUIRE(deepest(dry) < 0.5 * deepest(clean));
+}
+
+TEST_CASE("worldgen: a river that no desert can dry up ends in a lake", "[worldgen]") {
+    for (const uint64_t seed : {3u, 9u}) {
+        const WorldAtlas atlas = made(planet(seed));
+        const PhysicalLayer& p = atlas.physical;
+        const double radius = atlas.spec.planet.radius_km;
+        const double area_km2 =
+            4.0 * 3.14159265 * radius * radius / static_cast<double>(atlas.cell_count());
+        const auto dry_land = [&](uint32_t i) {
+            return p.surface[i] != static_cast<uint8_t>(Surface::ocean);
+        };
+        std::vector<double> comes(atlas.cell_count(), 0.0);
+        for (uint32_t i = 0; i < atlas.cell_count(); ++i) {
+            const uint32_t to = p.downstream[i];
+            if (to != kNowhere && dry_land(i) && dry_land(to))
+                comes[to] += static_cast<double>(p.discharge_m3s[i]);
+        }
+        int basins = 0;
+        for (uint32_t i = 0; i < atlas.cell_count(); ++i) {
+            if (!dry_land(i) || p.downstream[i] != kNowhere || comes[i] == 0.0)
+                continue;
+            ++basins;
+            if (p.water_level_m[i] > p.elevation_m[i])
+                continue;
+            // What the air can take in a year from open water, by Turc's rule for its warmth.
+            const double warm = std::max(0.0, static_cast<double>(p.temperature_c[i]));
+            const double takes_mm = 300.0 + 25.0 * warm + 0.05 * warm * warm * warm;
+            CAPTURE(seed, i, comes[i]);
+            CHECK(comes[i] < takes_mm * area_km2 * 1000.0 / (365.25 * 86400.0));
+        }
+        CHECK(basins > 20);
+    }
 }
 
 TEST_CASE("worldgen: most small lakes lie where ice has been", "[worldgen]") {

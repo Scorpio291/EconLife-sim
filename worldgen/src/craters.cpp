@@ -238,9 +238,11 @@ void strike(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
         const Hole widest = hole_of(most, kIronDensity, 1.0, gravity);
         if (widest.across_km < kSmallestKm)
             continue;
+        // Mud buries those in the sea, and the slowest where it is deep.
         const double shows = std::log(std::max(1.0, widest.depth_m / kShowsM));
-        const double oldest =
-            std::min(kOldestMyr, shows / (kWearsCold * within_square(widest.across_km)));
+        const double oldest = std::min(
+            kOldestMyr, shows * std::max(1.0 / (kWearsCold * within_square(widest.across_km)),
+                                         widest.depth_m / kDeepMud));
         const double each = 1.0 / (1.0 / myr_between(mt) -
                                    1.0 / myr_between(2.0 * mt));  // Myr from one to the next
         double age = 0.0;

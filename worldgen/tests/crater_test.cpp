@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "craters.h"
@@ -179,4 +180,45 @@ TEST_CASE("craters lie in the ground, and lakes in them stand level", "[worldgen
     }
     REQUIRE(seen > 15);
     CHECK(lakes > 5);
+}
+
+TEST_CASE("of two craters the later one lies on top, however they are listed",
+          "[worldgen][craters]") {
+    const WorldAtlas none = struck(4, 0.0);
+    const PhysicalLayer& p = none.physical;
+    // A place on land, far from rivers and their mud, which is younger than any crater.
+    uint32_t cell = 0;
+    while (p.surface[cell] != static_cast<uint8_t>(Surface::land) || p.discharge_m3s[cell] > 2.0F ||
+           p.elevation_m[cell] < 100.0F || p.trough_bed_m[cell] > 0.0F ||
+           p.water_level_m[cell] > p.elevation_m[cell])
+        ++cell;
+    const double lat = p.latitude_deg[cell], lng = p.longitude_deg[cell];
+    const double deg_km = 180.0 / 3.14159265 / none.spec.planet.radius_km;
+    const auto two = [&](bool old_first) {
+        WorldAtlas atlas = none;
+        CraterLayer& c = atlas.craters;
+        for (const bool old : {old_first, !old_first}) {
+            c.cell.push_back(cell);
+            c.latitude_deg.push_back(old ? lat : lat + 4.0 * deg_km);
+            c.longitude_deg.push_back(lng);
+            c.across_km.push_back(old ? 10.0F : 9.0F);
+            c.depth_m.push_back(500.0F);
+            c.rim_m.push_back(150.0F);
+            c.left.push_back(1.0F);
+            c.age_myr.push_back(old ? 20.0F : 1.0F);
+            c.impactor_m.push_back(500.0F);
+            c.iron.push_back(0);
+            c.mud_m.push_back(-std::numeric_limits<float>::infinity());
+            c.water_m.push_back(-std::numeric_limits<float>::infinity());
+        }
+        return atlas;
+    };
+    const WorldAtlas one = two(true), other = two(false);
+    const Terrain a(one), b(other);
+    for (double km = -6.0; km <= 10.0; km += 0.5)
+        CHECK(a.at(lat + km * deg_km, lng, 0.05, cell).elevation_m ==
+              b.at(lat + km * deg_km, lng, 0.05, cell).elevation_m);
+    // The floor of the later one lies where the rim of the other was.
+    CHECK(a.at(lat + 5.0 * deg_km, lng, 0.05, cell).elevation_m <
+          a.at(lat - 5.0 * deg_km, lng, 0.05, cell).elevation_m - 200.0);
 }

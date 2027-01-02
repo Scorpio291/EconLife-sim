@@ -54,6 +54,8 @@ class Terrain {
    public:
     // Keeps a reference: the atlas must outlive the terrain and stay unchanged.
     explicit Terrain(const WorldAtlas& atlas);
+    // To be told when the ends of rivers in the atlas have changed since.
+    void rivers_changed();
 
     // The ground at a point. Shapes smaller than about twice `spacing_km`, the
     // distance between the points asked for, are left out: sampled so far apart
@@ -66,7 +68,10 @@ class Terrain {
                              uint32_t near_cell = 0) const;
 
     // The same without the small valleys, which take most of the time.
-    GroundPoint without_streams(const Vec3& point, double spacing_km, uint32_t near_cell) const;
+    // `filled` is false for hollows below the sea as they were before rivers that run through
+    // them had filled them.
+    GroundPoint without_streams(const Vec3& point, double spacing_km, uint32_t near_cell,
+                                bool filled = true) const;
 
     // Rivers run in smooth curves over a map that is bent a little, which gives them their
     // windings. These give a river's place on that map, from 0, where it comes into a cell
@@ -74,6 +79,8 @@ class Terrain {
     // planet to its place there and back. The way back takes some hundred times longer. On
     // flat land the river itself winds to both sides of this way.
     Vec3 river_course(uint32_t cell, uint32_t from, double along) const;
+    // The same for a lesser river from the cell `from`, on its way through the next cell.
+    Vec3 side_course(uint32_t from, double along) const;
     Vec3 on_course_map(const Vec3& point, double spacing_km) const;
     Vec3 off_course_map(const Vec3& place, double spacing_km) const;
 
@@ -99,8 +106,8 @@ class Terrain {
    private:
     struct Shaped;  // a point of ground, and the streams beside it
     Shaped shape(const Vec3& point, double spacing_km, uint32_t near_cell,
-                 std::size_t stream_levels, bool for_points,
-                 uint32_t before_crater = 0xffffffffU) const;
+                 std::size_t stream_levels, bool for_points, uint32_t before_crater = 0xffffffffU,
+                 bool filled = true) const;
 
     // A point's place on the map of rivers, and how the map is stretched there.
     struct Bent;
@@ -114,15 +121,20 @@ class Terrain {
     Pit pit_at(const Vec3& point, double spacing_km, uint32_t cell, double from_km, double to_km,
                bool faded, uint32_t before_crater) const;
     bool carries(uint32_t cell) const;  // whether a river runs from it
+    // Whether the river ends in the next cell: in the sea, or at the bottom of a basin.
+    bool last(uint32_t cell) const;
     double level_of(uint32_t cell) const;
+    double leaves_at_m(uint32_t cell) const;   // the level where its river comes to the next cell
     double floor_widths(uint32_t cell) const;  // of the river's valley, in widths of the river
     double winds(uint32_t cell) const;         // how far the river's bends can grow, 0 to 1
     Course main_course(uint32_t cell, double come) const;
+    bool drowned(uint32_t cell) const;  // in the sea, with a river's old valley in it
+    Course drowned_course(uint32_t cell) const;
     struct Courses;
     const Courses& courses(uint32_t cell) const;  // good until the thread asks again
     // The deltas around a point of that map: the land they have built, and their channels.
     struct Built;
-    Built built(const Vec3& place, uint32_t cell) const;
+    Built built(const Vec3& point, const Bent& map, uint32_t cell) const;
 
     const WorldAtlas* atlas_;
     std::shared_ptr<const Streams> streams_;
@@ -168,5 +180,6 @@ double river_depth_m(double discharge_m3s);
 // How far off a river is, next to how far its wet banks reach: 0 at the edge of its water. Of
 // several rivers the one with the least counts as the nearest.
 double river_nearness(double distance_km, double width_km);
+double river_reach_km(double width_km);  // where that is 2, and nothing of it shows any more
 
 }  // namespace worldgen

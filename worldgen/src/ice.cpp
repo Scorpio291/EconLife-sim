@@ -481,6 +481,7 @@ void let_rise(const Grid& grid, const IceAges& ages, WorldAtlas& atlas) {
     PlanetSummary& s = atlas.summary;
     double land_km2 = 0.0;
     s.ocean_volume_km3 = 0.0;
+    s.min_elevation_m = *std::min_element(p.elevation_m.begin(), p.elevation_m.end());
     for (std::size_t i = 0; i < n; ++i) {
         if (p.surface[i] == static_cast<uint8_t>(Surface::ocean)) {
             s.ocean_volume_km3 -= static_cast<double>(p.elevation_m[i]) / 1000.0 * grid.area_km2[i];
