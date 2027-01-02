@@ -206,7 +206,8 @@ TEST_CASE("worldgen: no stream runs uphill where the relief changes", "[worldgen
 }
 
 TEST_CASE("worldgen: rivers leave no ridges in the lakes they cross", "[worldgen]") {
-    const WorldAtlas atlas = planet(15, 4);
+    // (The sea has come into the lakes of planet 15, where ice has pressed the land down.)
+    const WorldAtlas atlas = planet(5, 4);
     const Terrain terrain(atlas);
     const PhysicalLayer& p = atlas.physical;
     const auto deep = [&](uint32_t i) {

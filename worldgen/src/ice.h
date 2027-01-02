@@ -31,12 +31,28 @@ struct IceAgeInput {
 };
 
 struct IceAges {
-    std::vector<double> thickest_m;  // of ice at the height of an ice age, mean over the cell
-    std::vector<double> bed_m2;      // cross-section carved along the cell's river
-    std::vector<double> fall_m;      // of the ice surface from a cell to the one downstream
+    std::vector<double> thickest_m;   // of ice at the height of an ice age, mean over the cell
+    std::vector<double> bed_m2;       // cross-section carved along the cell's river
+    std::vector<double> fall_m;       // of the ice surface from a cell to the one downstream
+    std::vector<double> still_low_m;  // how far the ground that ice pressed down has yet to rise
+    // The highest that the sea has stood since the ice left, next to the ground as it lies today;
+    // 0 if never higher than now.
+    std::vector<double> old_shore_m;
 };
 
 IceAges follow_ice(const Grid& grid, const IceAgeInput& in);
+
+// Ground gives way under ice, and rises again, in two ways at once: fast in the soft rock right
+// below the crust, slowly in the stiff rock far below. Three figures for the north of the Gulf of
+// Bothnia settle how fast and how much (Poutanen and Steffen 2014): ice had pressed the ground
+// down some 500 m when it left 10,500 years ago, 90 to 130 m are still to come, and it rises by
+// 10 mm a year.
+struct Gives {
+    double share, years;
+};
+inline constexpr std::array<Gives, 2> kGround{{{0.55, 3000.0}, {0.45, 11000.0}}};
+// The last ice age ended so long ago.
+inline constexpr double kSinceIceYears = 11.7e3;
 
 // The highest place of a valley's bed from share `from_t` of its way through a cell on. Each
 // array holds the values where it comes in, in the middle and where it leaves.

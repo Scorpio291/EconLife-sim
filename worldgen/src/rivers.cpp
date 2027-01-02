@@ -402,6 +402,7 @@ void build_rivers(const Grid& grid, const Climate& climate, WorldAtlas& atlas) {
     }
 
     PlanetSummary& s = atlas.summary;
+    s.lake_area_km2 = s.largest_river_m3s = 0.0;
     s.max_elevation_m = -std::numeric_limits<double>::infinity();
     double land_height = 0.0, land_area = 0.0, inland = 0.0;
     layer.water_level_m.resize(n);

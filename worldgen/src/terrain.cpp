@@ -91,8 +91,6 @@ constexpr double kUnevenRim = 0.06, kUnevenHills = 1.5;
 constexpr double kStreamsInCrater = 2.0;
 // Over this height above a wide lake, mud beside a trough comes to its full height.
 constexpr double kBanksGrowM = 10.0;
-// The last ice age ended so long ago.
-constexpr double kSinceIceYears = 11.7e3;
 // Land is worn down by this much a year for each km between its ridges and valleys (Ahnert
 // 1970, for basins of middle latitudes), in m.
 constexpr double kWearsPerKm = 1.535e-4;
@@ -114,6 +112,10 @@ constexpr double kGorgeBankKm = 0.02;
 constexpr double kRaggedShore = 0.5, kRaggedFiner = 0.65, kLong = 1.8;
 constexpr uint64_t kShoreSizes = 6;
 constexpr double kLipFalls = 8.0;  // times its depth, over the distance to its shore
+// Banks of old beaches on Hudson Bay lie some 45 years of uplift apart (Fairbridge and
+// Hillaire-Marcel 1977). They stand this share of that height above the line between them, and
+// not on ground steeper than this.
+constexpr double kStormYears = 45.0, kBankStands = 0.3, kGravelHolds = 0.05;
 constexpr double kBankTop = 1.3, kBanksEnd = 2.0;
 // The land of a delta shows where this much of the cells around a point is built, and the
 // banks of its channels stand this high over the water.
@@ -1116,7 +1118,7 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     const PhysicalLayer& p = atlas_->physical;
     double weight = 0.0, height = 0.0, rough = 0.0, open = 0.0, lowest = 0.0;
     double layered = 0.0, runoff = 0.0, warmth = 0.0, summer = 0.0, rain = 0.0, lake = 0.0,
-           lake_level = 0.0, ice_m = 0.0;
+           lake_level = 0.0, ice_m = 0.0, still_low = 0.0, old_shore = 0.0;
     Vec3 slope;      // metres per planet radius
     Vec3 ice_falls;  // the way down on the surface of the ice
     for (const uint32_t c : around_[cell]) {
@@ -1143,6 +1145,8 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         rain += w * static_cast<double>(p.precipitation_mm[c]);
         runoff += w * static_cast<double>(runoff_m3s_km2_[c]);
         ice_m += w * static_cast<double>(p.ice_age_ice_m[c]);
+        still_low += w * static_cast<double>(p.still_low_m[c]);
+        old_shore += w * static_cast<double>(p.old_shore_m[c]);
         if (for_points)
             ice_falls = ice_falls - vec(ice_slope_[c]) * w;
         if (can_flood_[c] == 0 && p.water_level_m[c] > p.elevation_m[c]) {
@@ -1748,6 +1752,25 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         height += (river_level + 1.0 - height) * valley;
     // A plain at the level of the sea has nothing for them to cut into.
     height += laid * std::max(0.0, as_laid - height);
+    // Where land rises out of the sea, every great storm leaves a bank of sand and gravel, and the
+    // next one a little lower. They stay where the ground is gentle enough to hold them.
+    still_low /= weight;
+    if (!for_points && still_low > 0.0 && height > 0.0 && height < old_shore / weight) {
+        const double apart_m = (height + still_low) * kStormYears / kGround.back().years;
+        const double leans = length(slope - point * dot(slope, point)) / (radius * 1000.0);
+        const double apart_km = apart_m / 1000.0 / std::max(1.0e-9, leans);
+        const double holds = smooth(apart_km / (3.0 * spacing_km) - 1.0) *
+                             (1.0 - smooth(leans / kGravelHolds)) * (1.0 - laid) * (1.0 - valley) *
+                             smooth(height / kBanksGrowM) *
+                             smooth((old_shore / weight - height) / kBanksGrowM);
+        if (holds > 0.0) {
+            const double storms =
+                std::log1p(height / still_low) * kGround.back().years / kStormYears;
+            const double bank = std::sin(2.0 * kPi * storms);
+            height += kBankStands * apart_m * bank * holds;
+            out.old_beach = holds * smooth(0.5 + 0.5 * bank);
+        }
+    }
     out.elevation_m = height;
     out.slope = length(slope - point * dot(slope, point)) / (radius * 1000.0);
     const double sink = 1.0 - open;

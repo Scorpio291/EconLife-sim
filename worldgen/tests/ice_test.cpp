@@ -99,6 +99,66 @@ TEST_CASE("worldgen: ice that melts away on flat land leaves a bed of some depth
     REQUIRE(deepest > 0.0);
 }
 
+TEST_CASE("worldgen: land rises slowly when the ice is gone", "[worldgen]") {
+    Island island(-15.0F, 1.0F);
+    const Island thaw(20.0F, 1.0F);
+    island.in.warm = &thaw.climate;
+    const IceAges ages = follow_ice(island.grid, island.in);
+    double ice_m = 0.0, low_m = 0.0, shore_m = 0.0;
+    for (std::size_t i = 0; i < island.grid.size(); ++i) {
+        if (island.grid.latitude_deg[i] < 70.0) {
+            REQUIRE(ages.still_low_m[i] < 1.0);
+            REQUIRE(ages.old_shore_m[i] < 1.0);
+        }
+        if (ages.thickest_m[i] > ice_m) {
+            ice_m = ages.thickest_m[i];
+            low_m = ages.still_low_m[i];
+            shore_m = ages.old_shore_m[i];
+        }
+    }
+    CAPTURE(ice_m, low_m, shore_m);
+    // By the Gulf of Bothnia some 3 km of ice have left 90 to 130 m still to rise, and a shore
+    // 286 m above the sea (Poutanen and Steffen 2014).
+    REQUIRE(ice_m > 2000.0);
+    CHECK(low_m / ice_m > 0.02);
+    CHECK(low_m / ice_m < 0.05);
+    CHECK(shore_m / ice_m > 0.05);
+    CHECK(shore_m / ice_m < 0.2);
+
+    // Ice that is still there holds the ground down: that is the height it has.
+    const Island cold(-15.0F, 1.0F);
+    for (const double low : follow_ice(cold.grid, cold.in).still_low_m)
+        REQUIRE(low < 20.0);
+}
+
+TEST_CASE("worldgen: the sea lies over land that is still low after the ice", "[worldgen]") {
+    const WorldAtlas atlas = planet(3);
+    const PhysicalLayer& p = atlas.physical;
+    const Grid grid = build_grid(3, atlas.spec.planet.radius_km);
+    int emerging = 0, risen = 0;
+    for (uint32_t i = 0; i < grid.size(); ++i) {
+        REQUIRE(p.still_low_m[i] >= 0.0F);
+        if (sea(p, i)) {
+            REQUIRE(p.elevation_m[i] <= 0.0F);
+            emerging += p.elevation_m[i] + p.still_low_m[i] > 0.0F ? 1 : 0;
+            continue;
+        }
+        if (p.old_shore_m[i] <= std::max(0.0F, p.elevation_m[i]))
+            continue;
+        // The sea has been here, so it came in from a neighbour.
+        ++risen;
+        bool way = false;
+        for (uint32_t e = grid.first_neighbor[i]; e < grid.first_neighbor[i + 1]; ++e) {
+            const uint32_t b = grid.neighbor[e];
+            way = way || sea(p, b) || p.old_shore_m[b] > p.elevation_m[b];
+        }
+        REQUIRE(way);
+    }
+    CAPTURE(emerging, risen);
+    CHECK(risen > 5);
+    CHECK(emerging > 0);
+}
+
 TEST_CASE("worldgen: ice digs valleys deeper in rough land, and none in flat land", "[worldgen]") {
     const auto deepest_m = [](double rough_m) {
         Island land(-5.0F, 3.0F);

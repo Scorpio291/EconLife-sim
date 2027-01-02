@@ -171,10 +171,18 @@ TEST_CASE("worldgen: planet settings change the planet in the expected direction
         // The rock below does not depend on the sun. The height of the land does,
         // because rain cuts valleys and a frozen planet has little of it.
         REQUIRE(far.physical.crust_thickness_km == earth.physical.crust_thickness_km);
-        REQUIRE(far.physical.surface == earth.physical.surface);
+        // Nor do coasts stay where ice has pressed the land down below the sea, which can then also
+        // reach basins behind it.
+        const auto sea = static_cast<uint8_t>(Surface::ocean);
         for (std::size_t i = 0; i < far.cell_count(); ++i) {
-            if (far.physical.surface[i] == static_cast<uint8_t>(Surface::ocean))
-                REQUIRE(far.physical.elevation_m[i] == earth.physical.elevation_m[i]);
+            const PhysicalLayer &a = far.physical, &b = earth.physical;
+            CAPTURE(i, a.elevation_m[i], b.elevation_m[i]);
+            if ((a.surface[i] == sea) != (b.surface[i] == sea))
+                REQUIRE((a.still_low_m[i] + b.still_low_m[i] > 0.0F ||
+                         (a.elevation_m[i] < 0.0F && b.elevation_m[i] < 0.0F)));
+            if (a.surface[i] == sea && b.surface[i] == sea && a.still_low_m[i] == 0.0F &&
+                b.still_low_m[i] == 0.0F)
+                REQUIRE(a.elevation_m[i] == b.elevation_m[i]);
         }
     }
     SECTION("more tilt brings more yearly sunlight to the poles") {

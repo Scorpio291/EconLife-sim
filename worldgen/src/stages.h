@@ -103,9 +103,15 @@ std::vector<uint32_t> from_the_mouths_up(const PhysicalLayer& layer);
 // Lets rivers cut down through land that has risen of late: fills the gorge columns.
 void cut_gorges(const Grid& grid, const Traces& traces, WorldAtlas& atlas);
 
-// Follows the ice ages and what ice has carved: fills the ice and trough columns. Takes the
-// climate of today.
-void carve_ice(const WorldSpec& spec, const Grid& grid, const Climate& warm, WorldAtlas& atlas);
+// Follows the ice ages. Takes the climate of today, rivers and rock.
+struct IceAges;
+IceAges follow_ice_ages(const WorldSpec& spec, const Grid& grid, const Climate& warm,
+                        const WorldAtlas& atlas);
+// Leaves the ground as low as it still is after the ice, and lets the sea in: changes elevation
+// and surface and fills still_low and old_shore. Rivers run anew after that.
+void let_rise(const Grid& grid, const IceAges& ages, WorldAtlas& atlas);
+// What ice has carved along the rivers: fills the ice and trough columns.
+void carve_ice(const Grid& grid, const IceAges& ages, WorldAtlas& atlas);
 
 // Lets rivers build land where they reach the sea. Everything else about the ground has to
 // be there already.

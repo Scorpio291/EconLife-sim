@@ -188,6 +188,24 @@ Not here yet: what the ice leaves behind, such as moraines, and land that still 
 The `natural` map colours the ground by climate and slope. Its woods and trees are
 part of the picture and are not stored either.
 
+### Land that rises after the ice
+
+Ice 3 km thick presses the ground down by hundreds of metres. It rises again for thousands of
+years after the ice is gone, partly fast and partly slowly. Three figures for the Gulf of Bothnia
+settle how (`kGround` in `src/ice.h`): some 500 m down when the ice left 10,500 years ago, 90 to
+130 m still to come, and 10 mm a year today
+([Poutanen and Steffen 2014](https://archive.geophysica.fi/pdf/geophysica_2015_50_2_049_poutanen.pdf)).
+
+- **Land that is still low** (`still_low_m`): the sea lies over it as shallow bays full of islands,
+  and rivers run over the ground as it is now.
+- **Old shores** (`old_shore_m`): once the ice was gone, the sea came in farther than today, until
+  the land had risen. The atlas tells how high it stood.
+- **Old beaches:** every great storm leaves a bank of gravel, and the next one a little lower. On
+  gentle ground they show as fine lines, 45 years apart (Fairbridge and Hillaire-Marcel 1977).
+
+Written from memory and still to be checked: the 45 years. Not here yet: clay that settled while
+the sea stood there, and rivers that find another way while the land tilts.
+
 ### Lakes that the ice has left
 
 Lakes as wide as a cell come with the rivers. Smaller ones, which are nearly all lakes, are
