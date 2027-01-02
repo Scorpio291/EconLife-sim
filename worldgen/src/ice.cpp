@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 
+#include "air.h"
 #include "growth.h"
 #include "stages.h"
 #include "store.h"
@@ -111,7 +112,7 @@ IceAges follow_ice(const Grid& grid, const IceAgeInput& in) {
     const std::size_t n = grid.size();
     IceAges out{std::vector<double>(n, 0.0), std::vector<double>(n, 0.0),
                 std::vector<double>(n, 0.0)};
-    const double lapse = kLapseKPerKm / 1000.0 * in.gravity_ms2 / 9.81;
+    const double lapse = in.lapse_k_per_km / 1000.0;
     const double weight = kIceDensity * in.gravity_ms2;  // Pa for each metre
     const double flows = 2.0 * kSoftness / 5.0 * std::pow(weight, 3.0) / (1.0 - kSlides);
 
@@ -380,6 +381,7 @@ void carve_ice(const WorldSpec& spec, const Grid& grid, const Climate& warm, Wor
     in.ocean.assign(n, 0);
     in.form.assign(n, kTroughForm);
     in.gravity_ms2 = spec.planet.surface_gravity_ms2;
+    in.lapse_k_per_km = lapse_k_per_km(spec.planet);
     for (std::size_t i = 0; i < n; ++i) {
         in.ocean[i] = p.surface[i] == static_cast<uint8_t>(Surface::ocean) ? 1 : 0;
         in.form[i] = trough_form(static_cast<Rock>(p.rock[i]));

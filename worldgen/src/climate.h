@@ -29,6 +29,8 @@ struct Seasons {
     Monthly east_ms, north_ms;   // wind near the ground
     Monthly storms;              // 0 to 1: how far passing storms, not steady wind, rule
     std::vector<float> current;  // K that ocean currents add to the yearly mean
+    // Next to Earth: how well a storm mixes the air, its weight, and the sunlight.
+    double storms_mix = 1.0, air_bar = 1.0, sunlight = 1.0;
 };
 // Takes the yearly sunlight of each cell, the planet's yearly mean warmth, and how far the
 // ground falls short of what plants would drink (0 to 1), which may be empty.
@@ -44,6 +46,7 @@ struct Moisture {
     Monthly runoff;                       // leaves the cell, snowmelt included
     Monthly dry;                          // share of that thirst left unquenched
     std::vector<float> soil_mm, snow_mm;  // at the end of the last month
+    double sea_gives = 1.0;               // vapour, next to what wind and warmth alone would
 };
 Monthly at_ground(const Monthly& sea_level, const Ground& ground, double lapse_k_per_km);
 // Follows the air for `years`, sweeping each month that many times. Starts from

@@ -23,6 +23,8 @@ struct PlanetSpec {
     double radius_km = 6371.0;
     double surface_gravity_ms2 = 9.81;
     double axial_tilt_degrees = 23.44;
+    double day_hours = 24.0;  // from noon to noon
+    double air_bar = 1.0;  // weight of the air on the ground; what differs from Earth is nitrogen
     double solar_distance_au = 1.0;
     double star_luminosity_solar = 1.0;  // the Sun = 1
     double impact_rate = 1.0;            // how often comets and asteroids fall, next to Earth

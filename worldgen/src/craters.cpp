@@ -82,20 +82,21 @@ double within_square(double across_km) {
 
 }  // namespace
 
-Arrival through_the_air(const Impactor& body, double gravity_ms2, double sea_m) {
+Arrival through_the_air(const Impactor& body, double gravity_ms2, double sea_m, double air_bar) {
+    const double ground_air = kAirDensity * air_bar;
     const double scale = kAirScaleM * kEarthGravity / gravity_ms2;
     const double strength = std::pow(10.0, 2.107 + 0.0624 * std::sqrt(body.density));
-    const double slows = 3.0 * kDrag * kAirDensity * scale / (4.0 * body.density * body.sine);
+    const double slows = 3.0 * kDrag * ground_air * scale / (4.0 * body.density * body.sine);
     Arrival out{body.speed_ms * std::exp(-slows / body.size_m), body.size_m};
     const double holds = 4.07 * kDrag * scale * strength /
                          (body.density * body.size_m * body.speed_ms * body.speed_ms * body.sine);
     const double breaks_m =
-        holds < 1.0 ? -scale * (std::log(strength / (kAirDensity * body.speed_ms * body.speed_ms)) +
+        holds < 1.0 ? -scale * (std::log(strength / (ground_air * body.speed_ms * body.speed_ms)) +
                                 1.308 - 0.314 * holds - 1.303 * std::sqrt(1.0 - holds))
                     : 0.0;
     if (breaks_m > 0.0) {
         // Broken up, it is pressed flat and wide, which slows it all the more.
-        const double air = kAirDensity * std::exp(-breaks_m / scale);
+        const double air = ground_air * std::exp(-breaks_m / scale);
         const double spread = body.size_m * body.sine * std::sqrt(body.density / (kDrag * air));
         const double bursts_m =
             breaks_m -
@@ -112,10 +113,10 @@ Arrival through_the_air(const Impactor& body, double gravity_ms2, double sea_m) 
         double met = 0.0;
         for (int k = 0; k < kParts; ++k) {
             const double z = breaks_m * (k + 0.5) / kParts;
-            met += breaks_m / kParts * kAirDensity * std::exp(-z / scale) * wide(z) * wide(z);
+            met += breaks_m / kParts * ground_air * std::exp(-z / scale) * wide(z) * wide(z);
         }
         out.speed_ms =
-            body.speed_ms * std::exp(-slows / body.size_m * air / kAirDensity) *
+            body.speed_ms * std::exp(-slows / body.size_m * air / ground_air) *
             std::exp(-0.75 * kDrag * met / (body.density * std::pow(body.size_m, 3.0) * body.sine));
     }
     out.speed_ms *=
@@ -273,8 +274,8 @@ void strike(const WorldSpec& spec, const Grid& grid, WorldAtlas& atlas) {
             const bool deep = p.crust[c] == static_cast<uint8_t>(CrustType::oceanic);
             if (deep && age > static_cast<double>(p.ocean_crust_age_myr[c]))
                 continue;  // that floor had not been made
-            const Hole hole =
-                hole_of(through_the_air(body, gravity, sea), body.density, body.sine, gravity);
+            const Hole hole = hole_of(through_the_air(body, gravity, sea, spec.planet.air_bar),
+                                      body.density, body.sine, gravity);
             if (hole.across_km < kSmallestKm)
                 continue;
             double left = 0.0;
