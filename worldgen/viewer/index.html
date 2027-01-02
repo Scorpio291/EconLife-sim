@@ -170,29 +170,26 @@ function label(f,r,W,H,taken){
   shown.push({x:x+8+w/2,y,wide:w/2,size:6,place:c});
  }
 }
-// Hexagons that split as the view comes nearer. Their sides are worked out for a wider piece
-// than is in view, by the worker that knows the grid, and only drawn here.
+// Hexagons that split as the view comes nearer. The worker that knows the grid works out their
+// sides, for a wider piece than is in view and for a size too small to show yet, and the globe
+// draws them. A side is made of those of hexagons two splits smaller, so that it lies on them and
+// stays there, to less than a pixel, when they come into view.
 const sideOf=n=>1281.256/6371.007/7**(n/2),finestHex=15; // radii of the planet, in the mean
-let hexes=false,hexSize=0,mesh=null,before=null,hexAsked=false,hexAt=0;
+let hexes=false,hexSize=0,mesh=null,hexAsked=false;
 const asin=v=>Math.asin(Math.min(1,v))*180/Math.PI;
-function sizeNow(r){
- // A size stays until the next fits better, so that small moves do not make it flicker.
- const side=sideOf(hexSize)*r;if(side>=28&&side<=86)return hexSize;
- let n=0;while(n<finestHex&&sideOf(n+1)*r>=31)n++;return n;
-}
+const finestOver=(px,r)=>{let n=0;while(n<finestHex&&sideOf(n+1)*r>=px)n++;return n};
+const soft=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t)};
+// How much a size shows, and how much it looks like one of the larger ones.
+const lookOf=n=>{const side=sideOf(n)*globeRadius();return{shown:n?soft(26,40,side):1,large:soft(80,160,side)}};
 function lines(f,r,W,H){
  if(!hexes)return;
- hexSize=sizeNow(r);const reach=asin(Math.hypot(W,H)/2/r),la=lat*180/Math.PI,lo=lon*180/Math.PI;
+ hexSize=finestOver(33,r);const reach=asin(Math.hypot(W,H)/2/r),size=finestOver(20,r),la=lat*180/Math.PI,lo=lon*180/Math.PI;
  const off=mesh&&Math.acos(Math.min(1,f[0][0]*mesh.up[0]+f[0][1]*mesh.up[1]+f[0][2]*mesh.up[2]))*180/Math.PI;
- if(!hexAsked&&(!mesh||mesh.size!==hexSize||mesh.reach<180&&off+reach*1.1>mesh.reach)){
-  const want={lat:la,lon:lo,reach:reach>35?180:reach*1.7,size:hexSize},up=f[0];hexAsked=true;
-  ask('hexagons',want).then(({lines,error})=>{hexAsked=false;if(error)return console.error(error);
-   if(mesh&&mesh.size!==want.size){before=mesh;hexAt=performance.now()}
-   mesh={...want,up,lines};planet?.touch()});
+ if(!hexAsked&&(!mesh||mesh.size!==size||mesh.reach<180&&off+reach*1.1>mesh.reach)){
+  const want={lat:la,lon:lo,reach:reach>60?180:reach*1.7,size,finer:2},up=f[0];hexAsked=true;
+  ask('hexagons',want).then(({middle,lines,error})=>{hexAsked=false;if(error)return console.error(error);if(!hexes)return;
+   mesh={...want,up};planet?.lines({middle,lines,size,look:lookOf,calm});planet?.touch()});
  }
- const age=calm||!before?1:Math.min(1,(performance.now()-hexAt)/250);
- if(age>=1)before=null;else{strokes(before,f,r,W,H,1-age);planet.touch()}
- if(mesh)strokes(mesh,f,r,W,H,age);
  const h=picked?.hex;
  if(h){
   pen.beginPath();let begun=false,whole=true;const o=h.outline;
@@ -201,19 +198,6 @@ function lines(f,r,W,H){
    if(begun)pen.lineTo(x,y);else pen.moveTo(x,y);begun=true}
   if(whole)pen.closePath();pen.fillStyle='#ffffff2e';pen.fill();pen.lineJoin='round';pen.lineWidth=6;pen.strokeStyle='#0a2540aa';pen.stroke();pen.lineWidth=3.5;pen.strokeStyle='#ff5c8a';pen.stroke();
  }
-}
-function strokes({lines:l},f,r,W,H,shown){
- const[u,e,n]=f,thin=new Path2D(),thick=new Path2D();
- for(let i=0;i<l.length;i+=7){
-  const a=l[i],b=l[i+1],c=l[i+2],p=l[i+3],q=l[i+4],s=l[i+5];
-  if(a*u[0]+b*u[1]+c*u[2]<0||p*u[0]+q*u[1]+s*u[2]<0)continue;
-  const x=W/2+r*(a*e[0]+b*e[1]),y=H/2-r*(a*n[0]+b*n[1]+c*n[2]),v=W/2+r*(p*e[0]+q*e[1]),w=H/2-r*(p*n[0]+q*n[1]+s*n[2]);
-  if(x<0&&v<0||y<0&&w<0||x>W&&v>W||y>H&&w>H)continue;
-  const path=l[i+6]?thick:thin;path.moveTo(x,y);path.lineTo(v,w);
- }
- pen.globalAlpha=shown;pen.lineCap='round';
- for(const[path,width,color]of[[thin,2.6,'#0a254055'],[thin,1.1,'#ffffffb8'],[thick,4.6,'#0a254088'],[thick,2.4,'#ffd65a']]){pen.lineWidth=width;pen.strokeStyle=color;pen.stroke(path)}
- pen.globalAlpha=1;
 }
 // What is in the hexagon at a point of the picture.
 function hexagon(at){
@@ -399,7 +383,7 @@ function menu(){
  $('key').innerHTML=layers[layer].key.map(k=>`<div><i style="background:${k[0]}"></i>${k[1]}</div>`).join('')+(hexes?'<div><i style="background:#fff"></i>Hexagons. Tap one to read what is in it</div><div><i style="background:#ffd65a"></i>The next larger ones, each split into seven</div>':'');
 }
 const net=()=>$('hexes').setAttribute('aria-pressed',hexes);
-$('hexes').addEventListener('click',()=>{hexes=!hexes;if(!hexes&&(picked?.hex||picked?.reading)){picked=null;tell()}mesh=before=null;net();menu();planet?.touch()});
+$('hexes').addEventListener('click',()=>{hexes=!hexes;if(!hexes&&(picked?.hex||picked?.reading)){picked=null;tell()}mesh=null;if(!hexes)planet?.lines(null);net();menu();planet?.touch()});
 $('layers').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;layer=+b.id.split('-')[1];menu();$(b.id).focus();paint()});
 window.claude?.hot?.snapshot(()=>({seed,set,layer,recent,chosen,period,magic,hexes}));
 const start=d=>{if(d&&d.seed){set={...set,...Object.fromEntries(Object.entries(d.set||{}).filter(([k])=>k in set))};layer=d.layer|0;recent=d.recent||[];chosen=d.chosen||[];period=d.period??period;magic=!!d.magic;hexes=!!d.hexes;net();if(absent(layers[layer]?.id))layer=0;$('extras').open=!!(period||magic)}dial();ages();spells();menu();if(d&&d.seed)plant(d.seed);else roll()};

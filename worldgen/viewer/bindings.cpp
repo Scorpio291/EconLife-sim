@@ -468,20 +468,20 @@ const uint8_t* wg_tile(const char* layer, uint32_t face, uint32_t level, uint32_
 }
 
 // The sides of hexagons around a place, for any planet: how many pieces there are. Seven
-// numbers for each, at wg_hexagons(): both ends, and 1 between two of the next larger ones.
+// numbers for each, at wg_hexagons(): both ends, and the size of the largest that it parts.
 static std::vector<double> g_hexagons;
 uint32_t wg_hexagon_lines(double latitude_deg, double longitude_deg, double reach_deg,
-                          int resolution) {
+                          int resolution, int finer) {
     try {
         const worldgen::HexagonLines lines =
-            worldgen::hexagon_lines(latitude_deg, longitude_deg, reach_deg, resolution);
+            worldgen::hexagon_lines(latitude_deg, longitude_deg, reach_deg, resolution, finer);
         g_hexagons.clear();
-        for (std::size_t k = 0; k < lines.between_sets.size(); ++k) {
+        for (std::size_t k = 0; k < lines.sizes.size(); ++k) {
             for (std::size_t i = 0; i < 6; ++i)
                 g_hexagons.push_back(lines.ends[6 * k + i]);
-            g_hexagons.push_back(lines.between_sets[k]);
+            g_hexagons.push_back(lines.sizes[k]);
         }
-        return static_cast<uint32_t>(lines.between_sets.size());
+        return static_cast<uint32_t>(lines.sizes.size());
     } catch (const std::exception& e) {
         g_text = e.what();
         return 0;
@@ -514,7 +514,7 @@ int wg_hexagon(double latitude_deg, double longitude_deg, int resolution) {
         }
         out << "],\"outline\":[";
         mark = "";
-        for (const double v : worldgen::hexagon_outline(h.cell)) {
+        for (const double v : worldgen::hexagon_outline(h.cell, 4)) {
             out << mark << v;
             mark = ",";
         }

@@ -98,7 +98,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/spec_test.cpp
         tests/terrain_test.cpp
     )
-    target_link_libraries(worldgen_tests PRIVATE Catch2::Catch2WithMain worldgen)
+    target_link_libraries(worldgen_tests PRIVATE Catch2::Catch2WithMain worldgen h3)
     # earth_test.cpp runs single stages.
     target_include_directories(worldgen_tests PRIVATE src)
     target_compile_definitions(worldgen_tests PRIVATE

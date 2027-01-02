@@ -15,19 +15,27 @@ namespace worldgen {
 
 inline constexpr int kFinestHexagons = 15;  // H3 resolutions run from 0 to this
 
+// A hexagon is the ground of the seven that it splits into, and of all those that they split
+// into. Seven small ones don't make a straight-sided hexagon, so the finer one looks, the more
+// its sides are crinkled, while its corners stay where they are. Drawn with straight sides, the
+// lines of each size would cross those of the next; drawn `finer` splits down, a side of a
+// large hexagon lies exactly on sides of small ones, and stays there however near the view comes.
+
 // Sides of hexagons, each given once: as unit vectors, x to 0 N 0 E and z to the north pole,
 // from one end to the other. Long ones come in pieces, so that they follow the ground.
 struct HexagonLines {
-    std::vector<double> ends;           // x, y and z of both ends of each piece
-    std::vector<uint8_t> between_sets;  // 1 where the hexagons beside it were split from two others
+    std::vector<double> ends;    // x, y and z of both ends of each piece
+    std::vector<uint8_t> sizes;  // the resolution of the largest hexagons that the piece parts
 };
 // Of all hexagons within `reach_deg` of a place, and some beyond.
 HexagonLines hexagon_lines(double latitude_deg, double longitude_deg, double reach_deg,
-                           int resolution);
+                           int resolution, int finer = 0);
 
 // The outline of one, as pieces that follow each other.
-std::vector<double> hexagon_outline(uint64_t cell);
+std::vector<double> hexagon_outline(uint64_t cell, int finer = 0);
 
+// The one whose ground a place is on: the same as for the finest, so a place is never in a
+// small hexagon and outside the one that this was split from.
 uint64_t hexagon_at(double latitude_deg, double longitude_deg, int resolution);
 std::string hexagon_name(uint64_t cell);  // H3's own, by which other programs know it
 uint64_t hexagon_from_name(const std::string& name);

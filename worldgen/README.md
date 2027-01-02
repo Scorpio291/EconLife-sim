@@ -370,10 +370,14 @@ six, as no ball can be covered by hexagons alone.
 `look_at_hexagon(terrain, cell)` tells what is in one of any size: its share of land, heights,
 warmth, rain, climate, rock, largest river and deposits. It reads the ground at some 340 places
 all over the hexagon, so the finer it is, the finer what it sees. `hexagon_lines` gives the sides
-to draw, each once, and which of them also part two hexagons of the next larger size.
+to draw, each once, and the largest size of hexagons that each of them parts.
 
-Seven small hexagons do not fill a larger one exactly: some of their corners stick out and some
-fall short, by about a third of a small side. The yellow lines in the viewer go around the seven.
+Seven small hexagons do not make a large one with straight sides: some of their corners stick out
+and some fall short. So a hexagon here is the ground of all the small ones in it, its sides are
+crinkled as theirs are, and its corners stay where they are. A line that has come into view lies
+still however near the view comes, smaller hexagons only appear between the lines, and a place is
+never in a small hexagon and outside the large one that it came from. `hexagon_lines` and
+`hexagon_outline` take how many splits `finer` to look; 0 gives straight sides.
 
 ## Magic fields and anomalous zones
 
