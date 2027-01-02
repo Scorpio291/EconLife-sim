@@ -2,7 +2,8 @@
 
 Generates whole planets for any game. It is a C++20 library with a command-line
 tool. It knows no game and has no economy: no prices, wages, firms or taxes.
-People are a separate layer, put on a finished planet for the time period you choose.
+People, with their towns, roads and railways, are an optional layer on a finished
+planet, for the time period a game chooses. A planet is whole without them.
 
 ## What it makes today
 
@@ -275,7 +276,8 @@ never calls it.
    twice as far apart as the last, and each size gets an equal part.
 5. No town is wider than people can cross in about an hour on each side.
 
-A place has the same spot, name and id in every period. The periods are data, in
+A place has the same spot, name and id in every period. Periods have names and no dates,
+as each world has its own history. They are data, in
 `data/periods.csv`. A game adds its own, such as one with elves, with one more line,
 and passes the list with `--periods`.
 
@@ -283,16 +285,16 @@ Population, in millions, with Earth's settings at resolution 4. Earth's figures 
 the ranges that the [US Census Bureau](https://www.census.gov/data/tables/time-series/demo/international-programs/historical-est-worldpop.html)
 collects, for the nearest year it lists:
 
-| Period | Planet, mean of seeds 1 to 6 | Earth | In towns over 10,000 | Largest town |
+| Period, and the year it is compared with | Planet, mean of seeds 1 to 6 | Earth | In towns over 10,000 | Largest town |
 |---|---|---|---|---|
-| 4000 BC | 7 | 7 | 0% | about 1,000 |
-| 1500 BC | 41 | 27 to 50 | 0.4% | 18,000 to 30,000 |
-| 800 BC | 70 | 50, two centuries earlier | 2% | 63,000 to 97,000 |
-| AD 100 | 256 | 170 to 400 | 5% | 310,000 to 470,000 |
-| 1300 | 418 | 360 to 432 | 7% | 540,000 to 770,000 |
-| 1700 | 673 | 600 to 679 | 16% | 0.9 to 1.1 million |
-| 1900 | 1,689 | 1,550 to 1,762 | 30% | 5.3 to 5.4 million |
-| 2000 | 7,893 | not in the table | 54% | 26 to 28 million |
+| Neolithic, 4000 BC | 7 | 7 | 0% | about 1,000 |
+| Bronze Age, 1500 BC | 41 | 27 to 50 | 0.4% | 18,000 to 30,000 |
+| Iron Age, 800 BC | 70 | 50, two centuries earlier | 2% | 63,000 to 97,000 |
+| Classical, AD 100 | 256 | 170 to 400 | 5% | 310,000 to 470,000 |
+| Medieval, 1300 | 418 | 360 to 432 | 7% | 540,000 to 770,000 |
+| Early Modern, 1700 | 673 | 600 to 679 | 16% | 0.9 to 1.1 million |
+| Industrial, 1900 | 1,689 | 1,550 to 1,762 | 30% | 5.3 to 5.4 million |
+| Modern, 2000 | 7,893 | not in the table | 54% | 26 to 28 million |
 
 How sure the numbers in `data/periods.csv` are:
 
@@ -323,7 +325,7 @@ Sizes of towns were not fitted to anything. They follow from the steps above.
    bad ground counted. Railways take the gentlest slopes and widest curves. Rivers wider
    than `bridge_m` have a gap, where a ferry would go.
 
-How sure the numbers are: AD 100 has 1,000 km of main road for every million people.
+How sure the numbers are: the Classical period has 1,000 km of main road for every million people.
 That is set below the Roman empire's, about 103,000 km for 55 million people in the
 [Itiner-e survey](https://www.eurekalert.org/news-releases/1104412), because the rest of
 the world built less. The lengths of other periods, and all of the building costs in
