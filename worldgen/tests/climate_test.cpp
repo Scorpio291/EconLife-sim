@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 
+#include "made.h"
 #include "store.h"
 #include "worldgen/generator.h"
 
@@ -22,7 +23,7 @@ TEST_CASE("worldgen: Earth's settings give a climate like Earth's", "[worldgen]"
     // Earth: 14 C, and 700 to 850 mm a year on land depending on the source.
     // Another map of land and sea may differ, so the bounds are wide.
     for (uint64_t seed = 1; seed <= 6; ++seed) {
-        const WorldAtlas atlas = generate(planet(seed));
+        const WorldAtlas atlas = made(planet(seed));
         CAPTURE(seed);
         REQUIRE(atlas.summary.mean_temperature_c > 11.0);
         REQUIRE(atlas.summary.mean_temperature_c < 17.0);
@@ -36,7 +37,7 @@ TEST_CASE("worldgen: Earth's settings give a climate like Earth's", "[worldgen]"
 
 TEST_CASE("worldgen: it is colder near the poles, higher up and under a dimmer star",
           "[worldgen]") {
-    const WorldAtlas atlas = generate(planet(3));
+    const WorldAtlas atlas = made(planet(3));
     const PhysicalLayer& p = atlas.physical;
     double tropics = 0.0, polar = 0.0, high = 0.0, low = 0.0;
     int tropics_n = 0, polar_n = 0, high_n = 0, low_n = 0;
@@ -62,7 +63,7 @@ TEST_CASE("worldgen: it is colder near the poles, higher up and under a dimmer s
 
 TEST_CASE("worldgen: water runs down to the sea or to a lake without an outlet", "[worldgen]") {
     for (uint64_t seed = 1; seed <= 6; ++seed) {
-        const WorldAtlas atlas = generate(planet(seed));
+        const WorldAtlas atlas = made(planet(seed));
         const PhysicalLayer& p = atlas.physical;
         double to_sea = 0.0;
         for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
@@ -95,7 +96,7 @@ TEST_CASE("worldgen: water runs down to the sea or to a lake without an outlet",
 }
 
 TEST_CASE("worldgen: months surround the year, and rivers have their seasons", "[worldgen]") {
-    const WorldAtlas atlas = generate(planet(2));
+    const WorldAtlas atlas = made(planet(2));
     const PhysicalLayer& p = atlas.physical;
     double seasonal = 0.0, rivers = 0.0;
     for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
@@ -133,7 +134,7 @@ TEST_CASE("worldgen: most planets have deserts, rainforest and land that drains 
     // may lack one of them, so this asks for the whole of six planets.
     double land = 0.0, dry = 0.0, jungle = 0.0, inland = 0.0;
     for (uint64_t seed = 1; seed <= 6; ++seed) {
-        const WorldAtlas atlas = generate(planet(seed));
+        const WorldAtlas atlas = made(planet(seed));
         const PhysicalLayer& p = atlas.physical;
         double own = 0.0;
         for (std::size_t i = 0; i < atlas.cell_count(); ++i) {
