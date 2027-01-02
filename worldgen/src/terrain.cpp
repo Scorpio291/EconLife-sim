@@ -91,6 +91,14 @@ constexpr double kUnevenRim = 0.06, kUnevenHills = 1.5;
 constexpr double kStreamsInCrater = 2.0;
 // Over this height above a wide lake, mud beside a trough comes to its full height.
 constexpr double kBanksGrowM = 10.0;
+// The last ice age ended so long ago.
+constexpr double kSinceIceYears = 11.7e3;
+// Land is worn down by this much a year for each km between its ridges and valleys (Ahnert
+// 1970, for basins of middle latitudes), in m.
+constexpr double kWearsPerKm = 1.535e-4;
+// Ground stays frozen in patches where the year is below the first on average, and everywhere
+// below the second.
+constexpr double kFrozenInPatchesC = -2.0, kFrozenC = -8.0;
 constexpr double kDropOffM = 60.0;  // a river's floor ends over this much depth of still water
 
 // The rim of a gorge lies at most this share of a cell away, since a river runs up to half
@@ -101,6 +109,12 @@ constexpr double kWornSidesM = 300.0;
 constexpr double kFloodFallsM = 400.0;
 constexpr double kFloodShowsM = 10.0;  // water shallower than this fills up less beside it
 constexpr double kGorgeBankKm = 0.02;
+// The bank around a small lake, in distances from its middle to its shore.
+// Their shores are as ragged as coasts are, and ice makes them so many times longer than wide.
+constexpr double kRaggedShore = 0.5, kRaggedFiner = 0.65, kLong = 1.8;
+constexpr uint64_t kShoreSizes = 6;
+constexpr double kLipFalls = 8.0;  // times its depth, over the distance to its shore
+constexpr double kBankTop = 1.3, kBanksEnd = 2.0;
 // The land of a delta shows where this much of the cells around a point is built, and the
 // banks of its channels stand this high over the water.
 constexpr double kDeltaShows = 0.25;
@@ -271,6 +285,7 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
     center_.assign(n, {0.0, 0.0, 0.0});
     around_.assign(n, {});
     slope_.assign(n, {0.0, 0.0, 0.0});
+    ice_slope_.resize(n);
     reach_.resize(n);
     roughness_m_.resize(n);
     can_flood_.assign(n, 0);
@@ -360,6 +375,15 @@ Terrain::Terrain(const WorldAtlas& atlas) : atlas_(&atlas) {
         slope_[i] = packed(sum);
         roughness_m_[i] =
             static_cast<float>(std::hypot(kPlainsRoughnessM, std::sqrt(height_square / count)));
+        Vec3 ice_slope;
+        for (std::size_t k = 1; k < 7; ++k) {
+            const uint32_t c = around_[i][k];
+            if (c != kNoCell)
+                ice_slope = ice_slope + (vec(center_[c]) - here) *
+                                            static_cast<double>(p.ice_age_ice_m[c] + ground_m_[c] -
+                                                                p.ice_age_ice_m[i] - ground_m_[i]);
+        }
+        ice_slope_[i] = packed(ice_slope);
     }
     static std::atomic<uint64_t> made{0};
     id_ = ++made;
@@ -1092,8 +1116,9 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     const PhysicalLayer& p = atlas_->physical;
     double weight = 0.0, height = 0.0, rough = 0.0, open = 0.0, lowest = 0.0;
     double layered = 0.0, runoff = 0.0, warmth = 0.0, summer = 0.0, rain = 0.0, lake = 0.0,
-           lake_level = 0.0;
-    Vec3 slope;  // metres per planet radius
+           lake_level = 0.0, ice_m = 0.0;
+    Vec3 slope;      // metres per planet radius
+    Vec3 ice_falls;  // the way down on the surface of the ice
     for (const uint32_t c : around_[cell]) {
         if (c == kNoCell)
             continue;
@@ -1117,6 +1142,9 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
         summer += w * static_cast<double>(p.warmest_month_c[c] - p.temperature_c[c]);
         rain += w * static_cast<double>(p.precipitation_mm[c]);
         runoff += w * static_cast<double>(runoff_m3s_km2_[c]);
+        ice_m += w * static_cast<double>(p.ice_age_ice_m[c]);
+        if (for_points)
+            ice_falls = ice_falls - vec(ice_slope_[c]) * w;
         if (can_flood_[c] == 0 && p.water_level_m[c] > p.elevation_m[c]) {
             lake += w;
             lake_level += w * static_cast<double>(p.water_level_m[c]);
@@ -1536,6 +1564,9 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                 shaped.streams.above_m = height - one.ends_m;
         }
     };
+    // The lake of a hollow: its level where the ground is within its shore.
+    double pond_level = -1.0e9;
+    double lip_m = -1.0e9;  // no stream cuts a lake open above this
     bool steps_done = false;
     for (std::size_t l = 0; l < stream_levels; ++l) {
         const StreamLevel& level = streams_->levels()[l];
@@ -1563,6 +1594,49 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             }
         }
         const Vec3 place = streams_->bent(point, l, bends_km);
+        for (const Pond& pond : streams_->ponds(point, l, cell, ground)) {
+            Vec3 off = (place - pond.at) * (radius / pond.shore_km);
+            if (length(off) >= kBanksEnd * (1.0 + kRaggedShore))
+                continue;
+            // Rock gives way along its own cracks and bands, in pieces of every size.
+            double wave_km = pond.shore_km, swing = kRaggedShore;
+            for (uint64_t o = 0; o < kShoreSizes && wave_km > 4.0 * bends_km; ++o) {
+                const Vec3 q = point * (radius / wave_km);
+                off = off + Vec3{octave_noise(seed, Stage::lakes, 3 * o + 1, q),
+                                 octave_noise(seed, Stage::lakes, 3 * o + 2, q),
+                                 octave_noise(seed, Stage::lakes, 3 * o + 3, q)} *
+                                swing;
+                wave_km *= 0.5;
+                swing *= kRaggedFiner;
+            }
+            // Ice digs longest the way that it goes.
+            const double ahead = dot(off, pond.along);
+            const double across = length(off - pond.along * ahead);
+            const double t =
+                dot(pond.along, pond.along) > 0.0 ? std::hypot(ahead, kLong * across) : length(off);
+            if (t >= kBanksEnd)
+                continue;
+            if (t < 1.0)
+                height -= shown * pond.dug_m * (1.0 - t * t);
+            // Within, the ground is as uneven as it was but for the mud; towards the shore it rises
+            // to the level of the water, and beyond stands a low bank of what the ice has left.
+            const double least =
+                t < 1.0 ? std::max(pond.floor_m, pond.level_m + 2.0 * pond.depth_m * (t * t - 1.0))
+                        : pond.level_m + 0.5 * pond.depth_m * (std::min(t, kBankTop) - 1.0);
+            const double holds = shown * (1.0 - smooth((t - kBankTop) / (kBanksEnd - kBankTop)));
+            if (height < least) {
+                height += holds * (least - height);
+                slope = slope * (1.0 - holds);
+            }
+            const double over = height - pond.level_m;
+            double& above = shaped.streams.above_m;
+            above += (t < 1.0 ? 1.0 : holds) * (std::min(above, over) - above);
+            // From the shore on, its way out cuts ever deeper.
+            lip_m =
+                std::max(lip_m, pond.level_m - kLipFalls * pond.depth_m * std::max(0.0, t - 1.0));
+            if (t < 1.0 && over < (shown - 1.0) * pond.depth_m)
+                pond_level = std::max(pond_level, pond.level_m);
+        }
         double inside = 0.0, sum = 0.0, bed = 0.0, stream_km = 1.0e9;
         double notch = 0.0, above_notch = 0.0, gorges = 0.0;
         Vec3 beside, notch_slope;
@@ -1612,7 +1686,9 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             shaped.streams.by_stream = true;
             shaped.streams.stream = point - beside;
         }
-        if (inside <= 0.0)
+        // No stream cuts the ground under water, and how deep that lies decides what level the
+        // finer ones run to.
+        if (inside <= 0.0 || shaped.streams.above_m < 0.0)
             continue;
         const double in_notch = smooth(4.0 * notch / std::max(1e-9, notch + above_notch)) *
                                 smooth((notch + above_notch) / kNotchM);
@@ -1657,6 +1733,10 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
             above += in_notch *
                      std::max(0.0, std::min(shaped.streams.above_m - shown * notch, above_notch) -
                                        above);
+        if (height < lip_m) {
+            above += lip_m - height;
+            height = lip_m;
+        }
         shaped.streams.above_m = above;
     }
 
@@ -1709,6 +1789,10 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
                               river_depth_m(out.river_discharge_m3s) * std::min(1.0, 2.0 * inside);
         }
     }
+    if (out.water == Water::none && !pit.inside && height < pond_level) {
+        out.water = Water::lake;
+        out.water_level_m = pond_level;
+    }
     // Cut off from the river, an oxbow lake lives on the water in the ground.
     if (out.water == Water::none && oxbow_km > 0.0 && valley > 0.9 && runoff > 0.0 && laid <= 0.0) {
         out.water = Water::lake;
@@ -1719,6 +1803,25 @@ Terrain::Shaped Terrain::shape(const Vec3& point, double spacing_km, uint32_t ne
     out.warmest_month_c = out.temperature_c + summer / weight;
     shaped.streams.height_m = out.elevation_m;
     shaped.streams.cell = cell;
+    if (for_points) {
+        // Thin ice lies in the valleys only, as in follow_ice.
+        ice_m /= weight;
+        shaped.streams.iced = ice_m > 0.0 ? ice_m / (ice_m + rough) : 0.0;
+        shaped.streams.thawed =
+            smooth((out.temperature_c - kFrozenInPatchesC) / (kFrozenC - kFrozenInPatchesC));
+        const Vec3 level_way = ice_falls - point * dot(ice_falls, point);
+        if (length(level_way) > 0.0)
+            shaped.streams.ice_way = normalized(level_way);
+        shaped.streams.mud_m = kWearsPerKm * kRidgeToValley * rough / 1000.0 * kSinceIceYears;
+        // Turc's rule gives what runs off from the rain and what could evaporate; here the
+        // last of the three is asked for.
+        const double falls = out.precipitation_mm;
+        const double runs = runoff / weight * 3.156e4;
+        const double dry = 1.0 - std::min(1.0, runs / std::max(1.0e-9, falls));
+        const double thirst =
+            dry > 0.0 ? falls / std::sqrt(std::max(1.0e-9, 1.0 / (dry * dry) - 1.0)) : 0.0;
+        shaped.streams.evaporates = std::max(0.0, thirst - falls) / std::max(1.0e-9, runs);
+    }
     return shaped;
 }
 

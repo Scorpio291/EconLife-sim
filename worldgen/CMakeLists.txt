@@ -94,6 +94,7 @@ if(ECONLIFE_BUILD_TESTS)
         tests/magic_test.cpp
         tests/meander_test.cpp
         tests/network_test.cpp
+        tests/lake_test.cpp
         tests/parting_test.cpp
         tests/planet_test.cpp
         tests/spec_test.cpp
