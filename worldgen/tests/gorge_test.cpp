@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "grid.h"
+#include "made.h"
 #include "stages.h"
 #include "worldgen/generator.h"
 #include "worldgen/terrain.h"
@@ -27,7 +28,7 @@ struct Rising {
         WorldSpec spec;
         spec.seed = 5;
         spec.base_resolution = 3;
-        atlas = generate(spec);
+        atlas = made(spec);
         grid = build_grid(3, spec.planet.radius_km);
         for (std::vector<double>& step : traces.risen_m)
             step.assign(grid.size(), 0.0);
@@ -96,7 +97,7 @@ TEST_CASE("worldgen: the water in gorges runs downhill", "[worldgen]") {
         WorldSpec spec;
         spec.seed = 2;
         spec.base_resolution = 4;
-        return generate(spec);
+        return made(spec);
     }();
     const PhysicalLayer& p = atlas.physical;
     int outside_belts = 0;
@@ -120,7 +121,7 @@ TEST_CASE("worldgen: a gorge lies as deep in the ground as its river has cut", "
     WorldSpec spec;
     spec.seed = 2;
     spec.base_resolution = 4;
-    WorldAtlas atlas = generate(spec);
+    WorldAtlas atlas = made(spec);
     WorldAtlas before = atlas;
     std::fill(before.physical.gorge_depth_m.begin(), before.physical.gorge_depth_m.end(), 0.0F);
     const Terrain cut(atlas), uncut(before);
@@ -163,7 +164,7 @@ TEST_CASE("worldgen: layered rock makes cliffs and benches", "[worldgen]") {
     WorldSpec spec;
     spec.seed = 1;
     spec.base_resolution = 4;
-    WorldAtlas layered = generate(spec);
+    WorldAtlas layered = made(spec);
     PhysicalLayer& p = layered.physical;
     // Without the troughs of ice, whose smooth walls have no layers.
     for (std::vector<float>* column : {&p.trough_depth_m, &p.trough_bed_m, &p.trough_water_m})

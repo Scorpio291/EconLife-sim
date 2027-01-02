@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "made.h"
 #include "streams.h"
 #include "worldgen/generator.h"
 #include "worldgen/map_image.h"
@@ -19,7 +20,7 @@ WorldAtlas planet(uint64_t seed, int resolution = 3) {
     WorldSpec spec;
     spec.seed = seed;
     spec.base_resolution = resolution;
-    return generate(spec);
+    return made(spec);
 }
 
 // The height difference over a break between two points, if there is one: between points ever

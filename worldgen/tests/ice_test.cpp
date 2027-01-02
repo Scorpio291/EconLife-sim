@@ -5,6 +5,7 @@
 #include <cmath>
 #include <vector>
 
+#include "made.h"
 #include "stages.h"
 #include "worldgen/generator.h"
 #include "worldgen/terrain.h"
@@ -45,7 +46,7 @@ WorldAtlas planet(uint64_t seed, double star = 1.0) {
     spec.seed = seed;
     spec.base_resolution = 3;
     spec.planet.star_luminosity_solar = star;
-    return generate(spec);
+    return made(spec);
 }
 
 bool sea(const PhysicalLayer& p, std::size_t i) {

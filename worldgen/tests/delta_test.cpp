@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "deltas.h"
+#include "made.h"
 #include "vec3.h"
 #include "worldgen/generator.h"
 #include "worldgen/terrain.h"
@@ -133,7 +134,7 @@ TEST_CASE("worldgen: the deltas of a planet are low land with rivers that reach 
     WorldSpec spec;
     spec.seed = 9;
     spec.base_resolution = 3;
-    const WorldAtlas atlas = generate(spec);
+    const WorldAtlas atlas = made(spec);
     const DeltaLayer& d = atlas.deltas;
     REQUIRE(d.size() > 20);
     const Terrain terrain(atlas);

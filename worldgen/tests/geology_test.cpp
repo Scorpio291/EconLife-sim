@@ -4,6 +4,7 @@
 #include <map>
 #include <string>
 
+#include "made.h"
 #include "worldgen/generator.h"
 
 using namespace worldgen;
@@ -47,7 +48,7 @@ TEST_CASE("worldgen: every deposit lies where its kind can form", "[worldgen]") 
     // Checked against the list itself, not with the generator's own rule.
     std::size_t seen = 0;
     for (uint64_t seed = 1; seed <= 6; ++seed) {
-        const WorldAtlas atlas = generate(planet(seed));
+        const WorldAtlas atlas = made(planet(seed));
         const PhysicalLayer& p = atlas.physical;
         const DepositLayer& d = atlas.deposits;
         std::size_t wrong = 0;
@@ -75,7 +76,7 @@ TEST_CASE("worldgen: every deposit lies where its kind can form", "[worldgen]") 
 }
 
 TEST_CASE("worldgen: rocks follow from what the plates did", "[worldgen]") {
-    const WorldAtlas atlas = generate(planet(2));
+    const WorldAtlas atlas = made(planet(2));
     const PhysicalLayer& p = atlas.physical;
     std::array<double, 6> land{};
     double all = 0.0;
@@ -128,7 +129,7 @@ TEST_CASE("worldgen: an Earth-like planet holds about as much as Earth", "[world
     // so the mean of six is held to within a factor of 2.5.
     std::map<std::string, double> mean;
     for (uint64_t seed = 1; seed <= 6; ++seed) {
-        for (const auto& [name, found] : by_commodity(generate(planet(seed))))
+        for (const auto& [name, found] : by_commodity(made(planet(seed))))
             mean[name] += found.tonnes / 6.0;
     }
     const auto near = [&](const char* name, double earth) {
@@ -157,7 +158,7 @@ TEST_CASE("worldgen: richness scales tonnage and moves nothing", "[worldgen]") {
 }
 
 TEST_CASE("worldgen: a game can bring its own deposit types", "[worldgen]") {
-    const WorldAtlas plain = generate(planet(6));
+    const WorldAtlas plain = made(planet(6));
     std::vector<DepositType> types = default_deposit_types();
     DepositType star = type_named("gold_quartz");
     star.key = "star_iron_vein";
